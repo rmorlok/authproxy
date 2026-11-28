@@ -102,8 +102,8 @@ func newToolSetInstallPlan(
 // generatedToolName builds a readable name from the ToolSet and template names,
 // ended by a hash of the Tool's logical identity (ToolSet, connection, source
 // key). The hash keeps names unique within a namespace, where several bindings
-// install the same templates. Names are chosen at first install, and replacement
-// inventories that omit a name keep the existing one.
+// install the same templates. Migration keeps an existing default name when
+// the target omits a name, or uses a new default if the prior template named it.
 func generatedToolName(
 	toolSetName common.ResourceName,
 	templateName common.ResourceName,
@@ -201,8 +201,8 @@ func (s *service) inventoryFor(
 			DefinitionDigest:    template.digest,
 		}
 		if template.name == "" {
-			// A retained source key keeps its name when the new template
-			// omits one, even if the logical ToolSet was renamed.
+			// Migration decides whether a retained identity keeps its old
+			// default or drops the previous generation's explicit name.
 			prepared.DefaultName = name
 		} else {
 			prepared.Tool.Name = name

@@ -121,6 +121,17 @@ func TestReplaceExplicitToolSetInventoryLifecycle(t *testing.T) {
 	require.Equal(t, request.Tools[1].DefaultName, newTool.Name)
 	require.Equal(t, uint64(1), newTool.ActiveRevision)
 
+	// A later preparation can find the last materialized generation of both
+	// live keys and tombstones, even when their names have changed.
+	sourceGenerations, err := f.db.GetToolSetInventorySourceGenerations(f.ctx, migrated.Id)
+	require.NoError(t, err)
+	require.Equal(t, map[string]uint64{
+		first.SourceKey:                  request.Generation,
+		newTool.SourceKey:                request.Generation,
+		original.Tools[1].Tool.SourceKey: 1,
+		original.Tools[2].Tool.SourceKey: 1,
+	}, sourceGenerations)
+
 	// Current reads switch to the new definition and the replacement's complete set.
 	current, err := f.db.GetCurrentToolRevision(f.ctx, first.Id)
 	require.NoError(t, err)

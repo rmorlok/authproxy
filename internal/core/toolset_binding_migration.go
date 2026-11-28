@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"slices"
 
 	"github.com/rmorlok/authproxy/internal/apid"
 	"github.com/rmorlok/authproxy/internal/database"
@@ -114,6 +115,9 @@ func (s *service) applyToolSetBindingMigration(
 	if err != nil {
 		return nil, mapToolSetMigrationError(err)
 	}
+	if err := s.prepareToolSetMigrationNames(ctx, target.logical, &install); err != nil {
+		return nil, err
+	}
 
 	// Use the original capture even though the snapshots used for preparation
 	// passed the comparisons above. Storage checks them again under locks.
@@ -123,6 +127,89 @@ func (s *service) applyToolSetBindingMigration(
 	replaced, err := s.db.ReplaceExplicitToolSetInventory(ctx, install, migration.appliedGeneration)
 
 	return replaced, mapToolSetMigrationError(err)
+}
+
+// prepareToolSetMigrationNames determines which omitted template names should
+// reset to the current default. A retained Tool's active revision identifies
+// the generation that last supplied its metadata, even if the Tool was retired
+// and is absent from the binding's currently applied generation. The epoch
+// check at replacement rejects any inventory changes since capture.
+func (s *service) prepareToolSetMigrationNames(
+	ctx context.Context,
+	logical *database.ToolSet,
+	install *database.ToolSetInventoryInstall,
+) error {
+	if !slices.ContainsFunc(install.Tools, func(entry database.PreparedToolSetTool) bool {
+		return entry.DefaultName != ""
+	}) {
+		return nil
+	}
+
+	sources, err := s.db.GetToolSetInventorySourceGenerations(ctx, install.BindingId)
+	if err != nil {
+		return mapToolSetMigrationError(err)
+	}
+
+	// Several retained Tools can share the same source generation. Read and
+	// decrypt each needed generation once, without recompiling its templates.
+	nameSources := make(map[uint64]map[string]bool)
+	for i := range install.Tools {
+		entry := &install.Tools[i]
+		key := entry.Tool.SourceKey
+		generation, retained := sources[key]
+		if entry.DefaultName == "" || !retained {
+			continue
+		}
+
+		names, loaded := nameSources[generation]
+		if !loaded {
+			names, err = s.loadToolSetTemplateNameSources(ctx, logical, generation)
+			if err != nil {
+				return err
+			}
+			nameSources[generation] = names
+		}
+
+		explicit, found := names[key]
+		if !found {
+			return fmt.Errorf("toolset %s generation %d has no template for retained tool %q", logical.Id, generation, key)
+		}
+		if explicit {
+			// Supply the resolved name so storage replaces the old name
+			// instead of taking the usual omitted-name path.
+			entry.Tool.Name = entry.DefaultName
+			entry.DefaultName = ""
+		}
+	}
+
+	return nil
+}
+
+// loadToolSetTemplateNameSources records whether each source key in a retained
+// generation supplied an explicit name. Archived generations can still supply
+// this information for retired Tools, even though they cannot be reapplied.
+func (s *service) loadToolSetTemplateNameSources(
+	ctx context.Context,
+	logical *database.ToolSet,
+	generation uint64,
+) (map[string]bool, error) {
+	row, err := s.db.GetToolSetGeneration(ctx, logical.Id, generation)
+	if err != nil {
+		return nil, mapToolSetMigrationError(err)
+	}
+	view, err := s.hydrateToolSet(ctx, logical, row)
+	if err != nil {
+		return nil, err
+	}
+	source := view.definition.Source.Explicit
+	if source == nil {
+		return nil, fmt.Errorf("toolset %s generation %d has no explicit templates for retained tools", logical.Id, generation)
+	}
+	names := make(map[string]bool, len(source.Tools))
+	for _, template := range source.Tools {
+		names[template.Key] = template.Metadata != nil && template.Metadata.Name != ""
+	}
+	return names, nil
 }
 
 // toolSetMigrationTarget holds the current input snapshots for preparing one

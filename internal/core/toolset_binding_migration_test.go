@@ -1,6 +1,7 @@
 package core
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -130,6 +131,70 @@ func TestToolSetBindingMigrationAndRollback(t *testing.T) {
 	require.Equal(t, otherBefore.AppliedGeneration, otherAfter.AppliedGeneration)
 	require.Equal(t, otherBefore.InventoryRevision, otherAfter.InventoryRevision)
 	require.Equal(t, otherBefore.Epoch, otherAfter.Epoch)
+}
+
+// TestToolSetBindingMigrationRollbackClearsExplicitNames checks retained live
+// and retired identities whose latest revision came from a named template.
+func TestToolSetBindingMigrationRollbackClearsExplicitNames(t *testing.T) {
+	r := newToolSetReconcileTest(t)
+	connection := r.connection(t, "root.team_a", "calendar", database.ConnectionStateConfigured, map[string]string{"provider": "calendar"})
+	const initialName = "calendar-tools"
+	const renamedToolSet = "renamed-calendar"
+	list, search := toolTemplate("list"), toolTemplate("search")
+	list.Metadata.Name, search.Metadata.Name = "", ""
+	id := r.toolSet(t, initialName, toolsetschema.ToolSetReleaseStatePrimary, list, search)
+	require.NoError(t, r.service.reconcileToolSet(r.ctx, id))
+	original := r.generatedTools(t, installedToolSetBindingForMigration(t, r, id, connection.Id))
+	require.Len(t, original, 2)
+
+	migrate := func(generation uint64) []database.Tool {
+		t.Helper()
+		capture, err := r.service.captureToolSetBindingMigration(r.ctx, connection.Id, id, generation)
+		require.NoError(t, err)
+		binding, err := r.service.applyToolSetBindingMigration(r.ctx, capture)
+		require.NoError(t, err)
+		return r.generatedTools(t, binding)
+	}
+
+	// Generation 2 explicitly names both retained Tools.
+	namedList, namedSearch := toolTemplate("list"), toolTemplate("search")
+	namedList.Metadata.Name, namedSearch.Metadata.Name = "custom-list", "custom-search"
+	generation := publishedToolSetGenerationForMigration(t, r, id, namedList, namedSearch)
+	named := migrate(generation)
+	require.Len(t, named, 2)
+	for i, explicitName := range []string{"custom-list", "custom-search"} {
+		require.Equal(t, original[i].Id, named[i].Id)
+		require.True(t, strings.HasPrefix(string(named[i].Name), initialName+"-"+explicitName+"-"))
+	}
+
+	// Rename the ToolSet, then install a generation that omits the list key
+	// while keeping search explicitly named.
+	name := common.ResourceName(renamedToolSet)
+	rename := toolsetschema.NewToolSetPatch()
+	rename.Metadata.Name = &name
+	_, err := r.service.UpdateToolSet(r.ctx, id, rename)
+	require.NoError(t, err)
+	generation = publishedToolSetGenerationForMigration(t, r, id, namedSearch)
+	stillInstalled := migrate(generation)
+	require.Len(t, stillInstalled, 1)
+	require.Equal(t, original[1].Id, stillInstalled[0].Id)
+	_, err = r.db.GetTool(r.ctx, original[0].Id)
+	require.ErrorIs(t, err, database.ErrNotFound)
+
+	// Rollback removes both explicit names. The retired list Tool must use
+	// its own latest revision from generation 2, even though the binding
+	// most recently installed generation 3, which did not contain list.
+	restored := migrate(1)
+	require.Len(t, restored, 2)
+	for i, previous := range original {
+		suffix, found := strings.CutPrefix(string(previous.Name), initialName+"-")
+		require.True(t, found)
+		require.Equal(t, previous.Id, restored[i].Id)
+		require.Equal(t, previous.SourceKey, restored[i].SourceKey)
+		require.Equal(t, common.ResourceName(renamedToolSet+"-"+suffix), restored[i].Name)
+	}
+	require.Equal(t, named[0].ActiveRevision+1, restored[0].ActiveRevision)
+	require.Equal(t, stillInstalled[0].ActiveRevision+1, restored[1].ActiveRevision)
 }
 
 // TestToolSetBindingMigrationRejectsStaleCapture catches a migration whose

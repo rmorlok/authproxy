@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"math"
+	"strings"
 
 	sq "github.com/Masterminds/squirrel"
 	"github.com/rmorlok/authproxy/internal/apid"
@@ -38,6 +39,52 @@ func (s *service) ReplaceExplicitToolSetInventory(
 	}
 
 	return s.commitExplicitToolSetInventory(ctx, params, expectedGeneration)
+}
+
+// GetToolSetInventorySourceGenerations returns the last materialized generation
+// for each source key owned by the binding, including tombstones. Replacement
+// must use the binding epoch captured before this read to fence decisions
+// based on this snapshot. A live binding with an empty inventory returns an
+// empty map.
+func (s *service) GetToolSetInventorySourceGenerations(
+	ctx context.Context,
+	bindingID apid.ID,
+) (map[string]uint64, error) {
+	if err := validateToolSetBindingID(bindingID); err != nil {
+		return nil, err
+	}
+
+	rows, err := s.sq.
+		Select("t.source_key", "r.source_generation").
+		From(ToolsTable + " t").
+		LeftJoin(ToolRevisionsTable + " r ON r.tool_id = t.id AND r.revision = t.active_revision").
+		Where(sq.Eq{"t.binding_id": bindingID}).
+		RunWith(s.db).
+		QueryContext(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	generations := make(map[string]uint64)
+	for rows.Next() {
+		var key string
+		var generation sql.NullInt64
+		if err := rows.Scan(&key, &generation); err != nil {
+			return nil, err
+		}
+		if strings.TrimSpace(key) == "" || !generation.Valid || generation.Int64 <= 0 {
+			return nil, errors.New("retained Tool is missing source generation provenance")
+		}
+		if _, ok := generations[key]; ok {
+			return nil, errors.New("tool inventory contains duplicate retained source keys")
+		}
+		generations[key] = uint64(generation.Int64)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return generations, nil
 }
 
 // lockToolSetInventory reads all owned identities, including tombstones, after
