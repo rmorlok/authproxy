@@ -11,6 +11,7 @@ import (
 
 	"github.com/cschleiden/go-workflows/backend/history"
 	"github.com/cschleiden/go-workflows/client"
+	"github.com/cschleiden/go-workflows/tester"
 	wfworker "github.com/cschleiden/go-workflows/worker"
 	wflib "github.com/cschleiden/go-workflows/workflow"
 	"github.com/rmorlok/authproxy/internal/apctx"
@@ -21,6 +22,7 @@ import (
 	toolsetschema "github.com/rmorlok/authproxy/internal/schema/resources/toolsets"
 	"github.com/rmorlok/authproxy/internal/tasks"
 	apworkflows "github.com/rmorlok/authproxy/internal/workflows"
+	testifymock "github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 )
 
@@ -142,6 +144,81 @@ func TestMigrateToolSetBindingWorkflow(t *testing.T) {
 	require.Equal(t, committed.Epoch, after.Epoch)
 	require.Equal(t, committed.InventoryRevision, after.InventoryRevision)
 	require.Equal(t, committed.InventoryOperationID, after.InventoryOperationID)
+}
+
+// TestMigrateToolSetBindingTimeoutLimit checks the admission timeout boundary and
+// the deadline passed to the workflow when the maximum is requested.
+func TestMigrateToolSetBindingTimeoutLimit(t *testing.T) {
+	r, id, binding, target := workflowToolSetBindingFixture(t)
+	now := time.Date(2026, 11, 28, 17, 0, 0, 0, time.UTC)
+	ctx := apctx.WithFixedClock(r.ctx, now)
+	queue := &fakeDisconnectWorkflowClient{instance: &wflib.Instance{InstanceID: "migration"}}
+	r.service.wc = queue
+	const maximum = 30 * time.Minute
+
+	// An oversized timeout fails locally, leaving the queue untouched.
+	_, err := r.service.MigrateToolSetBinding(ctx, binding.ConnectionId, id, target, maximum+time.Nanosecond)
+	require.ErrorIs(t, err, ErrInvalidArgument)
+	require.Empty(t, queue.args)
+
+	// The exact maximum is allowed and becomes part of the queued capture.
+	_, err = r.service.MigrateToolSetBinding(ctx, binding.ConnectionId, id, target, maximum)
+	require.NoError(t, err)
+	require.Len(t, queue.args, 1)
+	input, ok := queue.args[0].(migrateToolSetBindingWorkflowInputV1)
+	require.True(t, ok)
+	require.True(t, now.Add(maximum).Equal(input.Deadline))
+}
+
+// TestMigrateToolSetBindingWorkflowRetries measures delivery times with the
+// workflow tester's virtual clock so backoff needs no wall-clock sleeps.
+func TestMigrateToolSetBindingWorkflowRetries(t *testing.T) {
+	transient := errors.New("temporary database failure")
+	terminal := wflib.NewPermanentError(errors.New("stale capture"))
+	for _, tc := range []struct {
+		name       string
+		deadline   time.Duration
+		responses  []error
+		deliveries []time.Duration
+		wantErr    error
+	}{
+		{"transient failures recover with backoff", time.Minute, []error{transient, transient, transient, nil}, []time.Duration{0, 3 * time.Second, 7500 * time.Millisecond, 14250 * time.Millisecond}, nil},
+		{"next backoff would exceed the deadline", 4 * time.Second, []error{transient, transient}, []time.Duration{0, 3 * time.Second}, transient},
+		{"expired input permits only the receipt attempt", -time.Second, []error{transient}, []time.Duration{0}, transient},
+		{"permanent failure stops immediately", time.Minute, []error{terminal}, []time.Duration{0}, terminal},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			start := time.Date(2026, 11, 28, 17, 0, 0, 0, time.UTC)
+			wf := tester.NewWorkflowTester[any](migrateToolSetBindingWorkflowV1,
+				tester.WithInitialTime(start), tester.WithLogger(slog.New(slog.DiscardHandler)))
+			input := migrateToolSetBindingWorkflowInputV1{
+				BindingID: apid.New(apid.PrefixToolSetBinding), OperationID: "retry-operation",
+				ExpectedEpoch: 2, AppliedGeneration: 1, SelectorRevision: 1, TargetGeneration: 2,
+				Deadline: start.Add(tc.deadline),
+			}
+			var deliveries []time.Duration
+			for _, response := range tc.responses {
+				wf.OnActivityByName(ActivityNameMigrateToolSetBindingApplyV1,
+					func(context.Context, migrateToolSetBindingWorkflowInputV1) error { return nil },
+					testifymock.Anything, input).
+					Return(response).Once().Run(func(testifymock.Arguments) {
+					deliveries = append(deliveries, wf.Now().Sub(start))
+				})
+			}
+
+			// All retries use the exact persisted capture and the recovery
+			// case succeeds after three increasingly spaced failures.
+			wf.Execute(context.Background(), input)
+			_, err := wf.WorkflowResult()
+			if tc.wantErr == nil {
+				require.NoError(t, err)
+			} else {
+				require.EqualError(t, err, tc.wantErr.Error())
+			}
+			wf.AssertExpectations(t)
+			require.Equal(t, tc.deliveries, deliveries)
+		})
+	}
 }
 
 // failingToolSetMigrationDB injects a transient write failure after real

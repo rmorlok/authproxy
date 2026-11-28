@@ -26,6 +26,9 @@ const (
 
 	// defaultToolSetBindingMigrationTimeout includes queue time and retries.
 	defaultToolSetBindingMigrationTimeout = 10 * time.Minute
+	// maxToolSetBindingMigrationTimeout caps the caller-supplied deadline for
+	// migration work.
+	maxToolSetBindingMigrationTimeout = 30 * time.Minute
 	// toolSetMigrationReceiptTimeout bounds the read-only check after a failed
 	// attempt, including attempts that exhausted the write deadline.
 	toolSetMigrationReceiptTimeout = 5 * time.Second
@@ -54,6 +57,9 @@ func (s *service) MigrateToolSetBinding(
 ) (*tasks.TaskInfo, error) {
 	if timeout < 0 {
 		return nil, fmt.Errorf("%w: migration timeout must be positive when supplied", ErrInvalidArgument)
+	}
+	if timeout > maxToolSetBindingMigrationTimeout {
+		return nil, fmt.Errorf("%w: migration timeout must be at most %s", ErrInvalidArgument, maxToolSetBindingMigrationTimeout)
 	}
 	if timeout == 0 {
 		timeout = defaultToolSetBindingMigrationTimeout
@@ -102,7 +108,20 @@ func (s *service) registerMigrateToolSetBindingWorkflow(worker workflowRegistrar
 // same capture. The activity owns the deadline and confirms the commit before
 // reporting success, including when a previous delivery lost its result.
 func migrateToolSetBindingWorkflowV1(ctx wflib.Context, input migrateToolSetBindingWorkflowInputV1) error {
-	_, err := wflib.ExecuteActivity[any](ctx, wflib.DefaultActivityOptions, ActivityNameMigrateToolSetBindingApplyV1, input).Get(ctx)
+	// Queue time spends the same deadline as preparation and retries. A
+	// positive minimum lets the first activity check for a receipt even if
+	// the deadline already elapsed, without enabling unlimited retries.
+	retryWindow := max(time.Nanosecond, input.Deadline.Sub(wflib.Now(ctx)))
+	opts := wflib.ActivityOptions{RetryOptions: wflib.RetryOptions{
+		// With the capped backoff, 40 attempts cover the maximum deadline
+		// even when each failure returns immediately.
+		MaxAttempts:        40,
+		FirstRetryInterval: 2 * time.Second,
+		MaxRetryInterval:   time.Minute,
+		BackoffCoefficient: 1.5,
+		RetryTimeout:       retryWindow,
+	}}
+	_, err := wflib.ExecuteActivity[any](ctx, opts, ActivityNameMigrateToolSetBindingApplyV1, input).Get(ctx)
 	return err
 }
 
