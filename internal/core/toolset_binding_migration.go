@@ -52,6 +52,7 @@ func (s *service) captureToolSetBindingMigration(
 	if err != nil {
 		return toolSetBindingMigration{}, err
 	}
+
 	return toolSetBindingMigration{
 		bindingID:         binding.Id,
 		epoch:             binding.Epoch,
@@ -73,10 +74,13 @@ func (s *service) applyToolSetBindingMigration(
 	if err != nil {
 		return nil, mapToolSetMigrationError(err)
 	}
+
 	if binding.Epoch != migration.epoch {
 		return nil, mapToolSetMigrationError(database.ErrToolSetBindingEpochConflict)
 	}
-	if binding.AppliedGeneration == nil || *binding.AppliedGeneration != migration.appliedGeneration {
+
+	if binding.AppliedGeneration == nil ||
+		*binding.AppliedGeneration != migration.appliedGeneration {
 		return nil, mapToolSetMigrationError(database.ErrToolSetBindingGenerationConflict)
 	}
 
@@ -84,9 +88,11 @@ func (s *service) applyToolSetBindingMigration(
 	if err != nil {
 		return nil, err
 	}
+
 	if target.logical.SelectorRevision != migration.selectorRevision {
 		return nil, mapToolSetMigrationError(database.ErrToolSetSelectorRevisionConflict)
 	}
+
 	if migration.appliedGeneration == migration.targetGeneration {
 		return binding, nil
 	}
@@ -95,6 +101,7 @@ func (s *service) applyToolSetBindingMigration(
 	if err != nil {
 		return nil, err
 	}
+
 	plan, err := newToolSetInstallPlan(migration.targetGeneration, &view.definition)
 	if errors.Is(err, errToolSetSourceUnsupported) {
 		return nil, fmt.Errorf("%w: %w", ErrInvalidArgument, err)
@@ -102,15 +109,19 @@ func (s *service) applyToolSetBindingMigration(
 	if err != nil {
 		return nil, err
 	}
+
 	install, err := s.inventoryFor(ctx, plan, target.logical, binding, target.connection)
 	if err != nil {
 		return nil, mapToolSetMigrationError(err)
 	}
+
 	// Use the original capture even though the snapshots used for preparation
 	// passed the comparisons above. Storage checks them again under locks.
 	install.ExpectedEpoch = migration.epoch
 	install.ExpectedSelectorRevision = migration.selectorRevision
+
 	replaced, err := s.db.ReplaceExplicitToolSetInventory(ctx, install, migration.appliedGeneration)
+
 	return replaced, mapToolSetMigrationError(err)
 }
 
@@ -133,7 +144,9 @@ func (s *service) loadToolSetMigrationTarget(
 	if err != nil {
 		return toolSetMigrationTarget{}, err
 	}
-	if generation.State != toolsetschema.ToolSetReleaseStatePrimary && generation.State != toolsetschema.ToolSetReleaseStateActive {
+
+	if generation.State != toolsetschema.ToolSetReleaseStatePrimary &&
+		generation.State != toolsetschema.ToolSetReleaseStateActive {
 		return toolSetMigrationTarget{}, mapToolSetMigrationError(database.ErrToolSetInventoryGenerationConflict)
 	}
 
@@ -141,22 +154,31 @@ func (s *service) loadToolSetMigrationTarget(
 	if err != nil {
 		return toolSetMigrationTarget{}, mapToolSetMigrationError(err)
 	}
+
 	if connection.State != database.ConnectionStateConfigured {
 		return toolSetMigrationTarget{}, mapToolSetMigrationError(database.ErrToolSetInventoryConnectionNotReady)
 	}
+
 	matcher, selector, err := logical.ConnectionSelector.Compile(logical.Namespace)
 	if err != nil {
 		return toolSetMigrationTarget{}, fmt.Errorf("compile ToolSet migration selector: %w", err)
 	}
+
 	labels, err := database.ParseLabelSelector(selector)
 	if err != nil {
 		return toolSetMigrationTarget{}, fmt.Errorf("parse ToolSet migration label selector: %w", err)
 	}
+
 	membership := toolSetMembership{namespaceMatcher: matcher, labels: labels}
 	if !membership.selects(connection) {
 		return toolSetMigrationTarget{}, mapToolSetMigrationError(database.ErrToolSetBindingMembershipConflict)
 	}
-	return toolSetMigrationTarget{logical: logical, generation: generation, connection: connection}, nil
+
+	return toolSetMigrationTarget{
+		logical:    logical,
+		generation: generation,
+		connection: connection,
+	}, nil
 }
 
 // mapToolSetMigrationError identifies a stale or ineligible migration as a
