@@ -70,6 +70,10 @@ type ToolSetInventoryInstall struct {
 	Generation               uint64
 	Tools                    []PreparedToolSetTool
 
+	// OperationID is a caller-supplied receipt for this write. Committing
+	// without a receipt clears the binding's previous receipt.
+	OperationID string
+
 	// ExpectedConnector identifies the version of a connector that was used for
 	// validation of this toolset install. Connectors can provide libraries
 	// consumed by the toolset definition, and this library can determine if the
@@ -480,6 +484,7 @@ func (s *service) commitExplicitToolSetInventory(
 		Update(ToolSetBindingsTable).
 		Set("applied_generation", params.Generation).
 		Set("inventory_revision", sq.Expr("inventory_revision + 1")).
+		Set("inventory_operation_id", params.OperationID).
 		Set("epoch", sq.Expr("epoch + 1")).
 		Set("updated_at", apctx.GetClock(ctx).Now()).
 		Where(sq.Eq{

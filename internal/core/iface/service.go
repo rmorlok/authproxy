@@ -774,6 +774,11 @@ type C interface {
 	// ListConnectionToolSetBindingsFromCursor continues a binding listing.
 	ListConnectionToolSetBindingsFromCursor(ctx context.Context, cursor string) (ListConnectionToolSetBindingsExecutor, error)
 
+	// MigrateToolSetBinding captures one installed binding and starts a durable
+	// migration to a primary or active generation. A zero timeout selects the
+	// service default. The returned task tracks execution after admission.
+	MigrateToolSetBinding(ctx context.Context, connectionID, toolSetID apid.ID, targetGeneration uint64, timeout time.Duration) (*tasks.TaskInfo, error)
+
 	/*
 	 *
 	 * Tasks

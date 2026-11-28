@@ -20,16 +20,19 @@ func TestMigrationStatusAndDirectionsSQLite(t *testing.T) {
 	}}
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 
+	// The bundled schema includes the ToolSet inventory operation receipt.
+	const latestVersion = uint(27)
 	missing := MigrationStatus(ctx, cfg)
 	require.Equal(t, migration.StateMissing, missing.State)
-	require.Equal(t, uint(26), missing.AvailableVersion)
+	require.Equal(t, latestVersion, missing.AvailableVersion)
 
 	require.NoError(t, RunMigrations(ctx, cfg, logger, migration.DirectionUp, nil))
 	current := MigrationStatus(ctx, cfg)
 	require.True(t, current.Compatible())
-	require.Equal(t, uint(26), *current.CurrentVersion)
+	require.Equal(t, latestVersion, *current.CurrentVersion)
 
-	target := uint(25)
+	// Drop the newest migration and verify that it can be reapplied.
+	target := latestVersion - 1
 	require.NoError(t, RunMigrations(ctx, cfg, logger, migration.DirectionDown, &target))
 	behind := MigrationStatus(ctx, cfg)
 	require.Equal(t, migration.StateBehind, behind.State)

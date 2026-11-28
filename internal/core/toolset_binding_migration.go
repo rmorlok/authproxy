@@ -21,6 +21,9 @@ type toolSetBindingMigration struct {
 	appliedGeneration uint64
 	selectorRevision  uint64
 	targetGeneration  uint64
+	// operationID identifies a durable workflow's activation across deliveries.
+	// A private synchronous apply can leave it empty.
+	operationID string
 }
 
 // captureToolSetBindingMigration pins one existing installed binding and checks
@@ -75,6 +78,12 @@ func (s *service) applyToolSetBindingMigration(
 	if err != nil {
 		return nil, mapToolSetMigrationError(err)
 	}
+	// A worker can lose its activity result after a successful commit. Only
+	// this operation's receipt proves completion. Another operation may have
+	// installed the same target generation in the meantime.
+	if migration.operationID != "" && binding.InventoryOperationID == migration.operationID {
+		return binding, nil
+	}
 
 	if binding.Epoch != migration.epoch {
 		return nil, mapToolSetMigrationError(database.ErrToolSetBindingEpochConflict)
@@ -123,6 +132,7 @@ func (s *service) applyToolSetBindingMigration(
 	// passed the comparisons above. Storage checks them again under locks.
 	install.ExpectedEpoch = migration.epoch
 	install.ExpectedSelectorRevision = migration.selectorRevision
+	install.OperationID = migration.operationID
 
 	replaced, err := s.db.ReplaceExplicitToolSetInventory(ctx, install, migration.appliedGeneration)
 
