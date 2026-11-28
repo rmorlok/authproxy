@@ -18,7 +18,7 @@ func TestJwtTokenClaims(t *testing.T) {
 	t.Run("String", func(t *testing.T) {
 		assert.NotPanics(t, func() {
 			var tc *AuthProxyClaims
-			tc.String()
+			_ = tc.String() // Only the nil-receiver safety matters here.
 		}, "it doesn't panic on a nil value")
 	})
 	t.Run("Actor", func(t *testing.T) {

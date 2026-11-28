@@ -116,3 +116,25 @@ func TestRawJSONUnmarshalYAMLMergeKeys(t *testing.T) {
 
 	require.ErrorContains(t, yaml.Unmarshal([]byte("1: a\n\"1\": b\n"), &decoded), "already defined")
 }
+
+// TestRawJSONUnmarshalJSONCopiesInput guards against retaining the decoder's
+// buffer, which Go 1.27's encoding/json reuses after UnmarshalJSON returns.
+func TestRawJSONUnmarshalJSONCopiesInput(t *testing.T) {
+	// Unmarshal directly, then clobber the caller-owned input bytes.
+	input := []byte(`{"type":"object"}`)
+	var raw RawJSON
+	require.NoError(t, raw.UnmarshalJSON(input))
+	input[0] = '#'
+	// The stored document must be unaffected by the later write.
+	require.Equal(t, `{"type":"object"}`, string(raw))
+
+	// Decoding a struct through a streaming decoder must also leave every
+	// nested RawJSON field intact once decoding finishes.
+	var doc struct {
+		Input  RawJSON `json:"input"`
+		Output RawJSON `json:"output"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(`{"input":{"type":"object"},"output":false}`), &doc))
+	require.Equal(t, `{"type":"object"}`, string(doc.Input))
+	require.Equal(t, `false`, string(doc.Output))
+}

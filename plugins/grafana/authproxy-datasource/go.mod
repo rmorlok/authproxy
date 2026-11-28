@@ -1,6 +1,6 @@
 module github.com/rmorlok/authproxy/plugins/grafana/authproxy-datasource
 
-go 1.25.0
+go 1.27.0
 
 require (
 	github.com/grafana/grafana-plugin-sdk-go v0.284.0
