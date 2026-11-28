@@ -40,8 +40,8 @@ type compiledToolTemplate struct {
 	javascript *toolschema.ToolDefinition
 }
 
-// toolSetInstallPlan is a primary generation's inventory, ready to prepare for
-// any matching connection. It holds no connection-specific or resolved values.
+// toolSetInstallPlan is a published generation's inventory, ready to prepare
+// for a matching connection. It holds no connection-specific or resolved values.
 type toolSetInstallPlan struct {
 	generation uint64
 	templates  []compiledToolTemplate
@@ -184,17 +184,11 @@ func (s *service) inventoryFor(
 			return database.ToolSetInventoryInstall{}, fmt.Errorf("failed to encrypt toolset template %q: %w", template.key, err)
 		}
 
-		install.Tools = append(install.Tools, database.PreparedToolSetTool{
+		name := generatedToolName(logical.Name, template.name, logical.Id, connection.Id, template.key)
+		prepared := database.PreparedToolSetTool{
 			Tool: database.Tool{
-				Id:        apid.New(apid.PrefixTool),
-				Namespace: connection.Namespace,
-				Name: generatedToolName(
-					logical.Name,
-					template.name,
-					logical.Id,
-					connection.Id,
-					template.key,
-				),
+				Id:           apid.New(apid.PrefixTool),
+				Namespace:    connection.Namespace,
 				ConnectionId: connection.Id,
 				BindingId:    binding.Id,
 				SourceKey:    template.key,
@@ -205,7 +199,15 @@ func (s *service) inventoryFor(
 			},
 			EncryptedDefinition: encrypted,
 			DefinitionDigest:    template.digest,
-		})
+		}
+		if template.name == "" {
+			// A retained source key keeps its name when the new template
+			// omits one, even if the logical ToolSet was renamed.
+			prepared.DefaultName = name
+		} else {
+			prepared.Tool.Name = name
+		}
+		install.Tools = append(install.Tools, prepared)
 	}
 
 	return install, nil
