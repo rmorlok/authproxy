@@ -55,7 +55,10 @@ func (s *service) GetToolSetInventorySourceGenerations(
 	}
 
 	rows, err := s.sq.
-		Select("t.source_key", "r.source_generation").
+		Select(
+			"t.source_key",
+			"r.source_generation",
+		).
 		From(ToolsTable + " t").
 		LeftJoin(ToolRevisionsTable + " r ON r.tool_id = t.id AND r.revision = t.active_revision").
 		Where(sq.Eq{"t.binding_id": bindingID}).
@@ -73,17 +76,21 @@ func (s *service) GetToolSetInventorySourceGenerations(
 		if err := rows.Scan(&key, &generation); err != nil {
 			return nil, err
 		}
+
 		if strings.TrimSpace(key) == "" || !generation.Valid || generation.Int64 <= 0 {
 			return nil, errors.New("retained Tool is missing source generation provenance")
 		}
+
 		if _, ok := generations[key]; ok {
 			return nil, errors.New("tool inventory contains duplicate retained source keys")
 		}
+
 		generations[key] = uint64(generation.Int64)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
+
 	return generations, nil
 }
 
