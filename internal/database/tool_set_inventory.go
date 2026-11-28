@@ -48,7 +48,12 @@ var (
 // Compilation and encryption must finish before calling the database; definitions
 // must retain symbolic configuration references, not resolved connection values.
 type PreparedToolSetTool struct {
-	Tool                Tool
+	Tool Tool
+
+	// DefaultName names a new identity when Tool.Name is omitted. If it is
+	// empty, the name defaults to the new ID. Retained identities use their
+	// stored name when Tool.Name is omitted, including on restoration.
+	DefaultName         common.ResourceName
 	EncryptedDefinition encfield.EncryptedField
 	DefinitionDigest    string
 }
@@ -124,6 +129,9 @@ func (p ToolSetInventoryInstall) prepare(
 		candidate.Verbs = slices.Clone(candidate.Verbs)
 		slices.Sort(candidate.Verbs)
 
+		if candidate.Name == "" {
+			candidate.Name = entry.DefaultName
+		}
 		if candidate.Name == "" {
 			candidate.Name = common.ResourceName(candidate.Id.String())
 		}

@@ -434,6 +434,12 @@ inventory active and reports the failure on migration status.
 
 Migration preserves Tool IDs for surviving source keys, adds new keys, and
 removes absent keys. An earlier active generation is a valid rollback target.
+An explicit template name comes from the target generation. If the target
+omits the name, an existing default name stays in place even after a ToolSet
+rename. If the previous template supplied a name, AuthProxy generates a default
+using the current ToolSet name. These rules also apply when restoring a retired
+Tool for the same source key.
+
 Rollback restores AuthProxy definitions and mappings; it cannot undo upstream
 side effects or restore an earlier remote MCP implementation/catalog. There
 are no JavaScript migration hooks or upstream calls beyond necessary discovery

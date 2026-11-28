@@ -195,6 +195,10 @@ type DB interface {
 	// prepared primary generation and installs its complete first Tool inventory.
 	InstallExplicitToolSetInventory(ctx context.Context, install ToolSetInventoryInstall) (*ToolSetBinding, error)
 
+	// GetToolSetInventorySourceGenerations reads the last materialized
+	// generation of each retained source key, including tombstoned Tools.
+	GetToolSetInventorySourceGenerations(ctx context.Context, bindingID apid.ID) (map[string]uint64, error)
+
 	// ReplaceExplicitToolSetInventory replaces an installed inventory at its
 	// captured epoch/generation, preserving identities for retained source keys.
 	ReplaceExplicitToolSetInventory(ctx context.Context, install ToolSetInventoryInstall, expectedGeneration uint64) (*ToolSetBinding, error)
