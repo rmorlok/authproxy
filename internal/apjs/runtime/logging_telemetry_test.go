@@ -14,7 +14,7 @@ import (
 	"github.com/rmorlok/authproxy/internal/aptelemetry"
 	sconfig "github.com/rmorlok/authproxy/internal/schema/config"
 	"github.com/stretchr/testify/require"
-	otellog "go.opentelemetry.io/otel/log"
+	"go.opentelemetry.io/otel/attribute"
 	sdklog "go.opentelemetry.io/otel/sdk/log"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 )
@@ -55,27 +55,27 @@ func (e *authoredLogExporter) snapshot() []sdklog.Record {
 
 // authoredLogMap requires a structured OTel map rather than serialized JSON
 // text or a byte slice, then indexes its fields for attribution assertions.
-func authoredLogMap(t *testing.T, value otellog.Value) map[string]otellog.Value {
+func authoredLogMap(t *testing.T, value attribute.Value) map[string]attribute.Value {
 	t.Helper()
-	require.Equal(t, otellog.KindMap, value.Kind())
-	fields := make(map[string]otellog.Value)
+	require.Equal(t, attribute.MAP, value.Type())
+	fields := make(map[string]attribute.Value)
 	for _, field := range value.AsMap() {
-		fields[field.Key] = field.Value
+		fields[string(field.Key)] = field.Value
 	}
 	return fields
 }
 
 // authoredLogNumber accepts either native numeric representation, rejecting
 // strings and other lossy encodings while comparing the authored JSON value.
-func authoredLogNumber(t *testing.T, value otellog.Value) float64 {
+func authoredLogNumber(t *testing.T, value attribute.Value) float64 {
 	t.Helper()
-	switch value.Kind() {
-	case otellog.KindInt64:
+	switch value.Type() {
+	case attribute.INT64:
 		return float64(value.AsInt64())
-	case otellog.KindFloat64:
+	case attribute.FLOAT64:
 		return value.AsFloat64()
 	default:
-		t.Fatalf("expected numeric log field, got %v", value.Kind())
+		t.Fatalf("expected numeric log field, got %v", value.Type())
 		return 0
 	}
 }
@@ -135,9 +135,9 @@ func TestAuthoredLoggingUsesConfiguredTelemetry(t *testing.T) {
 	require.Equal(t, "JavaScript authored log", exported.Body().AsString())
 	require.Equal(t, span.SpanContext().TraceID(), exported.TraceID())
 	require.Equal(t, span.SpanContext().SpanID(), exported.SpanID())
-	attributes := make(map[string]otellog.Value)
-	exported.WalkAttributes(func(attribute otellog.KeyValue) bool {
-		attributes[attribute.Key] = attribute.Value
+	attributes := make(map[string]attribute.Value)
+	exported.WalkAttributes(func(kv attribute.KeyValue) bool {
+		attributes[string(kv.Key)] = kv.Value
 		return true
 	})
 	require.Equal(t, "cxn_captured", attributes["connection_id"].AsString())
@@ -150,9 +150,9 @@ func TestAuthoredLoggingUsesConfiguredTelemetry(t *testing.T) {
 	require.Equal(t, "authored", fields["trace_id"].AsString())
 	require.Equal(t, "cxn_authored", fields["connection_id"].AsString())
 	nested := authoredLogMap(t, fields["nested"])
-	require.Equal(t, otellog.KindBool, nested["enabled"].Kind())
+	require.Equal(t, attribute.BOOL, nested["enabled"].Type())
 	require.True(t, nested["enabled"].AsBool())
-	require.Equal(t, otellog.KindSlice, fields["ids"].Kind())
+	require.Equal(t, attribute.SLICE, fields["ids"].Type())
 	ids := fields["ids"].AsSlice()
 	require.Len(t, ids, 2)
 	require.Equal(t, float64(1), authoredLogNumber(t, ids[0]))
