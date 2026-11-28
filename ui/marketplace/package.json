@@ -55,7 +55,7 @@
     "@types/react-dom": "latest",
     "@typescript-eslint/eslint-plugin": "^8.46.3",
     "@typescript-eslint/parser": "^8.46.3",
-    "@vitejs/plugin-react": "^4.2.1",
+    "@vitejs/plugin-react": "^4.3.4",
     "eslint": "^9.39.1",
     "eslint-plugin-import": "^2.32.0",
     "eslint-plugin-jsx-a11y": "^6.10.2",
@@ -64,7 +64,7 @@
     "jsdom": "^24.0.0",
     "storybook": "^8.6.19",
     "typescript": "latest",
-    "vite": "^5.0.12",
+    "vite": "^6.4.4",
     "vite-plugin-eslint": "^1.8.1",
     "vitest": "^3.2.7"
   },

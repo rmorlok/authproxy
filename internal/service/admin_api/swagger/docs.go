@@ -17,11 +17,6 @@ const docTemplateadmin_api = `{
     "paths": {
         "/actors": {
             "get": {
-                "security": [
-                    {
-                        "BearerAuth": []
-                    }
-                ],
                 "description": "List actors with optional filtering and pagination. Results are ordered by id unless orderBy is set.",
                 "consumes": [
                     "application/json"
@@ -102,14 +97,14 @@ const docTemplateadmin_api = `{
                             "$ref": "#/definitions/routes.ErrorResponse"
                         }
                     }
-                }
-            },
-            "post": {
+                },
                 "security": [
                     {
                         "BearerAuth": []
                     }
-                ],
+                ]
+            },
+            "post": {
                 "description": "Create a new actor in a namespace",
                 "consumes": [
                     "application/json"
@@ -169,16 +164,16 @@ const docTemplateadmin_api = `{
                             "$ref": "#/definitions/routes.ErrorResponse"
                         }
                     }
-                }
-            }
-        },
-        "/actors/external-id/{externalId}": {
-            "get": {
+                },
                 "security": [
                     {
                         "BearerAuth": []
                     }
-                ],
+                ]
+            }
+        },
+        "/actors/external-id/{externalId}": {
+            "get": {
                 "description": "Get a specific actor by its external ID within a namespace",
                 "consumes": [
                     "application/json"
@@ -236,14 +231,14 @@ const docTemplateadmin_api = `{
                             "$ref": "#/definitions/routes.ErrorResponse"
                         }
                     }
-                }
-            },
-            "delete": {
+                },
                 "security": [
                     {
                         "BearerAuth": []
                     }
-                ],
+                ]
+            },
+            "delete": {
                 "description": "Delete a specific actor by its external ID within a namespace",
                 "consumes": [
                     "application/json"
@@ -298,14 +293,14 @@ const docTemplateadmin_api = `{
                             "$ref": "#/definitions/routes.ErrorResponse"
                         }
                     }
-                }
-            },
-            "patch": {
+                },
                 "security": [
                     {
                         "BearerAuth": []
                     }
-                ],
+                ]
+            },
+            "patch": {
                 "description": "Update a specific actor by its external ID within a namespace",
                 "consumes": [
                     "application/json"
@@ -378,16 +373,16 @@ const docTemplateadmin_api = `{
                             "$ref": "#/definitions/routes.ErrorResponse"
                         }
                     }
-                }
-            }
-        },
-        "/actors/{id}": {
-            "get": {
+                },
                 "security": [
                     {
                         "BearerAuth": []
                     }
-                ],
+                ]
+            }
+        },
+        "/actors/{id}": {
+            "get": {
                 "description": "Get a specific actor by its UUID",
                 "consumes": [
                     "application/json"
@@ -439,14 +434,14 @@ const docTemplateadmin_api = `{
                             "$ref": "#/definitions/routes.ErrorResponse"
                         }
                     }
-                }
-            },
-            "delete": {
+                },
                 "security": [
                     {
                         "BearerAuth": []
                     }
-                ],
+                ]
+            },
+            "delete": {
                 "description": "Delete a specific actor by its UUID",
                 "consumes": [
                     "application/json"
@@ -495,14 +490,14 @@ const docTemplateadmin_api = `{
                             "$ref": "#/definitions/routes.ErrorResponse"
                         }
                     }
-                }
-            },
-            "patch": {
+                },
                 "security": [
                     {
                         "BearerAuth": []
                     }
-                ],
+                ]
+            },
+            "patch": {
                 "description": "Update a specific actor by its UUID",
                 "consumes": [
                     "application/json"
@@ -575,16 +570,16 @@ const docTemplateadmin_api = `{
                             "$ref": "#/definitions/routes.ErrorResponse"
                         }
                     }
-                }
-            }
-        },
-        "/connections": {
-            "get": {
+                },
                 "security": [
                     {
                         "BearerAuth": []
                     }
-                ],
+                ]
+            }
+        },
+        "/connections": {
+            "get": {
                 "description": "List connections with optional filtering and pagination. Results are ordered by id unless orderBy is set.",
                 "consumes": [
                     "application/json"
@@ -671,16 +666,16 @@ const docTemplateadmin_api = `{
                             "$ref": "#/definitions/routes.ErrorResponse"
                         }
                     }
-                }
-            }
-        },
-        "/connections/_initiate": {
-            "post": {
+                },
                 "security": [
                     {
                         "BearerAuth": []
                     }
-                ],
+                ]
+            }
+        },
+        "/connections/_initiate": {
+            "post": {
                 "description": "Initiate a new connection to an external service through a connector",
                 "consumes": [
                     "application/json"
@@ -734,16 +729,16 @@ const docTemplateadmin_api = `{
                             "$ref": "#/definitions/routes.ErrorResponse"
                         }
                     }
-                }
-            }
-        },
-        "/connections/{id}": {
-            "get": {
+                },
                 "security": [
                     {
                         "BearerAuth": []
                     }
-                ],
+                ]
+            }
+        },
+        "/connections/{id}": {
+            "get": {
                 "description": "Get a specific connection by its UUID",
                 "consumes": [
                     "application/json"
@@ -795,14 +790,14 @@ const docTemplateadmin_api = `{
                             "$ref": "#/definitions/routes.ErrorResponse"
                         }
                     }
-                }
-            },
-            "patch": {
+                },
                 "security": [
                     {
                         "BearerAuth": []
                     }
-                ],
+                ]
+            },
+            "patch": {
                 "description": "Update a connection's name, labels, or annotations",
                 "consumes": [
                     "application/json"
@@ -875,16 +870,16 @@ const docTemplateadmin_api = `{
                             "$ref": "#/definitions/routes.ErrorResponse"
                         }
                     }
-                }
-            }
-        },
-        "/connections/{id}/_abort": {
-            "post": {
+                },
                 "security": [
                     {
                         "BearerAuth": []
                     }
-                ],
+                ]
+            }
+        },
+        "/connections/{id}/_abort": {
+            "post": {
                 "description": "Abort an in-progress connection setup, cleaning up credentials and deleting the connection",
                 "consumes": [
                     "application/json"
@@ -936,16 +931,16 @@ const docTemplateadmin_api = `{
                             "$ref": "#/definitions/routes.ErrorResponse"
                         }
                     }
-                }
-            }
-        },
-        "/connections/{id}/_cancelSetup": {
-            "post": {
+                },
                 "security": [
                     {
                         "BearerAuth": []
                     }
-                ],
+                ]
+            }
+        },
+        "/connections/{id}/_cancelSetup": {
+            "post": {
                 "description": "Abandon a reconfigure attempt on a ready connection by clearing setup_step and setup_error. The connection remains ready and its previously stored configuration continues to apply.",
                 "consumes": [
                     "application/json"
@@ -997,16 +992,16 @@ const docTemplateadmin_api = `{
                             "$ref": "#/definitions/routes.ErrorResponse"
                         }
                     }
-                }
-            }
-        },
-        "/connections/{id}/_dataSource/{sourceId}": {
-            "get": {
+                },
                 "security": [
                     {
                         "BearerAuth": []
                     }
-                ],
+                ]
+            }
+        },
+        "/connections/{id}/_dataSource/{sourceId}": {
+            "get": {
                 "description": "Fetch dynamic options for a data source defined in the current setup step",
                 "produces": [
                     "application/json"
@@ -1056,16 +1051,16 @@ const docTemplateadmin_api = `{
                             "$ref": "#/definitions/routes.ErrorResponse"
                         }
                     }
-                }
-            }
-        },
-        "/connections/{id}/_disconnect": {
-            "post": {
+                },
                 "security": [
                     {
                         "BearerAuth": []
                     }
-                ],
+                ]
+            }
+        },
+        "/connections/{id}/_disconnect": {
+            "post": {
                 "description": "Disconnect an existing connection and revoke its credentials",
                 "consumes": [
                     "application/json"
@@ -1126,16 +1121,16 @@ const docTemplateadmin_api = `{
                             "$ref": "#/definitions/routes.ErrorResponse"
                         }
                     }
-                }
-            }
-        },
-        "/connections/{id}/_forceState": {
-            "put": {
+                },
                 "security": [
                     {
                         "BearerAuth": []
                     }
-                ],
+                ]
+            }
+        },
+        "/connections/{id}/_forceState": {
+            "put": {
                 "description": "Force a connection to a specific state (admin operation)",
                 "consumes": [
                     "application/json"
@@ -1202,16 +1197,16 @@ const docTemplateadmin_api = `{
                             "$ref": "#/definitions/routes.ErrorResponse"
                         }
                     }
-                }
-            }
-        },
-        "/connections/{id}/_migrateGeneration": {
-            "post": {
+                },
                 "security": [
                     {
                         "BearerAuth": []
                     }
-                ],
+                ]
+            }
+        },
+        "/connections/{id}/_migrateGeneration": {
+            "post": {
                 "description": "Start a workflow that migrates an existing connection to another generation of the same connector",
                 "consumes": [
                     "application/json"
@@ -1278,16 +1273,16 @@ const docTemplateadmin_api = `{
                             "$ref": "#/definitions/routes.ErrorResponse"
                         }
                     }
-                }
-            }
-        },
-        "/connections/{id}/_proxy": {
-            "post": {
+                },
                 "security": [
                     {
                         "BearerAuth": []
                     }
-                ],
+                ]
+            }
+        },
+        "/connections/{id}/_proxy": {
+            "post": {
                 "description": "Proxy an HTTP request through an authenticated connection to the external service.",
                 "consumes": [
                     "application/json"
@@ -1354,16 +1349,16 @@ const docTemplateadmin_api = `{
                             "$ref": "#/definitions/routes.ErrorResponse"
                         }
                     }
-                }
+                },
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ]
             }
         },
         "/connections/{id}/_proxyRaw": {
             "get": {
-                "security": [
-                    {
-                        "BearerAuth": []
-                    }
-                ],
                 "description": "Forward the request method and body to X-AuthProxy-Upstream-URL using the connection's credentials. The upstream status, body, ordinary headers and trailers are streamed back. X-AuthProxy-Send-Evidence is AuthProxy-owned: notSent means no target request was sent, mayHaveSent means a send is possible without a confirmed response, and sent means a target HTTP response was observed, regardless of its status. Evidence accumulates across redirects and credential recovery; OAuth token traffic is excluded. The header is fixed before streaming starts, including for empty responses, and later body errors cannot change it. It does not imply business success or safe retry. Ordinary authentication, validation and proxy errors also carry the header; older servers, global middleware, panic recovery or infrastructure failures may omit it. GET, POST, PUT, PATCH, DELETE, HEAD, OPTIONS, CONNECT and TRACE are accepted; CORS preflight may be handled by global middleware.",
                 "tags": [
                     "proxy"
@@ -1500,14 +1495,14 @@ const docTemplateadmin_api = `{
                             }
                         }
                     }
-                }
+                },
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ]
             },
             "put": {
-                "security": [
-                    {
-                        "BearerAuth": []
-                    }
-                ],
                 "description": "Forward the request method and body to X-AuthProxy-Upstream-URL using the connection's credentials. The upstream status, body, ordinary headers and trailers are streamed back. X-AuthProxy-Send-Evidence is AuthProxy-owned: notSent means no target request was sent, mayHaveSent means a send is possible without a confirmed response, and sent means a target HTTP response was observed, regardless of its status. Evidence accumulates across redirects and credential recovery; OAuth token traffic is excluded. The header is fixed before streaming starts, including for empty responses, and later body errors cannot change it. It does not imply business success or safe retry. Ordinary authentication, validation and proxy errors also carry the header; older servers, global middleware, panic recovery or infrastructure failures may omit it. GET, POST, PUT, PATCH, DELETE, HEAD, OPTIONS, CONNECT and TRACE are accepted; CORS preflight may be handled by global middleware.",
                 "tags": [
                     "proxy"
@@ -1644,14 +1639,14 @@ const docTemplateadmin_api = `{
                             }
                         }
                     }
-                }
+                },
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ]
             },
             "post": {
-                "security": [
-                    {
-                        "BearerAuth": []
-                    }
-                ],
                 "description": "Forward the request method and body to X-AuthProxy-Upstream-URL using the connection's credentials. The upstream status, body, ordinary headers and trailers are streamed back. X-AuthProxy-Send-Evidence is AuthProxy-owned: notSent means no target request was sent, mayHaveSent means a send is possible without a confirmed response, and sent means a target HTTP response was observed, regardless of its status. Evidence accumulates across redirects and credential recovery; OAuth token traffic is excluded. The header is fixed before streaming starts, including for empty responses, and later body errors cannot change it. It does not imply business success or safe retry. Ordinary authentication, validation and proxy errors also carry the header; older servers, global middleware, panic recovery or infrastructure failures may omit it. GET, POST, PUT, PATCH, DELETE, HEAD, OPTIONS, CONNECT and TRACE are accepted; CORS preflight may be handled by global middleware.",
                 "tags": [
                     "proxy"
@@ -1788,14 +1783,14 @@ const docTemplateadmin_api = `{
                             }
                         }
                     }
-                }
+                },
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ]
             },
             "delete": {
-                "security": [
-                    {
-                        "BearerAuth": []
-                    }
-                ],
                 "description": "Forward the request method and body to X-AuthProxy-Upstream-URL using the connection's credentials. The upstream status, body, ordinary headers and trailers are streamed back. X-AuthProxy-Send-Evidence is AuthProxy-owned: notSent means no target request was sent, mayHaveSent means a send is possible without a confirmed response, and sent means a target HTTP response was observed, regardless of its status. Evidence accumulates across redirects and credential recovery; OAuth token traffic is excluded. The header is fixed before streaming starts, including for empty responses, and later body errors cannot change it. It does not imply business success or safe retry. Ordinary authentication, validation and proxy errors also carry the header; older servers, global middleware, panic recovery or infrastructure failures may omit it. GET, POST, PUT, PATCH, DELETE, HEAD, OPTIONS, CONNECT and TRACE are accepted; CORS preflight may be handled by global middleware.",
                 "tags": [
                     "proxy"
@@ -1932,14 +1927,14 @@ const docTemplateadmin_api = `{
                             }
                         }
                     }
-                }
+                },
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ]
             },
             "options": {
-                "security": [
-                    {
-                        "BearerAuth": []
-                    }
-                ],
                 "description": "Forward the request method and body to X-AuthProxy-Upstream-URL using the connection's credentials. The upstream status, body, ordinary headers and trailers are streamed back. X-AuthProxy-Send-Evidence is AuthProxy-owned: notSent means no target request was sent, mayHaveSent means a send is possible without a confirmed response, and sent means a target HTTP response was observed, regardless of its status. Evidence accumulates across redirects and credential recovery; OAuth token traffic is excluded. The header is fixed before streaming starts, including for empty responses, and later body errors cannot change it. It does not imply business success or safe retry. Ordinary authentication, validation and proxy errors also carry the header; older servers, global middleware, panic recovery or infrastructure failures may omit it. GET, POST, PUT, PATCH, DELETE, HEAD, OPTIONS, CONNECT and TRACE are accepted; CORS preflight may be handled by global middleware.",
                 "tags": [
                     "proxy"
@@ -2076,14 +2071,14 @@ const docTemplateadmin_api = `{
                             }
                         }
                     }
-                }
+                },
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ]
             },
             "head": {
-                "security": [
-                    {
-                        "BearerAuth": []
-                    }
-                ],
                 "description": "Forward the request method and body to X-AuthProxy-Upstream-URL using the connection's credentials. The upstream status, body, ordinary headers and trailers are streamed back. X-AuthProxy-Send-Evidence is AuthProxy-owned: notSent means no target request was sent, mayHaveSent means a send is possible without a confirmed response, and sent means a target HTTP response was observed, regardless of its status. Evidence accumulates across redirects and credential recovery; OAuth token traffic is excluded. The header is fixed before streaming starts, including for empty responses, and later body errors cannot change it. It does not imply business success or safe retry. Ordinary authentication, validation and proxy errors also carry the header; older servers, global middleware, panic recovery or infrastructure failures may omit it. GET, POST, PUT, PATCH, DELETE, HEAD, OPTIONS, CONNECT and TRACE are accepted; CORS preflight may be handled by global middleware.",
                 "tags": [
                     "proxy"
@@ -2220,14 +2215,14 @@ const docTemplateadmin_api = `{
                             }
                         }
                     }
-                }
+                },
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ]
             },
             "patch": {
-                "security": [
-                    {
-                        "BearerAuth": []
-                    }
-                ],
                 "description": "Forward the request method and body to X-AuthProxy-Upstream-URL using the connection's credentials. The upstream status, body, ordinary headers and trailers are streamed back. X-AuthProxy-Send-Evidence is AuthProxy-owned: notSent means no target request was sent, mayHaveSent means a send is possible without a confirmed response, and sent means a target HTTP response was observed, regardless of its status. Evidence accumulates across redirects and credential recovery; OAuth token traffic is excluded. The header is fixed before streaming starts, including for empty responses, and later body errors cannot change it. It does not imply business success or safe retry. Ordinary authentication, validation and proxy errors also carry the header; older servers, global middleware, panic recovery or infrastructure failures may omit it. GET, POST, PUT, PATCH, DELETE, HEAD, OPTIONS, CONNECT and TRACE are accepted; CORS preflight may be handled by global middleware.",
                 "tags": [
                     "proxy"
@@ -2364,16 +2359,16 @@ const docTemplateadmin_api = `{
                             }
                         }
                     }
-                }
+                },
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ]
             }
         },
         "/connections/{id}/_reauth": {
             "post": {
-                "security": [
-                    {
-                        "BearerAuth": []
-                    }
-                ],
                 "description": "Re-run the credential-collection portion of setup against an existing Ready connection. Used for user-driven credential rotation and as the recovery path when a connection is unhealthy. For api-key, returns a fresh credentials form (no prior values pre-filled); on submit the existing credential row is soft-deleted and a new one inserted in the same transaction. For OAuth2, restarts at preconnect:0 if defined, otherwise re-initiates the OAuth redirect. The connection's lifecycle state stays Ready throughout.",
                 "consumes": [
                     "application/json"
@@ -2428,16 +2423,16 @@ const docTemplateadmin_api = `{
                             "$ref": "#/definitions/routes.ErrorResponse"
                         }
                     }
-                }
-            }
-        },
-        "/connections/{id}/_reconfigure": {
-            "post": {
+                },
                 "security": [
                     {
                         "BearerAuth": []
                     }
-                ],
+                ]
+            }
+        },
+        "/connections/{id}/_reconfigure": {
+            "post": {
                 "description": "Restart the configure phase for a completed connection, allowing re-entry of post-auth settings",
                 "consumes": [
                     "application/json"
@@ -2492,16 +2487,16 @@ const docTemplateadmin_api = `{
                             "$ref": "#/definitions/routes.ErrorResponse"
                         }
                     }
-                }
-            }
-        },
-        "/connections/{id}/_retry": {
-            "post": {
+                },
                 "security": [
                     {
                         "BearerAuth": []
                     }
-                ],
+                ]
+            }
+        },
+        "/connections/{id}/_retry": {
+            "post": {
                 "description": "Retry a connection setup that ended in a terminal failure state. Applies to any setup-phase failure: an auth-phase failure such as an OAuth token-exchange error (auth_failed) or a probe failure during verify (verify_failed). Clears the recorded error and either returns to the first preconnect step (if the connector defines one, so the user can correct any input that led to the failure) or re-initiates the auth flow from scratch.",
                 "consumes": [
                     "application/json"
@@ -2556,16 +2551,16 @@ const docTemplateadmin_api = `{
                             "$ref": "#/definitions/routes.ErrorResponse"
                         }
                     }
-                }
-            }
-        },
-        "/connections/{id}/_setupStep": {
-            "get": {
+                },
                 "security": [
                     {
                         "BearerAuth": []
                     }
-                ],
+                ]
+            }
+        },
+        "/connections/{id}/_setupStep": {
+            "get": {
                 "description": "Get the current setup step for a connection, used to resume an interrupted setup flow",
                 "produces": [
                     "application/json"
@@ -2614,16 +2609,16 @@ const docTemplateadmin_api = `{
                             "$ref": "#/definitions/routes.ErrorResponse"
                         }
                     }
-                }
-            }
-        },
-        "/connections/{id}/_submit": {
-            "post": {
+                },
                 "security": [
                     {
                         "BearerAuth": []
                     }
-                ],
+                ]
+            }
+        },
+        "/connections/{id}/_submit": {
+            "post": {
                 "description": "Submit form data for a connection setup step",
                 "consumes": [
                     "application/json"
@@ -2678,16 +2673,16 @@ const docTemplateadmin_api = `{
                             "$ref": "#/definitions/routes.ErrorResponse"
                         }
                     }
-                }
-            }
-        },
-        "/connections/{id}/scopes": {
-            "get": {
+                },
                 "security": [
                     {
                         "BearerAuth": []
                     }
-                ],
+                ]
+            }
+        },
+        "/connections/{id}/scopes": {
+            "get": {
                 "description": "Returns the requested and granted OAuth2 scopes for the connection's current token. Only valid for OAuth2 connections.",
                 "produces": [
                     "application/json"
@@ -2742,16 +2737,16 @@ const docTemplateadmin_api = `{
                             "$ref": "#/definitions/routes.ErrorResponse"
                         }
                     }
-                }
-            }
-        },
-        "/connections/{id}/toolsets": {
-            "get": {
+                },
                 "security": [
                     {
                         "BearerAuth": []
                     }
-                ],
+                ]
+            }
+        },
+        "/connections/{id}/toolsets": {
+            "get": {
                 "description": "List the ToolSets assigned to a connection with their installation status. Requires connections:get on the connection; only ToolSets the caller can read with toolsets:get are returned, so a ToolSet in an ancestor namespace is omitted without that grant. This reports status and grants no Tool invocation.",
                 "produces": [
                     "application/json"
@@ -2818,16 +2813,16 @@ const docTemplateadmin_api = `{
                             "$ref": "#/definitions/routes.ErrorResponse"
                         }
                     }
-                }
-            }
-        },
-        "/connectors": {
-            "get": {
+                },
                 "security": [
                     {
                         "BearerAuth": []
                     }
-                ],
+                ]
+            }
+        },
+        "/connectors": {
+            "get": {
                 "description": "List connectors with optional filtering and pagination. Results are ordered by id unless orderBy is set.",
                 "consumes": [
                     "application/json"
@@ -2908,14 +2903,14 @@ const docTemplateadmin_api = `{
                             "$ref": "#/definitions/routes.ErrorResponse"
                         }
                     }
-                }
-            },
-            "post": {
+                },
                 "security": [
                     {
                         "BearerAuth": []
                     }
-                ],
+                ]
+            },
+            "post": {
                 "description": "Create a new connector with generation 1 in draft state",
                 "consumes": [
                     "application/json"
@@ -2975,16 +2970,16 @@ const docTemplateadmin_api = `{
                             "$ref": "#/definitions/routes.ErrorResponse"
                         }
                     }
-                }
-            }
-        },
-        "/connectors/{id}": {
-            "get": {
+                },
                 "security": [
                     {
                         "BearerAuth": []
                     }
-                ],
+                ]
+            }
+        },
+        "/connectors/{id}": {
+            "get": {
                 "description": "Get a connector by its ID. Returns the primary generation when one exists; otherwise the newest draft, then active, then archived generation.",
                 "consumes": [
                     "application/json"
@@ -3036,14 +3031,14 @@ const docTemplateadmin_api = `{
                             "$ref": "#/definitions/routes.ErrorResponse"
                         }
                     }
-                }
-            },
-            "patch": {
+                },
                 "security": [
                     {
                         "BearerAuth": []
                     }
-                ],
+                ]
+            },
+            "patch": {
                 "description": "Update a connector-level name and/or its draft definition metadata",
                 "consumes": [
                     "application/json"
@@ -3116,16 +3111,16 @@ const docTemplateadmin_api = `{
                             "$ref": "#/definitions/routes.ErrorResponse"
                         }
                     }
-                }
-            }
-        },
-        "/connectors/{id}/_archive": {
-            "post": {
+                },
                 "security": [
                     {
                         "BearerAuth": []
                     }
-                ],
+                ]
+            }
+        },
+        "/connectors/{id}/_archive": {
+            "post": {
                 "description": "Start a workflow that archives a connector after disconnecting its connections",
                 "consumes": [
                     "application/json"
@@ -3198,16 +3193,16 @@ const docTemplateadmin_api = `{
                             "$ref": "#/definitions/routes.ErrorResponse"
                         }
                     }
-                }
-            }
-        },
-        "/connectors/{id}/_disconnectAll": {
-            "post": {
+                },
                 "security": [
                     {
                         "BearerAuth": []
                     }
-                ],
+                ]
+            }
+        },
+        "/connectors/{id}/_disconnectAll": {
+            "post": {
                 "description": "Start a workflow that disconnects all connections for a connector",
                 "consumes": [
                     "application/json"
@@ -3280,16 +3275,16 @@ const docTemplateadmin_api = `{
                             "$ref": "#/definitions/routes.ErrorResponse"
                         }
                     }
-                }
-            }
-        },
-        "/connectors/{id}/generations": {
-            "get": {
+                },
                 "security": [
                     {
                         "BearerAuth": []
                     }
-                ],
+                ]
+            }
+        },
+        "/connectors/{id}/generations": {
+            "get": {
                 "description": "List all generations of a specific connector, oldest first unless orderBy is set.",
                 "consumes": [
                     "application/json"
@@ -3377,14 +3372,14 @@ const docTemplateadmin_api = `{
                             "$ref": "#/definitions/routes.ErrorResponse"
                         }
                     }
-                }
-            },
-            "post": {
+                },
                 "security": [
                     {
                         "BearerAuth": []
                     }
-                ],
+                ]
+            },
+            "post": {
                 "description": "Create a new draft generation for an existing connector",
                 "consumes": [
                     "application/json"
@@ -3456,16 +3451,16 @@ const docTemplateadmin_api = `{
                             "$ref": "#/definitions/routes.ErrorResponse"
                         }
                     }
-                }
-            }
-        },
-        "/connectors/{id}/generations/{generation}": {
-            "get": {
+                },
                 "security": [
                     {
                         "BearerAuth": []
                     }
-                ],
+                ]
+            }
+        },
+        "/connectors/{id}/generations/{generation}": {
+            "get": {
                 "description": "Get a specific generation of a connector",
                 "consumes": [
                     "application/json"
@@ -3524,14 +3519,14 @@ const docTemplateadmin_api = `{
                             "$ref": "#/definitions/routes.ErrorResponse"
                         }
                     }
-                }
-            },
-            "patch": {
+                },
                 "security": [
                     {
                         "BearerAuth": []
                     }
-                ],
+                ]
+            },
+            "patch": {
                 "description": "Update a specific draft generation of a connector",
                 "consumes": [
                     "application/json"
@@ -3611,16 +3606,16 @@ const docTemplateadmin_api = `{
                             "$ref": "#/definitions/routes.ErrorResponse"
                         }
                     }
-                }
-            }
-        },
-        "/connectors/{id}/generations/{generation}/_forceState": {
-            "put": {
+                },
                 "security": [
                     {
                         "BearerAuth": []
                     }
-                ],
+                ]
+            }
+        },
+        "/connectors/{id}/generations/{generation}/_forceState": {
+            "put": {
                 "description": "Force a connector generation to a specific state (admin operation)",
                 "consumes": [
                     "application/json"
@@ -3694,16 +3689,16 @@ const docTemplateadmin_api = `{
                             "$ref": "#/definitions/routes.ErrorResponse"
                         }
                     }
-                }
-            }
-        },
-        "/keys": {
-            "get": {
+                },
                 "security": [
                     {
                         "BearerAuth": []
                     }
-                ],
+                ]
+            }
+        },
+        "/keys": {
+            "get": {
                 "description": "List keys with optional filtering and pagination. Results are ordered by id unless orderBy is set.",
                 "consumes": [
                     "application/json"
@@ -3784,14 +3779,14 @@ const docTemplateadmin_api = `{
                             "$ref": "#/definitions/routes.ErrorResponse"
                         }
                     }
-                }
-            },
-            "post": {
+                },
                 "security": [
                     {
                         "BearerAuth": []
                     }
-                ],
+                ]
+            },
+            "post": {
                 "description": "Create a new key",
                 "consumes": [
                     "application/json"
@@ -3845,16 +3840,16 @@ const docTemplateadmin_api = `{
                             "$ref": "#/definitions/routes.ErrorResponse"
                         }
                     }
-                }
-            }
-        },
-        "/keys/{id}": {
-            "get": {
+                },
                 "security": [
                     {
                         "BearerAuth": []
                     }
-                ],
+                ]
+            }
+        },
+        "/keys/{id}": {
+            "get": {
                 "description": "Get a specific key by ID",
                 "consumes": [
                     "application/json"
@@ -3906,14 +3901,14 @@ const docTemplateadmin_api = `{
                             "$ref": "#/definitions/routes.ErrorResponse"
                         }
                     }
-                }
-            },
-            "delete": {
+                },
                 "security": [
                     {
                         "BearerAuth": []
                     }
-                ],
+                ]
+            },
+            "delete": {
                 "description": "Soft delete a key",
                 "consumes": [
                     "application/json"
@@ -3956,14 +3951,14 @@ const docTemplateadmin_api = `{
                             "$ref": "#/definitions/routes.ErrorResponse"
                         }
                     }
-                }
-            },
-            "patch": {
+                },
                 "security": [
                     {
                         "BearerAuth": []
                     }
-                ],
+                ]
+            },
+            "patch": {
                 "description": "Update a key's desired state, provider configuration, name, labels, or annotations",
                 "consumes": [
                     "application/json"
@@ -4030,16 +4025,16 @@ const docTemplateadmin_api = `{
                             "$ref": "#/definitions/routes.ErrorResponse"
                         }
                     }
-                }
-            }
-        },
-        "/keys/{id}/unused": {
-            "delete": {
+                },
                 "security": [
                     {
                         "BearerAuth": []
                     }
-                ],
+                ]
+            }
+        },
+        "/keys/{id}/unused": {
+            "delete": {
                 "description": "Refuse deletion if the key has namespace references or any data-encryption-key history.",
                 "tags": [
                     "keys"
@@ -4064,16 +4059,16 @@ const docTemplateadmin_api = `{
                             "$ref": "#/definitions/routes.ErrorResponse"
                         }
                     }
-                }
-            }
-        },
-        "/metrics/query": {
-            "post": {
+                },
                 "security": [
                     {
                         "BearerAuth": []
                     }
-                ],
+                ]
+            }
+        },
+        "/metrics/query": {
+            "post": {
                 "description": "Query application metrics over a time range",
                 "consumes": [
                     "application/json"
@@ -4127,16 +4122,16 @@ const docTemplateadmin_api = `{
                             "$ref": "#/definitions/routes.ErrorResponse"
                         }
                     }
-                }
-            }
-        },
-        "/metrics/request-events": {
-            "get": {
+                },
                 "security": [
                     {
                         "BearerAuth": []
                     }
-                ],
+                ]
+            }
+        },
+        "/metrics/request-events": {
+            "get": {
                 "description": "List immutable request-event projections with optional filtering and pagination",
                 "consumes": [
                     "application/json"
@@ -4277,16 +4272,16 @@ const docTemplateadmin_api = `{
                             "$ref": "#/definitions/routes.ErrorResponse"
                         }
                     }
-                }
-            }
-        },
-        "/metrics/request-events/{id}": {
-            "get": {
+                },
                 "security": [
                     {
                         "BearerAuth": []
                     }
-                ],
+                ]
+            }
+        },
+        "/metrics/request-events/{id}": {
+            "get": {
                 "description": "Get a specific immutable request event by its ID",
                 "consumes": [
                     "application/json"
@@ -4338,16 +4333,16 @@ const docTemplateadmin_api = `{
                             "$ref": "#/definitions/routes.ErrorResponse"
                         }
                     }
-                }
-            }
-        },
-        "/metrics/schema": {
-            "get": {
+                },
                 "security": [
                     {
                         "BearerAuth": []
                     }
-                ],
+                ]
+            }
+        },
+        "/metrics/schema": {
+            "get": {
                 "description": "Get supported application metrics, aggregations, group-by dimensions, and metric kinds",
                 "produces": [
                     "application/json"
@@ -4375,16 +4370,16 @@ const docTemplateadmin_api = `{
                             "$ref": "#/definitions/routes.ErrorResponse"
                         }
                     }
-                }
-            }
-        },
-        "/namespaces": {
-            "get": {
+                },
                 "security": [
                     {
                         "BearerAuth": []
                     }
-                ],
+                ]
+            }
+        },
+        "/namespaces": {
+            "get": {
                 "description": "List namespaces with optional filtering and pagination. Results are ordered by path unless orderBy is set.",
                 "consumes": [
                     "application/json"
@@ -4471,14 +4466,14 @@ const docTemplateadmin_api = `{
                             "$ref": "#/definitions/routes.ErrorResponse"
                         }
                     }
-                }
-            },
-            "post": {
+                },
                 "security": [
                     {
                         "BearerAuth": []
                     }
-                ],
+                ]
+            },
+            "post": {
                 "description": "Create a new namespace",
                 "consumes": [
                     "application/json"
@@ -4532,16 +4527,16 @@ const docTemplateadmin_api = `{
                             "$ref": "#/definitions/routes.ErrorResponse"
                         }
                     }
-                }
-            }
-        },
-        "/namespaces/{path}": {
-            "get": {
+                },
                 "security": [
                     {
                         "BearerAuth": []
                     }
-                ],
+                ]
+            }
+        },
+        "/namespaces/{path}": {
+            "get": {
                 "description": "Get a specific namespace by its path",
                 "consumes": [
                     "application/json"
@@ -4593,14 +4588,14 @@ const docTemplateadmin_api = `{
                             "$ref": "#/definitions/routes.ErrorResponse"
                         }
                     }
-                }
-            },
-            "patch": {
+                },
                 "security": [
                     {
                         "BearerAuth": []
                     }
-                ],
+                ]
+            },
+            "patch": {
                 "description": "Update a namespace's desired encryption key, labels, and annotations. Set spec.encryptionKeyRef to null to clear it. Namespace identity cannot be changed.",
                 "consumes": [
                     "application/json"
@@ -4661,16 +4656,16 @@ const docTemplateadmin_api = `{
                             "$ref": "#/definitions/routes.ErrorResponse"
                         }
                     }
-                }
-            }
-        },
-        "/notifications": {
-            "get": {
+                },
                 "security": [
                     {
                         "BearerAuth": []
                     }
-                ],
+                ]
+            }
+        },
+        "/notifications": {
+            "get": {
                 "description": "List active actor-visible notifications",
                 "produces": [
                     "application/json"
@@ -4736,16 +4731,16 @@ const docTemplateadmin_api = `{
                             "$ref": "#/definitions/routes.ErrorResponse"
                         }
                     }
-                }
-            }
-        },
-        "/notifications/_viewed": {
-            "post": {
+                },
                 "security": [
                     {
                         "BearerAuth": []
                     }
-                ],
+                ]
+            }
+        },
+        "/notifications/_viewed": {
+            "post": {
                 "description": "Mark multiple notifications viewed for the authenticated actor",
                 "consumes": [
                     "application/json"
@@ -4805,16 +4800,16 @@ const docTemplateadmin_api = `{
                             "$ref": "#/definitions/routes.ErrorResponse"
                         }
                     }
-                }
-            }
-        },
-        "/notifications/{id}/_viewed": {
-            "post": {
+                },
                 "security": [
                     {
                         "BearerAuth": []
                     }
-                ],
+                ]
+            }
+        },
+        "/notifications/{id}/_viewed": {
+            "post": {
                 "description": "Mark a notification viewed for the authenticated actor",
                 "consumes": [
                     "application/json"
@@ -4881,16 +4876,16 @@ const docTemplateadmin_api = `{
                             "$ref": "#/definitions/routes.ErrorResponse"
                         }
                     }
-                }
-            }
-        },
-        "/rate-limits": {
-            "get": {
+                },
                 "security": [
                     {
                         "BearerAuth": []
                     }
-                ],
+                ]
+            }
+        },
+        "/rate-limits": {
+            "get": {
                 "description": "List rate limits with optional filtering and pagination. Results are ordered by id unless orderBy is set.",
                 "consumes": [
                     "application/json"
@@ -4965,14 +4960,14 @@ const docTemplateadmin_api = `{
                             "$ref": "#/definitions/routes.ErrorResponse"
                         }
                     }
-                }
-            },
-            "post": {
+                },
                 "security": [
                     {
                         "BearerAuth": []
                     }
-                ],
+                ]
+            },
+            "post": {
                 "description": "Create a new rate limit resource",
                 "consumes": [
                     "application/json"
@@ -5026,16 +5021,16 @@ const docTemplateadmin_api = `{
                             "$ref": "#/definitions/routes.ErrorResponse"
                         }
                     }
-                }
-            }
-        },
-        "/rate-limits/_dryRun": {
-            "post": {
+                },
                 "security": [
                     {
                         "BearerAuth": []
                     }
-                ],
+                ]
+            }
+        },
+        "/rate-limits/_dryRun": {
+            "post": {
                 "description": "Evaluate which rate-limit rules would apply to a synthesized request, and whether each would limit it. Counters are NOT incremented — the endpoint uses Limiter.Peek to inspect counter state without writing. Useful for validating selectors / buckets / algorithms without sending real traffic.",
                 "consumes": [
                     "application/json"
@@ -5095,16 +5090,16 @@ const docTemplateadmin_api = `{
                             "$ref": "#/definitions/routes.ErrorResponse"
                         }
                     }
-                }
-            }
-        },
-        "/rate-limits/{id}": {
-            "get": {
+                },
                 "security": [
                     {
                         "BearerAuth": []
                     }
-                ],
+                ]
+            }
+        },
+        "/rate-limits/{id}": {
+            "get": {
                 "description": "Get a specific rate limit by ID",
                 "consumes": [
                     "application/json"
@@ -5156,14 +5151,14 @@ const docTemplateadmin_api = `{
                             "$ref": "#/definitions/routes.ErrorResponse"
                         }
                     }
-                }
-            },
-            "delete": {
+                },
                 "security": [
                     {
                         "BearerAuth": []
                     }
-                ],
+                ]
+            },
+            "delete": {
                 "description": "Soft delete a rate limit",
                 "consumes": [
                     "application/json"
@@ -5206,14 +5201,14 @@ const docTemplateadmin_api = `{
                             "$ref": "#/definitions/routes.ErrorResponse"
                         }
                     }
-                }
-            },
-            "patch": {
+                },
                 "security": [
                     {
                         "BearerAuth": []
                     }
-                ],
+                ]
+            },
+            "patch": {
                 "description": "Update a rate limit's name, spec, labels, or annotations",
                 "consumes": [
                     "application/json"
@@ -5280,16 +5275,16 @@ const docTemplateadmin_api = `{
                             "$ref": "#/definitions/routes.ErrorResponse"
                         }
                     }
-                }
-            }
-        },
-        "/search/resources": {
-            "get": {
+                },
                 "security": [
                     {
                         "BearerAuth": []
                     }
-                ],
+                ]
+            }
+        },
+        "/search/resources": {
+            "get": {
                 "description": "Search durable resources by first-class name, label value, and exact label selector, or seed a bounded recent-resource cache",
                 "produces": [
                     "application/json"
@@ -5365,7 +5360,12 @@ const docTemplateadmin_api = `{
                             "$ref": "#/definitions/routes.ErrorResponse"
                         }
                     }
-                }
+                },
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ]
             }
         },
         "/session/_initiate": {
@@ -5452,11 +5452,6 @@ const docTemplateadmin_api = `{
         },
         "/tasks/{encryptedTaskInfo}": {
             "get": {
-                "security": [
-                    {
-                        "BearerAuth": []
-                    }
-                ],
                 "description": "Get the status of a background task by its encrypted task info",
                 "consumes": [
                     "application/json"
@@ -5514,16 +5509,16 @@ const docTemplateadmin_api = `{
                             "$ref": "#/definitions/routes.ErrorResponse"
                         }
                     }
-                }
-            }
-        },
-        "/tools": {
-            "get": {
+                },
                 "security": [
                     {
                         "BearerAuth": []
                     }
-                ],
+                ]
+            }
+        },
+        "/tools": {
+            "get": {
                 "description": "List Tool management resources visible to the caller",
                 "consumes": [
                     "application/json"
@@ -5604,14 +5599,14 @@ const docTemplateadmin_api = `{
                             "$ref": "#/definitions/routes.ErrorResponse"
                         }
                     }
-                }
-            },
-            "post": {
+                },
                 "security": [
                     {
                         "BearerAuth": []
                     }
-                ],
+                ]
+            },
+            "post": {
                 "description": "Create a standalone Tool bound to a connection in the same namespace. The definition is compiled before revision 1 is published.",
                 "consumes": [
                     "application/json"
@@ -5671,16 +5666,16 @@ const docTemplateadmin_api = `{
                             "$ref": "#/definitions/routes.ErrorResponse"
                         }
                     }
-                }
-            }
-        },
-        "/tools/{id}": {
-            "get": {
+                },
                 "security": [
                     {
                         "BearerAuth": []
                     }
-                ],
+                ]
+            }
+        },
+        "/tools/{id}": {
+            "get": {
                 "description": "Get a Tool's management resource, including its active definition and revision",
                 "consumes": [
                     "application/json"
@@ -5738,14 +5733,14 @@ const docTemplateadmin_api = `{
                             "$ref": "#/definitions/routes.ErrorResponse"
                         }
                     }
-                }
-            },
-            "delete": {
+                },
                 "security": [
                     {
                         "BearerAuth": []
                     }
-                ],
+                ]
+            },
+            "delete": {
                 "description": "Soft delete a standalone Tool, retaining its revision history. Generated Tools return 409.",
                 "consumes": [
                     "application/json"
@@ -5800,14 +5795,14 @@ const docTemplateadmin_api = `{
                             "$ref": "#/definitions/routes.ErrorResponse"
                         }
                     }
-                }
-            },
-            "patch": {
+                },
                 "security": [
                     {
                         "BearerAuth": []
                     }
-                ],
+                ]
+            },
+            "patch": {
                 "description": "Patch a standalone Tool. The complete merged definition is compiled and published atomically as the next revision; later invocations use it immediately. Generated Tools return 409.",
                 "consumes": [
                     "application/json"
@@ -5880,16 +5875,16 @@ const docTemplateadmin_api = `{
                             "$ref": "#/definitions/routes.ErrorResponse"
                         }
                     }
-                }
-            }
-        },
-        "/toolsets": {
-            "get": {
+                },
                 "security": [
                     {
                         "BearerAuth": []
                     }
-                ],
+                ]
+            }
+        },
+        "/toolsets": {
+            "get": {
                 "description": "List ToolSets visible to the caller, each in its default projection",
                 "consumes": [
                     "application/json"
@@ -5964,14 +5959,14 @@ const docTemplateadmin_api = `{
                             "$ref": "#/definitions/routes.ErrorResponse"
                         }
                     }
-                }
-            },
-            "post": {
+                },
                 "security": [
                     {
                         "BearerAuth": []
                     }
-                ],
+                ]
+            },
+            "post": {
                 "description": "Create a ToolSet and its first generation. Every explicit template is compiled first. The generation is a draft unless spec.release.desiredState is primary, which publishes it. Only explicit sources are supported.",
                 "consumes": [
                     "application/json"
@@ -6031,16 +6026,16 @@ const docTemplateadmin_api = `{
                             "$ref": "#/definitions/routes.ErrorResponse"
                         }
                     }
-                }
-            }
-        },
-        "/toolsets/{id}": {
-            "get": {
+                },
                 "security": [
                     {
                         "BearerAuth": []
                     }
-                ],
+                ]
+            }
+        },
+        "/toolsets/{id}": {
+            "get": {
                 "description": "Get a ToolSet's default projection: its primary generation, otherwise its draft. The connection selector is always the current shared selector.",
                 "consumes": [
                     "application/json"
@@ -6098,14 +6093,14 @@ const docTemplateadmin_api = `{
                             "$ref": "#/definitions/routes.ErrorResponse"
                         }
                     }
-                }
-            },
-            "delete": {
+                },
                 "security": [
                     {
                         "BearerAuth": []
                     }
-                ],
+                ]
+            },
+            "delete": {
                 "description": "Soft delete a ToolSet. All of its generations become unreadable immediately.",
                 "consumes": [
                     "application/json"
@@ -6154,14 +6149,14 @@ const docTemplateadmin_api = `{
                             "$ref": "#/definitions/routes.ErrorResponse"
                         }
                     }
-                }
-            },
-            "patch": {
+                },
                 "security": [
                     {
                         "BearerAuth": []
                     }
-                ],
+                ]
+            },
+            "patch": {
                 "description": "Patch a ToolSet through its logical endpoint. Metadata and spec.connectionSelector change the logical ToolSet without creating a generation or migrating connections. spec.definition and spec.release edit the draft, cloning the newest generation into one if needed. A definition sent with desiredState primary is published; desiredState primary alone is already satisfied by an existing primary, so publish a pending draft through its generation endpoint.",
                 "consumes": [
                     "application/json"
@@ -6234,16 +6229,16 @@ const docTemplateadmin_api = `{
                             "$ref": "#/definitions/routes.ErrorResponse"
                         }
                     }
-                }
-            }
-        },
-        "/toolsets/{id}/generations": {
-            "get": {
+                },
                 "security": [
                     {
                         "BearerAuth": []
                     }
-                ],
+                ]
+            }
+        },
+        "/toolsets/{id}/generations": {
+            "get": {
                 "description": "List a ToolSet's generations, oldest first by default. Each projects the current shared connection selector.",
                 "consumes": [
                     "application/json"
@@ -6319,14 +6314,14 @@ const docTemplateadmin_api = `{
                             "$ref": "#/definitions/routes.ErrorResponse"
                         }
                     }
-                }
-            },
-            "post": {
+                },
                 "security": [
                     {
                         "BearerAuth": []
                     }
-                ],
+                ]
+            },
+            "post": {
                 "description": "Create a draft generation cloned from the newest generation. An optional patch may replace spec.definition or request desiredState primary to publish it. Metadata and connection selector changes are rejected here. Returns 409 if a draft already exists.",
                 "consumes": [
                     "application/json"
@@ -6398,16 +6393,16 @@ const docTemplateadmin_api = `{
                             "$ref": "#/definitions/routes.ErrorResponse"
                         }
                     }
-                }
-            }
-        },
-        "/toolsets/{id}/generations/{generation}": {
-            "get": {
+                },
                 "security": [
                     {
                         "BearerAuth": []
                     }
-                ],
+                ]
+            }
+        },
+        "/toolsets/{id}/generations/{generation}": {
+            "get": {
                 "description": "Get one ToolSet generation projected with the current shared connection selector",
                 "consumes": [
                     "application/json"
@@ -6472,14 +6467,14 @@ const docTemplateadmin_api = `{
                             "$ref": "#/definitions/routes.ErrorResponse"
                         }
                     }
-                }
-            },
-            "patch": {
+                },
                 "security": [
                     {
                         "BearerAuth": []
                     }
-                ],
+                ]
+            },
+            "patch": {
                 "description": "Patch one draft generation's spec.definition or publish it with desiredState primary, which demotes the previous primary to active without migrating connections. Metadata and connection selector changes are rejected here. Published generations are immutable; an empty or primary-only patch on one is a no-op.",
                 "consumes": [
                     "application/json"
@@ -6559,7 +6554,12 @@ const docTemplateadmin_api = `{
                             "$ref": "#/definitions/routes.ErrorResponse"
                         }
                     }
-                }
+                },
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ]
             }
         }
     },
