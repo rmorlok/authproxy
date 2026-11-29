@@ -9,7 +9,7 @@ RUN npm ci
 COPY plugins/grafana/authproxy-datasource/ ./
 RUN npm run frontend:build
 
-FROM --platform=$BUILDPLATFORM golang:1.25-bookworm AS backend-builder
+FROM --platform=$BUILDPLATFORM golang:1.27-bookworm AS backend-builder
 ARG TARGETOS
 ARG TARGETARCH
 WORKDIR /src/plugins/grafana/authproxy-datasource

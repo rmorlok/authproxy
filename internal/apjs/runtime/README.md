@@ -779,7 +779,8 @@ and does not call their `toJSON` methods; return `endpoint.href` or explicitly
 call `endpoint.toJSON()` when a result needs the URL string.
 
 Parsing uses [WHATWG URL parser v0.6.2](https://github.com/nlnwa/whatwg-url/tree/v0.6.2),
-the version compatible with this repository's Go 1.25 requirement, with the
+the version originally selected for Go 1.25 compatibility (v0.8+ requires Go 1.27
+and has not been evaluated yet), with the
 HTTP(S) restriction above. Its query API is not exposed; the bounded
 `URLSearchParams` implementation owns that surface. Before each native parse,
 the host reserves `max(1, n)²` from both shared work and allocation budgets.
