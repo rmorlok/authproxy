@@ -78,10 +78,12 @@ func (s *service) applyToolSetBindingMigration(
 	if err != nil {
 		return nil, mapToolSetMigrationError(err)
 	}
+
 	// A worker can lose its activity result after a successful commit. Only
 	// this operation's receipt proves completion. Another operation may have
 	// installed the same target generation in the meantime.
-	if migration.operationID != "" && binding.InventoryOperationID == migration.operationID {
+	if migration.operationID != "" &&
+		binding.InventoryOperationID == migration.operationID {
 		return binding, nil
 	}
 
