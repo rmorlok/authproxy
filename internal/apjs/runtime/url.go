@@ -35,13 +35,16 @@ type urlParser interface {
 // always implemented BasicParsing, so a failed assertion means an incompatible
 // library upgrade and panics rather than silently losing base resolution.
 func newURLParser() urlParser {
-	return whatwgurl.NewParser(whatwgurl.WithReportValidationErrors(false)).(urlParser)
+	return whatwgurl.NewParser(
+		whatwgurl.WithReportValidationErrors(false),
+	).(urlParser)
 }
 
 // newURLHost creates independent receiver state around a private parser.
 func newURLHost(host *utilityHost) *urlHost {
 	return &urlHost{
-		host: host, parser: newURLParser(),
+		host:      host,
+		parser:    newURLParser(),
 		instances: make(map[*goja.Object]map[string]string),
 	}
 }
@@ -62,17 +65,36 @@ func (u *urlHost) install() error {
 	constructor := value.ToObject(vm)
 	prototype := constructor.Get("prototype").ToObject(vm)
 	for _, name := range []string{
-		"href", "origin", "protocol", "username", "password", "host", "hostname",
-		"port", "pathname", "search", "hash",
+		"href",
+		"origin",
+		"protocol",
+		"username",
+		"password",
+		"host",
+		"hostname",
+		"port",
+		"pathname",
+		"search",
+		"hash",
 	} {
-		if err := prototype.DefineAccessorProperty(name, vm.ToValue(u.getter(name)), goja.Undefined(),
-			goja.FLAG_FALSE, goja.FLAG_FALSE); err != nil {
+		if err := prototype.DefineAccessorProperty(
+			name,
+			vm.ToValue(u.getter(name)),
+			goja.Undefined(),
+			goja.FLAG_FALSE, // configurable
+			goja.FLAG_FALSE, // enumerable
+		); err != nil {
 			return ErrInvalidInput
 		}
 	}
 	for _, name := range []string{"toString", "toJSON"} {
-		if err := prototype.DefineDataProperty(name, vm.ToValue(u.getter("href")),
-			goja.FLAG_FALSE, goja.FLAG_FALSE, goja.FLAG_FALSE); err != nil {
+		if err := prototype.DefineDataProperty(
+			name,
+			vm.ToValue(u.getter("href")),
+			goja.FLAG_FALSE, // writable
+			goja.FLAG_FALSE, // configurable
+			goja.FLAG_FALSE, // enumerable
+		); err != nil {
 			return ErrInvalidInput
 		}
 	}
