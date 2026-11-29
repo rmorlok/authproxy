@@ -16,13 +16,25 @@ import (
 // which a replacement can commit. The binding ID identifies one lifetime. A
 // saved capture cannot retarget a replacement binding or overwrite a later one.
 type toolSetBindingMigration struct {
-	bindingID         apid.ID
-	epoch             uint64
+	// bindingID is read from the installed binding. Storage generates this ID
+	// when the ToolSet is assigned to the connection.
+	bindingID apid.ID
+	// epoch is the installed binding's counter at capture. Inventory writes
+	// advance it, so a migration becomes stale even if a rollback restores the
+	// same applied generation.
+	epoch uint64
+	// appliedGeneration is read from the binding and identifies the generation
+	// that supplied its currently installed inventory.
 	appliedGeneration uint64
-	selectorRevision  uint64
-	targetGeneration  uint64
-	// operationID identifies a durable workflow's activation across deliveries.
-	// A private synchronous apply can leave it empty.
+	// selectorRevision is read from the logical ToolSet. It identifies the
+	// connection selector used to check eligibility at capture.
+	selectorRevision uint64
+	// targetGeneration comes from the migration request and selects the
+	// primary or active ToolSet generation whose inventory will be applied.
+	targetGeneration uint64
+	// operationID is a UUID generated when the workflow is enqueued and
+	// reused across deliveries to identify its commit receipt. A private
+	// synchronous apply can leave it empty.
 	operationID string
 }
 
