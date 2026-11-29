@@ -51,6 +51,9 @@ type ToolSetBinding struct {
 	// InventoryRevision is zero while pending and advances with complete
 	// inventories. It differs from Epoch, which also advances on removal.
 	InventoryRevision uint64
+	// InventoryOperationID is the internal receipt for the last committed
+	// inventory write. It is empty when that write did not supply an ID.
+	InventoryOperationID string
 }
 
 // cols lists binding columns in migration order, matching fields and values.
@@ -65,6 +68,7 @@ func (b *ToolSetBinding) cols() []string {
 		"deleted_at",
 		"applied_generation",
 		"inventory_revision",
+		"inventory_operation_id",
 	}
 }
 
@@ -80,6 +84,7 @@ func (b *ToolSetBinding) fields() []any {
 		&b.DeletedAt,
 		&b.AppliedGeneration,
 		&b.InventoryRevision,
+		&b.InventoryOperationID,
 	}
 }
 
@@ -95,6 +100,7 @@ func (b *ToolSetBinding) values() []any {
 		b.DeletedAt,
 		b.AppliedGeneration,
 		b.InventoryRevision,
+		b.InventoryOperationID,
 	}
 }
 

@@ -55,6 +55,7 @@ func TestReplaceExplicitToolSetInventoryLifecycle(t *testing.T) {
 	f.request.Tools[0].DefaultName = "first-source"
 	installed, err := f.db.InstallExplicitToolSetInventory(f.ctx, f.request)
 	require.NoError(t, err)
+	require.Empty(t, installed.InventoryOperationID)
 	f.binding, f.request.ExpectedEpoch = installed, installed.Epoch
 
 	original := copyInventoryForTest(f.request)
@@ -64,6 +65,7 @@ func TestReplaceExplicitToolSetInventoryLifecycle(t *testing.T) {
 	// Publish twice so the prepared target is active rather than the latest primary.
 	request := copyInventoryForTest(original)
 	request.Generation = publishReplacementGenerationForTest(t, f)
+	request.OperationID = "first-migration"
 	publishReplacementGenerationForTest(t, f) // The prepared target is now active, still eligible.
 
 	// Keep the first source key and replace its default name with an explicit name.
@@ -90,7 +92,17 @@ func TestReplaceExplicitToolSetInventoryLifecycle(t *testing.T) {
 	require.Equal(t, f.binding.Epoch+1, migrated.Epoch)
 	require.Equal(t, uint64(2), migrated.InventoryRevision)
 	require.Equal(t, request.Generation, *migrated.AppliedGeneration)
+	require.Equal(t, request.OperationID, migrated.InventoryOperationID)
 	require.True(t, changedAt.Equal(migrated.UpdatedAt))
+
+	// A stale replacement cannot record its receipt or alter the last commit.
+	stale := copyInventoryForTest(request)
+	stale.OperationID = "stale-migration"
+	_, err = f.db.ReplaceExplicitToolSetInventory(f.ctx, stale, 1)
+	require.ErrorIs(t, err, ErrToolSetBindingEpochConflict)
+	persisted, err := f.db.GetToolSetBinding(f.ctx, migrated.Id)
+	require.NoError(t, err)
+	require.Equal(t, migrated.InventoryOperationID, persisted.InventoryOperationID)
 
 	// The surviving key keeps its identity and creation time while its content changes.
 	stored, err := f.db.GetTool(f.ctx, first.Id)
@@ -167,6 +179,10 @@ func TestReplaceExplicitToolSetInventoryLifecycle(t *testing.T) {
 	require.Equal(t, beforeRollback, rollback)
 	require.Equal(t, uint64(1), *rolledBack.AppliedGeneration)
 	require.Equal(t, uint64(3), rolledBack.InventoryRevision)
+	require.Empty(t, rolledBack.InventoryOperationID, "rollback without an operation ID clears the receipt")
+	persisted, err = f.db.GetToolSetBinding(f.ctx, rolledBack.Id)
+	require.NoError(t, err)
+	require.Empty(t, persisted.InventoryOperationID)
 
 	// Restore original IDs with new revisions; omitted names preserve the rename.
 	for index, entry := range original.Tools {
