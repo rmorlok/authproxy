@@ -14,6 +14,7 @@ import (
 	"github.com/rmorlok/authproxy/internal/apctx"
 	"github.com/rmorlok/authproxy/internal/apid"
 	"github.com/rmorlok/authproxy/internal/database"
+	schemaapi "github.com/rmorlok/authproxy/internal/schema/api"
 	"github.com/rmorlok/authproxy/internal/tasks"
 	apworkflows "github.com/rmorlok/authproxy/internal/workflows"
 )
@@ -30,7 +31,7 @@ const (
 
 	// maxToolSetBindingMigrationTimeout caps the caller-supplied deadline for
 	// migration work.
-	maxToolSetBindingMigrationTimeout = 30 * time.Minute
+	maxToolSetBindingMigrationTimeout = schemaapi.ConnectionToolSetMigrationMaxTimeoutSeconds * time.Second
 
 	// toolSetMigrationReceiptTimeout bounds the read-only check after a failed
 	// attempt, including attempts that exhausted the write deadline.

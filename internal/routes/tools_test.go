@@ -48,8 +48,9 @@ type toolsTestSetup struct {
 }
 
 // newToolsTestSetup creates the namespaces and connections used by the tests:
-// root.acme holds two connections and root.other holds one more.
-func newToolsTestSetup(t *testing.T) (*toolsTestSetup, map[string]*database.Connection) {
+// root.acme holds two connections and root.other holds one more. Options let
+// action tests supply core dependencies such as a recording workflow client.
+func newToolsTestSetup(t *testing.T, opts ...core.Option) (*toolsTestSetup, map[string]*database.Connection) {
 	t.Helper()
 	cfg := config.FromRoot(&sconfig.Root{})
 	cfg, db := database.MustApplyBlankTestDbConfig(t, cfg)
@@ -64,7 +65,7 @@ func newToolsTestSetup(t *testing.T) (*toolsTestSetup, map[string]*database.Conn
 	ac := asynqmock.NewMockClient(ctrl)
 	ac.EXPECT().EnqueueContext(gomock.Any(), gomock.Any(), gomock.Any()).Return(nil, nil).AnyTimes()
 
-	c := core.NewCoreService(cfg, db, e, rds, h, ac, test_utils.NewTestLogger())
+	c := core.NewCoreService(cfg, db, e, rds, h, ac, test_utils.NewTestLogger(), opts...)
 	require.NoError(t, c.Migrate(context.Background()))
 
 	r := apgin.ForTest(nil)
