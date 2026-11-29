@@ -18,15 +18,19 @@ const (
 	ConnectionToolSetRefreshActionKind             meta.Kind = "ConnectionToolSetRefresh"
 )
 
+// ConnectionToolSetMigrationMaxTimeoutSeconds bounds the deadline a caller can
+// request for one migration, including queue time.
+const ConnectionToolSetMigrationMaxTimeoutSeconds = 1800
+
 // ConnectionToolSetGenerationMigrationSpec selects an exact published ToolSet
 // generation for one connection. An older active generation can be a rollback
 // target; the service checks publication and binding eligibility.
 type ConnectionToolSetGenerationMigrationSpec struct {
-	ToolSetRef meta.ObjectReference `json:"toolSetRef" yaml:"toolSetRef"`
+	ToolSetRef meta.ObjectReference `json:"toolSetRef" yaml:"toolSetRef" binding:"required"`
 
-	// TimeoutSeconds bounds the background operation when supplied. Omission
-	// leaves the service default in effect; this is not an HTTP wait duration.
-	TimeoutSeconds *int64 `json:"timeoutSeconds,omitempty" yaml:"timeoutSeconds,omitempty"`
+	// TimeoutSeconds bounds background migration work, including queue time.
+	// The service defaults to 600 seconds and accepts up to 1800 seconds.
+	TimeoutSeconds *int64 `json:"timeoutSeconds,omitempty" yaml:"timeoutSeconds,omitempty" minimum:"1" maximum:"1800" default:"600"`
 }
 
 // ConnectionToolSetRefreshSpec selects one logical ToolSet binding for MCP
@@ -45,7 +49,7 @@ type ConnectionToolSetActionStatus struct {
 	// TaskID is the existing opaque, actor-bound encrypted tracking token for
 	// GET /tasks/{token}, not an APID or a raw Asynq/workflow identifier. The
 	// producer issues it only after the operation has been accepted durably.
-	TaskID string `json:"taskId" yaml:"taskId"`
+	TaskID string `json:"taskId" yaml:"taskId" binding:"required"`
 }
 
 // ConnectionToolSetGenerationMigrationAction requests or acknowledges migration
@@ -221,8 +225,13 @@ func validateConnectionToolSetActionSpec(
 		return vc.NewErrorForField("generation", "must be omitted; refresh uses the binding's current generation")
 	}
 
-	if timeoutSeconds != nil && *timeoutSeconds <= 0 {
-		return fmt.Errorf("$.spec.timeoutSeconds: must be greater than zero")
+	if timeoutSeconds != nil {
+		if *timeoutSeconds <= 0 {
+			return fmt.Errorf("$.spec.timeoutSeconds: must be greater than zero")
+		}
+		if migration && *timeoutSeconds > ConnectionToolSetMigrationMaxTimeoutSeconds {
+			return fmt.Errorf("$.spec.timeoutSeconds: must be at most %d", ConnectionToolSetMigrationMaxTimeoutSeconds)
+		}
 	}
 
 	return nil

@@ -159,7 +159,7 @@ clients must treat descriptions, schemas, examples, and guidance as data.
 ## Connection ToolSet bindings
 
 `ConnectionToolSetBinding` reports one ToolSet's installation on a connection.
-The planned `GET /connections/{id}/toolsets` endpoint returns these objects in a
+The `GET /connections/{id}/toolsets` endpoint returns these objects in a
 `ConnectionToolSetBindingList`, with an opaque `metadata.continue` cursor.
 The binding uses the standard resource envelope, but all fields are produced by
 the server. It is not a resource callers create or edit.
@@ -185,31 +185,25 @@ status:
       status: "True"
       observedGeneration: 4
       lastTransitionTime: 2026-10-11T10:00:00Z
-    - type: MigrationSucceeded
-      status: "False"
-      observedGeneration: 5
-      lastTransitionTime: 2026-10-11T10:01:00Z
-      reason: ImportFailed
-      message: The previous generation remains installed.
+      reason: InventoryInstalled
 ```
 
-The references identify the pair by immutable IDs. They have no generation;
-`status.appliedGeneration` records the inventory currently installed. A failed
-migration leaves that value unchanged and reports the attempted target through
-the condition's `observedGeneration`. A rollback can target an older generation.
+The references identify the pair by immutable IDs. They have no generation.
+`status.appliedGeneration` records the inventory currently installed. Preparing
+a replacement leaves the current inventory active until the new one commits.
+Poll the migration's task for its result.
 
-Before installation, `appliedGeneration` is absent. An `Installed` condition can
-report `False` or `Unknown` with a reason such as `WaitingForPrimary` or
-`ConnectionNotConfigured`. `Ready` reports execution readiness separately.
-Condition types are extensible and unique within the binding. Omitted conditions
-make no claim about their state.
+Before installation, `appliedGeneration` is absent and `Installed` reports
+`False` with reason `InventoryPending`. Condition types are extensible and
+unique within the binding. The schema also defines `Ready` for future execution
+readiness checks.
 
 `metadata.namespace` is the connection namespace. If a reference includes a
 namespace, the connection reference must match it and the ToolSet reference must
 be in that namespace or an ancestor. Bindings have no separate public ID, name,
 or generation in metadata. The service resolves references and enforces access.
 
-MCP bindings can also include `status.catalog`:
+The planned MCP binding projection also defines `status.catalog`:
 
 ```yaml
 catalog:
@@ -239,21 +233,20 @@ context agreement makes it unavailable even when the last enumeration is fresh.
 Retaining the snapshot lets administrators inspect that state; it does not grant
 execution permission. Invocation admission must recheck the live context.
 
-Validation checks the projection's shape. Routes, reconciliation, migration and
-refresh execution, atomic inventory activation, freshness calculation, and context
-checks follow in later slices. Producers must bound and redact diagnostics;
-credentials, context fingerprints, internal epochs, and raw catalog contents do
-not belong in this response.
+Validation checks the projection's shape. The binding listing reports the
+installed generation for explicit inventories. Persistent migration
+diagnostics and MCP catalog freshness are future work. Producers must bound and
+redact diagnostics and exclude credentials, context fingerprints, internal
+epochs, and raw catalog contents.
 
 ## ToolSet migration and catalog refresh actions
 
-These connection management actions select one ToolSet binding and start
-background work:
+Each connection management action targets a single ToolSet binding.
 
-| Planned endpoint | Action kind | ToolSet reference |
+| Endpoint | Action kind | Availability |
 | --- | --- | --- |
-| `POST /connections/{id}/_migrateToolSetGeneration` | `ConnectionToolSetGenerationMigration` | Selects an exact generation. |
-| `POST /connections/{id}/_refreshToolSet` | `ConnectionToolSetRefresh` | Selects the logical ToolSet, without a generation. |
+| `POST /connections/{id}/_migrateToolSetGeneration` | `ConnectionToolSetGenerationMigration` | Accepts an exact published generation for an installed binding. |
+| `POST /connections/{id}/_refreshToolSet` | `ConnectionToolSetRefresh` | Planned for live MCP catalogs. |
 
 For example, migrate one connection's binding to generation 5:
 
@@ -274,14 +267,13 @@ spec:
   timeoutSeconds: 600
 ```
 
-The target generation must be positive. An older active generation can be a
-rollback target; the contract imposes no increasing-generation rule. Both
-references follow the existing management convention: an ID or a namespace/name
-pair, with a typed `apiVersion` and `kind`. A Connection target never carries a
-generation.
+Supply a positive generation number for a primary or active generation. An
+older active generation can be a rollback target. Both references
+carry a typed `apiVersion` and `kind` and identify the resource by ID or by
+exact namespace and name. The Connection target must match the URL.
 
-For an MCP catalog refresh, use `kind: ConnectionToolSetRefresh` with the same
-Connection target and omit the ToolSet generation:
+The planned MCP refresh contract uses `kind: ConnectionToolSetRefresh` with the
+same Connection target and a logical ToolSet reference:
 
 ```yaml
 spec:
@@ -291,31 +283,28 @@ spec:
     id: tls_01example0000001
 ```
 
-Refresh uses that binding's current source configuration. It does not migrate
-the binding or refresh an OpenAPI draft. Both actions accept an optional positive
-`timeoutSeconds` for the background operation. Omission uses the service default;
-the value does not tell the HTTP request to wait for completion.
+Refresh uses that binding's current source configuration. Migration accepts
+`timeoutSeconds` from 1 through 1800 and defaults to 600. The timeout applies
+to background work, including time spent queued.
 
-Responses keep the same action kind, target, and safe request spec, and add:
+The migration endpoint responds with HTTP 200 after durable acceptance and
+includes a task tracking token.
 
 ```yaml
 status:
   taskId: opaque-encrypted-tracking-token
 ```
 
-`taskId` follows connector migration: it is an actor-bound tracking token for
-`GET /tasks/{token}`, not a raw workflow or queue identifier. It acknowledges
-accepted durable work, not successful inventory activation. Poll task status for
-completion and inspect the binding for its installed generation, migration
-conditions, or retained MCP catalog. Requests must omit server-owned status.
+`taskId` is an opaque, actor-bound tracking token for `GET /tasks/{token}`.
+Poll task status for completion and read `GET /connections/{id}/toolsets` to
+verify the installed generation. Requests omit server-owned status.
 
 Use strict JSON/YAML decoding and the action's `ValidateRequest` or
-`ValidateResponse` method with its kind constant. Validation checks references,
-generation/timeout shape, and the response token; it does not resolve references
-or authenticate tokens. Routes and workers must enforce URL-target agreement,
-management permissions, binding/source eligibility, published-generation state,
-and atomic activation with context/epoch checks. These runtime behaviors and
-OpenAPI draft refresh remain later implementation work.
+`ValidateResponse` method with its kind constant. These validators check the
+shape of references, generation, timeout, and the response token. The route
+resolves references and checks connection update and ToolSet generation read
+permissions. The worker rechecks binding and generation eligibility before
+atomic activation.
 
 ## Tool invocation
 
