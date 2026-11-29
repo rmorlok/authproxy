@@ -492,6 +492,31 @@ type DB interface {
 	DeleteExpiredTaskCheckpoints(ctx context.Context) (int64, error)
 
 	/*
+	 *  Resource change outbox
+	 */
+
+	// SetResourceChangesCommittedHook sets the function called after a write
+	// transaction that recorded a resource change commits, so the relay can be
+	// woken. It must return quickly. nil removes it.
+	SetResourceChangesCommittedHook(hook func())
+
+	// ClaimResourceChanges leases up to limit unpublished changes, in id order,
+	// for lease. Rows under another live claim are skipped, and rows whose lease
+	// lapsed are claimed again.
+	ClaimResourceChanges(ctx context.Context, limit int, lease time.Duration) (*ResourceChangeClaim, error)
+
+	// MarkResourceChangesPublished marks the claim's changes delivered, skipping
+	// rows another claim has since taken, and returns how many it marked.
+	MarkResourceChangesPublished(ctx context.Context, claim *ResourceChangeClaim) (int64, error)
+
+	// PurgePublishedResourceChanges hard-deletes changes published before
+	// before and returns how many it removed.
+	PurgePublishedResourceChanges(ctx context.Context, before time.Time) (int64, error)
+
+	// CountPendingResourceChanges reports the unpublished backlog.
+	CountPendingResourceChanges(ctx context.Context) (*ResourceChangeBacklog, error)
+
+	/*
 	 *  Nonces
 	 */
 

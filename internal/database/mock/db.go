@@ -304,6 +304,21 @@ func (mr *MockDBMockRecorder) CheckNonceValidAndMarkUsed(ctx, nonce, retainRecor
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "CheckNonceValidAndMarkUsed", reflect.TypeOf((*MockDB)(nil).CheckNonceValidAndMarkUsed), ctx, nonce, retainRecordUntil)
 }
 
+// ClaimResourceChanges mocks base method.
+func (m *MockDB) ClaimResourceChanges(ctx context.Context, limit int, lease time.Duration) (*database.ResourceChangeClaim, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "ClaimResourceChanges", ctx, limit, lease)
+	ret0, _ := ret[0].(*database.ResourceChangeClaim)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// ClaimResourceChanges indicates an expected call of ClaimResourceChanges.
+func (mr *MockDBMockRecorder) ClaimResourceChanges(ctx, limit, lease interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ClaimResourceChanges", reflect.TypeOf((*MockDB)(nil).ClaimResourceChanges), ctx, limit, lease)
+}
+
 // ClearCurrentDataEncryptionKeyFlagForKey mocks base method.
 func (m *MockDB) ClearCurrentDataEncryptionKeyFlagForKey(ctx context.Context, keyId apid.ID) error {
 	m.ctrl.T.Helper()
@@ -316,6 +331,21 @@ func (m *MockDB) ClearCurrentDataEncryptionKeyFlagForKey(ctx context.Context, ke
 func (mr *MockDBMockRecorder) ClearCurrentDataEncryptionKeyFlagForKey(ctx, keyId interface{}) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ClearCurrentDataEncryptionKeyFlagForKey", reflect.TypeOf((*MockDB)(nil).ClearCurrentDataEncryptionKeyFlagForKey), ctx, keyId)
+}
+
+// CountPendingResourceChanges mocks base method.
+func (m *MockDB) CountPendingResourceChanges(ctx context.Context) (*database.ResourceChangeBacklog, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "CountPendingResourceChanges", ctx)
+	ret0, _ := ret[0].(*database.ResourceChangeBacklog)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// CountPendingResourceChanges indicates an expected call of CountPendingResourceChanges.
+func (mr *MockDBMockRecorder) CountPendingResourceChanges(ctx interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "CountPendingResourceChanges", reflect.TypeOf((*MockDB)(nil).CountPendingResourceChanges), ctx)
 }
 
 // CountProbeOutcomes mocks base method.
@@ -1853,6 +1883,21 @@ func (mr *MockDBMockRecorder) MarkNotificationsViewed(ctx, notificationIDs, acto
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "MarkNotificationsViewed", reflect.TypeOf((*MockDB)(nil).MarkNotificationsViewed), ctx, notificationIDs, actorID)
 }
 
+// MarkResourceChangesPublished mocks base method.
+func (m *MockDB) MarkResourceChangesPublished(ctx context.Context, claim *database.ResourceChangeClaim) (int64, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "MarkResourceChangesPublished", ctx, claim)
+	ret0, _ := ret[0].(int64)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// MarkResourceChangesPublished indicates an expected call of MarkResourceChangesPublished.
+func (mr *MockDBMockRecorder) MarkResourceChangesPublished(ctx, claim interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "MarkResourceChangesPublished", reflect.TypeOf((*MockDB)(nil).MarkResourceChangesPublished), ctx, claim)
+}
+
 // NewestConnectorGenerationForId mocks base method.
 func (m *MockDB) NewestConnectorGenerationForId(ctx context.Context, id apid.ID) (*database.ConnectorWithDefinition, error) {
 	m.ctrl.T.Helper()
@@ -1925,6 +1970,21 @@ func (m *MockDB) PublishToolSetGeneration(ctx context.Context, id apid.ID, gener
 func (mr *MockDBMockRecorder) PublishToolSetGeneration(ctx, id, generation, expectedRevision interface{}) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "PublishToolSetGeneration", reflect.TypeOf((*MockDB)(nil).PublishToolSetGeneration), ctx, id, generation, expectedRevision)
+}
+
+// PurgePublishedResourceChanges mocks base method.
+func (m *MockDB) PurgePublishedResourceChanges(ctx context.Context, before time.Time) (int64, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "PurgePublishedResourceChanges", ctx, before)
+	ret0, _ := ret[0].(int64)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// PurgePublishedResourceChanges indicates an expected call of PurgePublishedResourceChanges.
+func (mr *MockDBMockRecorder) PurgePublishedResourceChanges(ctx, before interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "PurgePublishedResourceChanges", reflect.TypeOf((*MockDB)(nil).PurgePublishedResourceChanges), ctx, before)
 }
 
 // PurgeSoftDeletedRecords mocks base method.
@@ -2435,6 +2495,18 @@ func (m *MockDB) SetNamespaceState(ctx context.Context, path string, state datab
 func (mr *MockDBMockRecorder) SetNamespaceState(ctx, path, state interface{}) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "SetNamespaceState", reflect.TypeOf((*MockDB)(nil).SetNamespaceState), ctx, path, state)
+}
+
+// SetResourceChangesCommittedHook mocks base method.
+func (m *MockDB) SetResourceChangesCommittedHook(hook func()) {
+	m.ctrl.T.Helper()
+	m.ctrl.Call(m, "SetResourceChangesCommittedHook", hook)
+}
+
+// SetResourceChangesCommittedHook indicates an expected call of SetResourceChangesCommittedHook.
+func (mr *MockDBMockRecorder) SetResourceChangesCommittedHook(hook interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "SetResourceChangesCommittedHook", reflect.TypeOf((*MockDB)(nil).SetResourceChangesCommittedHook), hook)
 }
 
 // UpdateActorAnnotations mocks base method.

@@ -76,13 +76,6 @@ func (c *TaskCheckpoint) values() []any {
 	return []any{c.TaskType, c.Scope, c.Revision, string(c.Payload), c.ExpiresAt, c.CreatedAt, c.UpdatedAt}
 }
 
-// taskCheckpointTime returns the current time in the form stored for checkpoints:
-// UTC, because SQLite compares datetimes as text, and to the microsecond, because
-// that is PostgreSQL's precision.
-func taskCheckpointTime(ctx context.Context) time.Time {
-	return apctx.GetClock(ctx).Now().UTC().Truncate(time.Microsecond)
-}
-
 // GetTaskCheckpoint returns the checkpoint for key, or ErrNotFound when there is
 // none. An expired checkpoint counts as missing whether or not cleanup has removed
 // it yet, so behavior does not depend on the cleanup task's timing.
@@ -92,7 +85,7 @@ func (s *service) GetTaskCheckpoint(ctx context.Context, key TaskCheckpointKey) 
 		Select(checkpoint.cols()...).
 		From(TaskCheckpointsTable).
 		Where(sq.Eq{"task_type": key.TaskType, "scope": key.Scope}).
-		Where(sq.Gt{"expires_at": taskCheckpointTime(ctx)}).
+		Where(sq.Gt{"expires_at": apctx.GetNowUtcMicrosecond(ctx)}).
 		RunWith(s.db).
 		QueryRowContext(ctx).
 		Scan(checkpoint.fields()...)
@@ -133,7 +126,7 @@ func (s *service) SaveTaskCheckpoint(
 		return "", fmt.Errorf("%w: payload is not valid JSON", ErrInvalidTaskCheckpointPayload)
 	}
 
-	now := taskCheckpointTime(ctx)
+	now := apctx.GetNowUtcMicrosecond(ctx)
 	checkpoint := TaskCheckpoint{
 		TaskType:  key.TaskType,
 		Scope:     key.Scope,
@@ -219,7 +212,7 @@ func (s *service) DeleteTaskCheckpoint(ctx context.Context, key TaskCheckpointKe
 func (s *service) DeleteExpiredTaskCheckpoints(ctx context.Context) (int64, error) {
 	result, err := s.sq.
 		Delete(TaskCheckpointsTable).
-		Where(sq.LtOrEq{"expires_at": taskCheckpointTime(ctx)}).
+		Where(sq.LtOrEq{"expires_at": apctx.GetNowUtcMicrosecond(ctx)}).
 		RunWith(s.db).
 		ExecContext(ctx)
 	if err != nil {

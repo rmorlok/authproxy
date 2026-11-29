@@ -198,7 +198,7 @@ func (s *service) CreateToolSetGeneration(
 	id apid.ID,
 	definition encfield.EncryptedField,
 ) (*ToolSetGeneration, error) {
-	now := toolStorageTime(ctx)
+	now := apctx.GetNowMicrosecond(ctx)
 
 	result := ToolSetGeneration{
 		ToolSetId:           id,
