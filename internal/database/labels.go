@@ -383,7 +383,7 @@ func (s *service) updateResourceNameAndSelfLabels(
 	id apid.ID,
 	name scommon.ResourceName,
 ) error {
-	return s.transaction(func(tx *sql.Tx) error {
+	return s.transaction(ctx, func(tx *sql.Tx) error {
 		var namespacePath string
 		var labels Labels
 		query := s.sq.

@@ -285,7 +285,7 @@ func (s *service) UpsertConnectorGeneration(ctx context.Context, cv *ConnectorWi
 		return errors.New("can only upsert connector generation as draft or primary")
 	}
 
-	return s.transaction(func(tx *sql.Tx) error {
+	return s.transaction(ctx, func(tx *sql.Tx) error {
 		sqb := s.sq.RunWith(tx)
 		now := apctx.GetClock(ctx).Now()
 
@@ -414,7 +414,7 @@ func (s *service) SetConnectorGenerationState(ctx context.Context, id apid.ID, g
 		return errors.New("invalid connector generation state")
 	}
 
-	return s.transaction(func(tx *sql.Tx) error {
+	return s.transaction(ctx, func(tx *sql.Tx) error {
 		sqb := s.sq.RunWith(tx)
 		now := apctx.GetClock(ctx).Now()
 
@@ -500,7 +500,7 @@ func (s *service) DeleteConnector(ctx context.Context, id apid.ID) error {
 		return errors.New("connector id is required")
 	}
 
-	return s.transaction(func(tx *sql.Tx) error {
+	return s.transaction(ctx, func(tx *sql.Tx) error {
 		sqb := s.sq.RunWith(tx)
 		now := apctx.GetClock(ctx).Now()
 
