@@ -41,6 +41,12 @@ func TestURLComponents(t *testing.T) {
 			[]string{"https://example.test/?#", "https:", "", "", "example.test", "example.test", "", "/", "", "", "https://example.test"},
 		},
 		{
+			// Current WPT toascii fixtures keep an undecodable Punycode label as
+			// ASCII; whatwg-url v0.6.2 rejected it before the v0.8 conformance fixes.
+			"undecodable Punycode label kept as ASCII", `"https://xn--a.test/"`,
+			[]string{"https://xn--a.test/", "https:", "", "", "xn--a.test", "xn--a.test", "", "/", "", "", "https://xn--a.test"},
+		},
+		{
 			"surrogate replacement", `"https://example.test/\ud800?x=\udfff#\ud800"`,
 			[]string{"https://example.test/%EF%BF%BD?x=%EF%BF%BD#%EF%BF%BD", "https:", "", "", "example.test", "example.test", "", "/%EF%BF%BD", "?x=%EF%BF%BD", "#%EF%BF%BD", "https://example.test"},
 		},
