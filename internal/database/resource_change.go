@@ -201,38 +201,24 @@ func (r *resourceChangeRecorder) Record(change ResourceChangeRecord) error {
 	return nil
 }
 
-// transactionWithResourceChanges runs fn in a transaction whose writes may
-// record resource changes through the recorder. The transaction commits when fn
-// returns nil and rolls back otherwise, including on panic, which is re-raised.
-// After a successful commit that recorded at least one change it calls the
-// committed hook; a rollback or a failed commit never does.
+// transactionWithResourceChanges runs fn through transaction, handing it a
+// recorder whose Record writes changes in the same transaction as fn's writes.
+// Commit, rollback and panic handling are transaction's. After a successful
+// commit that recorded at least one change it calls the committed hook; a
+// rollback or a failed commit never does, so the relay is never woken for
+// changes that did not land.
 func (s *service) transactionWithResourceChanges(
 	ctx context.Context,
 	fn func(tx *sql.Tx, changes *resourceChangeRecorder) error,
-) (err error) {
-	tx, err := s.db.BeginTx(ctx, nil)
+) error {
+	recorder := &resourceChangeRecorder{s: s, ctx: ctx}
+	err := s.transaction(func(tx *sql.Tx) error {
+		recorder.tx = tx
+		return fn(tx, recorder)
+	})
 	if err != nil {
 		return err
 	}
-
-	committed := false
-	defer func() {
-		if committed {
-			return
-		}
-		if rbErr := tx.Rollback(); rbErr != nil && !errors.Is(rbErr, sql.ErrTxDone) {
-			s.logger.Error("failed to roll back resource change transaction", "error", rbErr)
-		}
-	}()
-
-	recorder := &resourceChangeRecorder{s: s, ctx: ctx, tx: tx}
-	if err := fn(tx, recorder); err != nil {
-		return err
-	}
-	if err := tx.Commit(); err != nil {
-		return err
-	}
-	committed = true
 
 	if recorder.recorded {
 		s.notifyResourceChangesCommitted()
@@ -267,7 +253,7 @@ func (s *service) ClaimResourceChanges(ctx context.Context, limit int, lease tim
 		sq.Or{sq.Eq{"claimed_until": nil}, sq.LtOrEq{"claimed_until": now}},
 	}
 
-	err := s.transactionWithResourceChanges(ctx, func(tx *sql.Tx, _ *resourceChangeRecorder) error {
+	err := s.transaction(func(tx *sql.Tx) error {
 		rows, err := s.sq.
 			Select("id").
 			From(ResourceChangesTable).
