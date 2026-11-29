@@ -5,6 +5,8 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"sort"
+	"strings"
 	"time"
 
 	sq "github.com/Masterminds/squirrel"
@@ -273,9 +275,15 @@ func (s *service) transactionWithResourceChanges(
 // which is how a crashed relay's work is recovered. An empty claim means nothing
 // was claimable.
 //
-// The rows are chosen and then leased in one transaction. The lease update
-// rechecks that each row is still unpublished and unclaimed, so when two relays
-// race for the same rows each row goes to exactly one of them.
+// The claim is one UPDATE that picks its candidates in a subquery and returns
+// the rows it leased. Being a single write statement matters on both providers:
+// SQLite takes the write lock before reading the candidates, so a producer
+// committing mid-claim cannot fail it with SQLITE_BUSY_SNAPSHOT as a
+// read-then-write transaction would; and the statement runs with ctx, so
+// cancellation also stops the wait for a pool connection. The outer predicate
+// repeats the claimable condition, so when two relays race on PostgreSQL the
+// loser's update rechecks each locked row after the winner commits and skips it;
+// each row goes to exactly one claim, and the loser may come back short.
 func (s *service) ClaimResourceChanges(
 	ctx context.Context,
 	limit int,
@@ -301,82 +309,45 @@ func (s *service) ClaimResourceChanges(
 		},
 	}
 
-	err := s.transaction(func(tx *sql.Tx) error {
-		rows, err := s.sq.
-			Select("id").
-			From(ResourceChangesTable).
-			Where(claimable).
-			OrderBy("id").
-			Limit(uint64(limit)).
-			RunWith(tx).
-			QueryContext(ctx)
-		if err != nil {
-			return err
-		}
+	// The candidate subquery keeps relative placeholders; the outer UPDATE numbers
+	// every parameter for the provider.
+	candidates := s.sq.
+		Select("id").
+		From(ResourceChangesTable).
+		Where(claimable).
+		OrderBy("id").
+		Limit(uint64(limit)).
+		PlaceholderFormat(sq.Question)
 
-		var ids []int64
-		for rows.Next() {
-			var id int64
-			if err := rows.Scan(&id); err != nil {
-				rows.Close()
-				return err
-			}
-			ids = append(ids, id)
-		}
-		if err := rows.Close(); err != nil {
-			return err
-		}
-		if err := rows.Err(); err != nil {
-			return err
-		}
-		if len(ids) == 0 {
-			return nil
-		}
-
-		_, err = s.sq.
-			Update(ResourceChangesTable).
-			Set("claimed_until", claim.ClaimedUntil).
-			Set("claim_token", claim.Token).
-			Where(sq.Eq{"id": ids}).
-			Where(claimable).
-			RunWith(tx).
-			ExecContext(ctx)
-		if err != nil {
-			return err
-		}
-
-		// Read back only what this claim won, which may be fewer rows than were
-		// selected if another relay leased some of them first.
-		claimed, err := s.sq.
-			Select(
-				new(ResourceChange).cols()...,
-			).
-			From(ResourceChangesTable).
-			Where(sq.Eq{
-				"claim_token": claim.Token,
-			}).
-			OrderBy("id").
-			RunWith(tx).
-			QueryContext(ctx)
-		if err != nil {
-			return err
-		}
-		defer claimed.Close()
-
-		for claimed.Next() {
-			var change ResourceChange
-			if err := claimed.Scan(change.fields()...); err != nil {
-				return err
-			}
-
-			claim.Changes = append(claim.Changes, change)
-		}
-
-		return claimed.Err()
-	})
+	rows, err := s.sq.
+		Update(ResourceChangesTable).
+		Set("claimed_until", claim.ClaimedUntil).
+		Set("claim_token", claim.Token).
+		Where(sq.Expr("id IN (?)", candidates)).
+		Where(claimable).
+		Suffix("RETURNING " + strings.Join(new(ResourceChange).cols(), ", ")).
+		RunWith(s.db).
+		QueryContext(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("failed to claim resource changes: %w", err)
 	}
+	defer rows.Close()
+
+	for rows.Next() {
+		var change ResourceChange
+		if err := rows.Scan(change.fields()...); err != nil {
+			return nil, fmt.Errorf("failed to read claimed resource change: %w", err)
+		}
+		claim.Changes = append(claim.Changes, change)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("failed to claim resource changes: %w", err)
+	}
+
+	// RETURNING does not promise an order, and the relay dispatches in id order.
+	sort.Slice(claim.Changes, func(i, j int) bool {
+		return claim.Changes[i].Id < claim.Changes[j].Id
+	})
 
 	return claim, nil
 }

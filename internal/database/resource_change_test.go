@@ -272,6 +272,94 @@ func TestClaimResourceChanges(t *testing.T) {
 		require.Equal(t, []apid.ID{"cxn_low"}, claimedIds(late))
 	})
 
+	t.Run("claims racing producers and each other lease every change once", func(t *testing.T) {
+		_, db := MustApplyBlankTestDbConfig(t, nil)
+		s := db.(*service)
+		// The fixed clock never lets a lease lapse, so a row claimed twice can only
+		// come from a broken race, not from lease recovery.
+		ctx := changeTestCtx(0)
+
+		const producers, perProducer, relays = 4, 25, 2
+		total := producers * perProducer
+
+		// Producers commit changes while two relays claim in small batches. A
+		// claim that read candidates before a producer's commit and wrote after it
+		// used to fail on SQLite with SQLITE_BUSY_SNAPSHOT.
+		errs := make(chan error, producers+relays)
+		claimedBy := make(chan []int64, relays)
+		for p := 0; p < producers; p++ {
+			go func(p int) {
+				for i := 0; i < perProducer; i++ {
+					id := apid.ID(fmt.Sprintf("cxn_%d_%d", p, i))
+					err := s.transactionWithResourceChanges(ctx, func(_ *sql.Tx, recorder *resourceChangeRecorder) error {
+						return recorder.Record(connectionChange(id, ResourceChangeAspectState))
+					})
+					if err != nil {
+						errs <- err
+						return
+					}
+				}
+				errs <- nil
+			}(p)
+		}
+		var claimedTotal atomic.Int64
+		for r := 0; r < relays; r++ {
+			go func() {
+				var ids []int64
+				deadline := time.Now().Add(30 * time.Second)
+				for claimedTotal.Load() < int64(total) && time.Now().Before(deadline) {
+					claim, err := db.ClaimResourceChanges(ctx, 3, time.Minute)
+					if err != nil {
+						errs <- err
+						claimedBy <- ids
+						return
+					}
+					for _, change := range claim.Changes {
+						ids = append(ids, change.Id)
+					}
+					claimedTotal.Add(int64(len(claim.Changes)))
+				}
+				errs <- nil
+				claimedBy <- ids
+			}()
+		}
+
+		// No producer or relay failed.
+		for i := 0; i < producers+relays; i++ {
+			require.NoError(t, <-errs)
+		}
+
+		// Every recorded change was claimed by exactly one relay.
+		seen := map[int64]int{}
+		for r := 0; r < relays; r++ {
+			for _, id := range <-claimedBy {
+				seen[id]++
+			}
+		}
+		require.Len(t, seen, total)
+		for id, count := range seen {
+			require.Equal(t, 1, count, "change %d claimed %d times", id, count)
+		}
+	})
+
+	t.Run("a claim waiting for a pool connection honors cancellation", func(t *testing.T) {
+		_, db, rawDb := MustApplyBlankTestDbConfigRaw(t, nil)
+
+		// The only pool connection is held elsewhere, so the claim must wait.
+		rawDb.SetMaxOpenConns(1)
+		held, err := rawDb.Conn(context.Background())
+		require.NoError(t, err)
+		defer held.Close()
+
+		// The claim gives up at its deadline rather than when the connection frees.
+		ctx, cancel := context.WithTimeout(changeTestCtx(0), 30*time.Millisecond)
+		defer cancel()
+		started := time.Now()
+		_, err = db.ClaimResourceChanges(ctx, 10, time.Minute)
+		require.ErrorIs(t, err, context.DeadlineExceeded)
+		require.Less(t, time.Since(started), time.Second)
+	})
+
 	t.Run("limit and lease must be positive", func(t *testing.T) {
 		_, db := MustApplyBlankTestDbConfig(t, nil)
 		ctx := changeTestCtx(0)
