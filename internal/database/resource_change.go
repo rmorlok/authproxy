@@ -36,13 +36,17 @@ type ResourceChangeAspects uint32
 const (
 	// ResourceChangeAspectCreated means the resource was created.
 	ResourceChangeAspectCreated ResourceChangeAspects = 1 << iota
+
 	// ResourceChangeAspectState means the resource's lifecycle state changed.
 	ResourceChangeAspectState
+
 	// ResourceChangeAspectLabels means the resource's effective labels changed,
 	// including labels it inherits from a parent.
 	ResourceChangeAspectLabels
+
 	// ResourceChangeAspectSpec means the resource's user-editable spec changed.
 	ResourceChangeAspectSpec
+
 	// ResourceChangeAspectDeleted means the resource was soft-deleted.
 	ResourceChangeAspectDeleted
 
@@ -64,12 +68,15 @@ var ErrInvalidResourceChange = errors.New("invalid resource change")
 type ResourceChangeRecord struct {
 	// Kind is the kind of resource that changed. Required.
 	Kind ResourceChangeKind
+
 	// ResourceId identifies the resource. It is empty for kinds keyed by path,
 	// such as namespaces, whose path is in Namespace.
 	ResourceId apid.ID
+
 	// Namespace is the resource's namespace, or its own path for a namespace.
 	// Required, so subscribers can narrow candidates without a read.
 	Namespace string
+
 	// Aspects says what changed. At least one defined aspect is required.
 	Aspects ResourceChangeAspects
 }
@@ -79,15 +86,19 @@ func (r ResourceChangeRecord) validate() error {
 	if r.Kind == "" {
 		return fmt.Errorf("%w: kind is required", ErrInvalidResourceChange)
 	}
+
 	if r.Namespace == "" {
 		return fmt.Errorf("%w: namespace is required", ErrInvalidResourceChange)
 	}
+
 	if r.Aspects == 0 {
 		return fmt.Errorf("%w: at least one aspect is required", ErrInvalidResourceChange)
 	}
+
 	if r.Aspects&^resourceChangeAspectsAll != 0 {
 		return fmt.Errorf("%w: undefined aspects %#x", ErrInvalidResourceChange, uint32(r.Aspects&^resourceChangeAspectsAll))
 	}
+
 	return nil
 }
 
@@ -96,19 +107,35 @@ type ResourceChange struct {
 	// Id is the outbox row's id. It orders claims roughly by recording time, but
 	// a lower id can commit after a higher one, so it is not a high-water mark.
 	Id int64
+
 	ResourceChangeRecord
+
 	// CreatedAt is when the change was recorded.
 	CreatedAt time.Time
 }
 
 // resourceChangeReadCols are the columns ResourceChange scans, in fields order.
-func resourceChangeReadCols() []string {
-	return []string{"id", "resource_kind", "resource_id", "namespace", "aspects", "created_at"}
+func (c *ResourceChange) cols() []string {
+	return []string{
+		"id",
+		"resource_kind",
+		"resource_id",
+		"namespace",
+		"aspects",
+		"created_at",
+	}
 }
 
 // fields returns scan targets matching resourceChangeReadCols.
 func (c *ResourceChange) fields() []any {
-	return []any{&c.Id, &c.Kind, &c.ResourceId, &c.Namespace, &c.Aspects, &c.CreatedAt}
+	return []any{
+		&c.Id,
+		&c.Kind,
+		&c.ResourceId,
+		&c.Namespace,
+		&c.Aspects,
+		&c.CreatedAt,
+	}
 }
 
 // ResourceChangeClaim is a batch of unpublished changes leased to one relay.
@@ -117,8 +144,10 @@ func (c *ResourceChange) fields() []any {
 type ResourceChangeClaim struct {
 	// Token is unique to this claim.
 	Token string
+
 	// Changes are the claimed rows in id order. Empty when nothing was pending.
 	Changes []ResourceChange
+
 	// ClaimedUntil is when the lease lapses and the rows become claimable again.
 	ClaimedUntil time.Time
 }
@@ -128,16 +157,10 @@ type ResourceChangeClaim struct {
 type ResourceChangeBacklog struct {
 	// Pending is how many changes are not yet published, claimed or not.
 	Pending int64
+
 	// OldestCreatedAt is when the oldest unpublished change was recorded, or nil
 	// when nothing is pending.
 	OldestCreatedAt *time.Time
-}
-
-// resourceChangeTime returns the current time as stored in the outbox: UTC,
-// because SQLite compares datetimes as text, and to the microsecond, because
-// that is PostgreSQL's precision.
-func resourceChangeTime(ctx context.Context) time.Time {
-	return apctx.GetClock(ctx).Now().UTC().Truncate(time.Microsecond)
 }
 
 // SetResourceChangesCommittedHook sets the function called after a write
@@ -150,6 +173,7 @@ func (s *service) SetResourceChangesCommittedHook(hook func()) {
 		s.changesCommittedHook.Store(nil)
 		return
 	}
+
 	s.changesCommittedHook.Store(&hook)
 }
 
@@ -164,21 +188,38 @@ func (s *service) notifyResourceChangesCommitted() {
 // commits or rolls back with the write it describes. Writes should normally
 // record through transactionWithResourceChanges, which also wakes the relay
 // after the commit.
-func (s *service) recordResourceChange(ctx context.Context, tx *sql.Tx, change ResourceChangeRecord) error {
+func (s *service) recordResourceChange(
+	ctx context.Context,
+	tx *sql.Tx,
+	change ResourceChangeRecord,
+) error {
 	if err := change.validate(); err != nil {
 		return err
 	}
 	_, err := s.sq.
 		Insert(ResourceChangesTable).
-		Columns("resource_kind", "resource_id", "namespace", "aspects", "created_at").
+		Columns(
+			"resource_kind",
+			"resource_id",
+			"namespace",
+			"aspects",
+			"created_at",
+		).
 		// The id is bound as a plain string because apid.ID stores an empty id as
 		// NULL, and kinds keyed by path record an empty resource_id instead.
-		Values(change.Kind, string(change.ResourceId), change.Namespace, change.Aspects, resourceChangeTime(ctx)).
+		Values(
+			change.Kind,
+			string(change.ResourceId),
+			change.Namespace,
+			change.Aspects,
+			apctx.GetNowUtcMicrosecond(ctx),
+		).
 		RunWith(tx).
 		ExecContext(ctx)
 	if err != nil {
 		return fmt.Errorf("failed to record resource change: %w", err)
 	}
+
 	return nil
 }
 
@@ -235,7 +276,11 @@ func (s *service) transactionWithResourceChanges(
 // The rows are chosen and then leased in one transaction. The lease update
 // rechecks that each row is still unpublished and unclaimed, so when two relays
 // race for the same rows each row goes to exactly one of them.
-func (s *service) ClaimResourceChanges(ctx context.Context, limit int, lease time.Duration) (*ResourceChangeClaim, error) {
+func (s *service) ClaimResourceChanges(
+	ctx context.Context,
+	limit int,
+	lease time.Duration,
+) (*ResourceChangeClaim, error) {
 	if limit <= 0 {
 		return nil, fmt.Errorf("resource change claim limit must be positive, got %d", limit)
 	}
@@ -243,14 +288,17 @@ func (s *service) ClaimResourceChanges(ctx context.Context, limit int, lease tim
 		return nil, fmt.Errorf("resource change claim lease must be positive, got %s", lease)
 	}
 
-	now := resourceChangeTime(ctx)
+	now := apctx.GetNowUtcMicrosecond(ctx)
 	claim := &ResourceChangeClaim{
 		Token:        uuid.NewString(),
 		ClaimedUntil: now.Add(lease),
 	}
 	claimable := sq.And{
 		sq.Eq{"published_at": nil},
-		sq.Or{sq.Eq{"claimed_until": nil}, sq.LtOrEq{"claimed_until": now}},
+		sq.Or{
+			sq.Eq{"claimed_until": nil},
+			sq.LtOrEq{"claimed_until": now},
+		},
 	}
 
 	err := s.transaction(func(tx *sql.Tx) error {
@@ -265,6 +313,7 @@ func (s *service) ClaimResourceChanges(ctx context.Context, limit int, lease tim
 		if err != nil {
 			return err
 		}
+
 		var ids []int64
 		for rows.Next() {
 			var id int64
@@ -299,9 +348,13 @@ func (s *service) ClaimResourceChanges(ctx context.Context, limit int, lease tim
 		// Read back only what this claim won, which may be fewer rows than were
 		// selected if another relay leased some of them first.
 		claimed, err := s.sq.
-			Select(resourceChangeReadCols()...).
+			Select(
+				new(ResourceChange).cols()...,
+			).
 			From(ResourceChangesTable).
-			Where(sq.Eq{"claim_token": claim.Token}).
+			Where(sq.Eq{
+				"claim_token": claim.Token,
+			}).
 			OrderBy("id").
 			RunWith(tx).
 			QueryContext(ctx)
@@ -309,18 +362,22 @@ func (s *service) ClaimResourceChanges(ctx context.Context, limit int, lease tim
 			return err
 		}
 		defer claimed.Close()
+
 		for claimed.Next() {
 			var change ResourceChange
 			if err := claimed.Scan(change.fields()...); err != nil {
 				return err
 			}
+
 			claim.Changes = append(claim.Changes, change)
 		}
+
 		return claimed.Err()
 	})
 	if err != nil {
 		return nil, fmt.Errorf("failed to claim resource changes: %w", err)
 	}
+
 	return claim, nil
 }
 
@@ -341,7 +398,7 @@ func (s *service) MarkResourceChangesPublished(ctx context.Context, claim *Resou
 
 	result, err := s.sq.
 		Update(ResourceChangesTable).
-		Set("published_at", resourceChangeTime(ctx)).
+		Set("published_at", apctx.GetNowUtcMicrosecond(ctx)).
 		Where(sq.Eq{"id": ids, "claim_token": claim.Token, "published_at": nil}).
 		RunWith(s.db).
 		ExecContext(ctx)
