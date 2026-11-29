@@ -2,8 +2,12 @@ package database
 
 import (
 	"database/sql"
+	"errors"
 )
 
+// transaction runs fn in a transaction and commits when fn returns nil. It
+// returns errors from beginning the transaction, running fn, or committing.
+// Deferred rollback cleans up if fn fails or panics.
 func (s *service) transaction(fn func(tx *sql.Tx) error) error {
 	tx, err := s.db.Begin()
 	if err != nil {
@@ -11,26 +15,16 @@ func (s *service) transaction(fn func(tx *sql.Tx) error) error {
 	}
 
 	defer func() {
-		if p := recover(); p != nil {
-			s.logger.Error("panic in transaction; rolling back", "panic", p)
-			err2 := tx.Rollback()
-			if err2 != nil {
-				s.logger.Error("error rolling back transaction after panic", "error", err2)
-			}
-			panic(p)
-		} else if err != nil {
-			s.logger.Error("error in transaction; rolling back", "error", err)
-			err2 := tx.Rollback()
-			if err2 != nil {
-				s.logger.Error("error rolling back transaction after error", "error", err2)
-			}
-		} else {
-			err = tx.Commit()
+		// Rollback reports ErrTxDone after the transaction has been finalized.
+		if err := tx.Rollback(); err != nil && !errors.Is(err, sql.ErrTxDone) {
+			s.logger.Error("error rolling back transaction", "error", err)
 		}
 	}()
 
-	// Record error so defer can detect it
-	err = fn(tx)
+	if err := fn(tx); err != nil {
+		s.logger.Error("error in transaction; rolling back", "error", err)
+		return err
+	}
 
-	return err
+	return tx.Commit()
 }
