@@ -117,6 +117,111 @@ those operations.
 See [Resource identity and names](/reference/api/#resource-identity-and-names)
 for create, rename-by-ID, conflict, and query examples.
 
+### `ap list tools` / `ap list toolsets` / `ap get`
+
+Use these commands to inspect the management resources created through
+`ap apply` or the API.
+
+```bash
+ap list tools --connection cxn_01example0000001
+ap list toolsets --namespace 'root.integrations.**' --selector 'team=inventory'
+ap get tools tol_01example0000001
+ap get toolsets inventory-tools --namespace root.integrations --generation 2
+```
+
+Lists follow all cursor pages. Both lists accept a namespace matcher, exact
+`--name`, label `--selector`, and `--order`. Tools can also be filtered by
+connection ID. A named `get` requires an exact namespace and uses the list
+permission for the resource. An ID lookup uses the get permission. If a resource
+name starts with a reserved ID prefix, use the exact `--name` list filter.
+ToolSet generation lookup also requires `toolsets:list/generations`.
+
+The default output is a JSON array for a list and a JSON object for a get.
+Use `-o name` for `kind/ID`, `-o yaml` for resource documents, or the same
+JSONPath and Go-template formats as `ap apply`. Templates receive the resource
+array or object directly. These commands use the configured API or admin API
+and the existing management permissions.
+
+### `ap delete tools` / `ap delete toolsets`
+
+Delete one standalone Tool or one logical ToolSet. Address it by ID, or by
+its exact name and namespace.
+
+```bash
+ap delete tools tol_01example0000001
+ap delete toolsets inventory-tools --namespace root.integrations
+```
+
+Deleting a Tool retains its revision history. The API returns a conflict
+if a ToolSet manages the Tool. Deleting a ToolSet makes all its generations
+unreadable.
+
+Deletion requires `tools:delete` or `toolsets:delete`. Name lookup also requires
+the corresponding list permission. Supplying a namespace with an ID checks
+the namespace using the corresponding get permission. Deleting by ID alone
+succeeds if the resource is already absent.
+
+The default output is `kind/ID deleted`. Use `-o name` for the identifier
+alone or the same result formats as `ap apply` for structured output,
+JSONPath, and Go templates.
+
+### `ap toolsets generations`
+
+List a ToolSet's generations, create a draft from its newest generation,
+replace its definition, and publish it. After creating an initial primary
+generation, clone it into a draft:
+
+```bash
+ap toolsets generations list tls_01example0000001 --order "generation desc"
+ap toolsets generations create tls_01example0000001
+```
+
+Read `metadata.generation` from the create response. To update the draft, save
+the complete value of `spec.definition` in a YAML or JSON file. For example,
+`inventory-definition.yaml` could contain:
+
+```yaml
+source:
+  explicit:
+    tools:
+      - key: list-items
+        spec:
+          description: List inventory items
+          verbs: [read]
+          inputSchema:
+            type: object
+            additionalProperties: false
+          proxyHttp:
+            method: GET
+            url: https://api.example.com/v2/items
+```
+
+If the new draft is generation 2, replace its definition, review it, and
+publish it with:
+
+```bash
+ap toolsets generations update tls_01example0000001 --generation 2 -f inventory-definition.yaml
+ap get toolsets tls_01example0000001 --generation 2
+ap toolsets generations publish tls_01example0000001 --generation 2
+```
+
+The update reads one definition from a local file or stdin (`-f -`). It replaces
+the entire definition and keeps the generation in draft. The logical ToolSet
+keeps its metadata, connection selector, and apply history.
+
+Creating a draft returns a conflict if one already exists. Updating a published
+generation also returns a conflict. Publishing makes the selected draft primary
+and demotes the previous primary to active. Installed bindings keep their pinned
+generation.
+
+Each command also accepts an exact ToolSet name with `--namespace`.
+Name lookup requires `toolsets:list`. Supplying `--namespace` with an ID
+checks the namespace using `toolsets:get`. Listing requires
+`toolsets:list/generations`, creating requires `toolsets:create`, and updating
+or publishing requires `toolsets:update`. List output defaults to a JSON array.
+Create, update, and publish return the affected generation as a JSON object.
+They support the same output formats as the management reads above.
+
 ### `ap sign-jwt`
 
 Prints a signed JWT to stdout — useful for piping into 
@@ -366,8 +471,9 @@ its canonical path, and any supplied name or parent must agree. `name: root`
 without a parent identifies the root namespace, which does not receive the
 flag's default parent.
 
-Supported kinds are `Namespace`, `Actor`, `Connector`, `Key`, `RateLimit`, and
-`Connection`, using `apiVersion: authproxy.net/v1alpha1`. Connection input is
+Supported kinds are `Namespace`, `Actor`, `Connector`, `Key`, `RateLimit`,
+`Connection`, standalone `Tool`, and `ToolSet`, using
+`apiVersion: authproxy.net/v1alpha1`. Connection input is
 limited to mutable metadata and an omitted or empty spec; connection setup is
 not declarative creation. Status and timestamps are rejected. Only Connector
 manifests may address a generation.
@@ -390,6 +496,8 @@ files are visited lexically. Symlinks discovered inside directories are skipped.
 | `Key` | Name, namespace, and key settings | Mutable metadata and supported key settings. Available through both API services; `--admin` selects the admin API. |
 | `RateLimit` | Name, namespace, and rate-limit policy | Mutable metadata and policy. |
 | `Connection` | Unsupported | Existing connection's mutable metadata only. Establish connections through the connection setup flow. |
+| `Tool` | Name, namespace, connection reference, and HTTP or JavaScript definition | Mutable metadata and standalone definitions; successful definition changes take effect immediately. |
+| `ToolSet` | Name, namespace, connection selector, and explicit Tool templates | Logical metadata and connection selection, plus draft definition edits and publication. |
 
 Canonical resource validation still applies: required fields cannot be removed,
 and immutable fields cannot be changed. Object fields are merged by child key;
@@ -397,6 +505,102 @@ use explicit `null` to clear a nullable reference such as
 `spec.encryptionKeyRef`, including any ID the server added when resolving it.
 Removing a document from your input
 does not delete its resource.
+
+### Standalone Tools
+
+A Tool manifest binds an operation to an existing connection in the same
+namespace. For example, save this as `list-items.yaml`:
+
+```yaml
+apiVersion: authproxy.net/v1alpha1
+kind: Tool
+metadata:
+  name: list-items
+  namespace: root.integrations
+spec:
+  connectionRef:
+    apiVersion: authproxy.net/v1alpha1
+    kind: Connection
+    namespace: root.integrations
+    name: inventory-account
+  description: List inventory items
+  verbs: [read]
+  inputSchema:
+    type: object
+    additionalProperties: false
+  proxyHttp:
+    method: GET
+    url: https://api.example.com/items
+```
+
+Run `ap apply -f list-items.yaml` after creating the `inventory-account`
+connection. Apply resolves its name to an ID before planning changes and keeps
+that ID throughout the batch. You can instead supply `connectionRef.id` and
+omit its name and namespace. Resolving the reference requires read access to the
+connection. The first reapply may record the server-assigned Tool ID in apply
+history; this metadata update advances the Tool revision. Once history is
+normalized, reapplying the same manifest makes no write and preserves the revision.
+
+To use JavaScript, replace `proxyHttp` with a `javascript` definition. On an
+existing Tool, omit the previously applied `proxyHttp` field so apply clears it;
+if apply did not manage that field, explicitly set `proxyHttp: null`. The reverse
+switch works the same way. The server validates and compiles the replacement
+before publishing it. A failed publication preserves the previous definition
+and apply history.
+
+Tools generated by a ToolSet cannot be edited or adopted by apply; update the
+owning ToolSet instead. Do not put `status.revision` or `metadata.generation` in
+a Tool manifest. Tool pruning is unavailable through apply.
+
+### ToolSets
+
+A ToolSet defines templates for the connections matched by its selector.
+Save this example as `inventory-tools.yaml` and run
+`ap apply -f inventory-tools.yaml` in an existing namespace:
+
+```yaml
+apiVersion: authproxy.net/v1alpha1
+kind: ToolSet
+metadata:
+  name: inventory-tools
+  namespace: root.integrations
+spec:
+  connectionSelector:
+    matchLabels:
+      provider: inventory
+  definition:
+    source:
+      explicit:
+        tools:
+          - key: list-items
+            spec:
+              description: List inventory items
+              verbs: [read]
+              inputSchema:
+                type: object
+                additionalProperties: false
+              proxyHttp:
+                method: GET
+                url: https://api.example.com/items
+```
+
+This creates a draft. To publish it, add `spec.release.desiredState: primary`
+and apply again. Keep the definition in the manifest when publishing changes.
+If a primary already exists, a release-only apply keeps the current primary.
+Published generations become available to new matching connections. Existing
+bindings keep their pinned generation.
+
+To edit membership independently, apply a manifest for the existing ToolSet
+with only `spec.connectionSelector`. A supplied selector replaces the entire
+match. Omitting its namespace selects the ToolSet's namespace and descendants,
+and `matchLabels: {}` removes every label requirement. Omitting the entire
+selector, definition, or release preserves that field during an update.
+Selector changes do not create a draft or publish a generation.
+
+ToolSet apply targets the logical resource by name and namespace or by ID.
+Leave `metadata.generation` out of the manifest. Use the
+[`ap toolsets generations` commands](#ap-toolsets-generations) to inspect,
+create, update, and publish generations.
 
 ### Create, edit, and adopt resources
 
@@ -495,8 +699,9 @@ Cluster execution uses the existing signing and configuration flags, including
 `--config`, `--actorId`, `--privateKeyPath`/`--secretKeyPath`, `--apiUrl`, and
 `--admin` with `--adminApiUrl`. It requires read access to namespace and explicit
 reference prerequisites as well as the resource read/create/patch permissions.
-Logical Connector applies also require `connectors:list/generations` to inspect
-the selected generation, existing draft, and newest generation.
+Logical Connector and ToolSet applies also require
+`connectors:list/generations` or `toolsets:list/generations`, respectively, to
+inspect the selected generation, existing draft, and newest generation.
 A selector that matches no resources succeeds without connecting to the cluster.
 
 All targets and plans are validated before writes. Newly created namespaces
@@ -544,8 +749,9 @@ replayed because the current API may have performed part of an update already.
 
 These reads are **not atomic write preconditions**. The API does not enforce
 ETags or object revisions for apply, so edits between the final read and write
-can still be overwritten, including with `--overwrite=false`. Connector metadata,
-history, and generation changes can also partially succeed within one request.
+can still be overwritten, including with `--overwrite=false`. Connector and
+ToolSet updates can commit metadata and apply history before a generation write
+fails. A ToolSet selector change can also commit before that failure.
 Serialize applies and other writers when this matters; this command does not
 provide strong concurrency guarantees. Server dry-run, server-side apply, field
 managers, `--force-conflicts`, force deletion, cascading deletion, grace-period

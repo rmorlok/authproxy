@@ -18,6 +18,7 @@ import (
 	toolschema "github.com/rmorlok/authproxy/internal/schema/resources/tools"
 	"github.com/rmorlok/authproxy/internal/tools/httpcodec"
 	"github.com/rmorlok/authproxy/internal/tools/javascript"
+	"github.com/rmorlok/authproxy/internal/tools/jsexec"
 	"github.com/rmorlok/authproxy/internal/tools/render"
 )
 
@@ -30,22 +31,35 @@ var toolPublishRenderLimits = render.Limits{
 	MaxSteps: 1_000_000,
 }
 
+// Publication uses fixed payload caps and the same cumulative-budget formula
+// as invocation. Constant arithmetic also checks representability at compile
+// time; operator-configured invocation caps are checked by toolTransformBudget.
+const (
+	toolPublishTransformInputBytes  = 8 << 20
+	toolPublishTransformOutputBytes = 8 << 20
+	toolPublishTransformNodes       = 1_000_000
+	toolPublishTransformUnits       = toolTransformUnitsPerByte*(toolPublishTransformInputBytes+toolPublishTransformOutputBytes) +
+		toolTransformUnitsPerNode*toolPublishTransformNodes
+)
+
 // toolPublishResponseLimits bound response-rule and transform compilation at
-// publication. The byte limits match the design's proposed invocation defaults;
-// compiling does not run the transform or allocate these budgets.
+// publication with a fixed profile. Compilation does not execute the transform
+// or consume its budgets; invocation resolves a separate operator policy.
 var toolPublishResponseLimits = httpcodec.ResponseLimits{
 	MaxSourceBytes:        256 << 10,
 	MaxResponseBytes:      8 << 20,
 	MaxOutputBytes:        8 << 20,
 	MaxEncodedResultBytes: 12 << 20,
 	Transform: javascript.Limits{
-		MaxSourceBytes: 64 << 10,
-		MaxInputBytes:  8 << 20,
-		MaxOutputBytes: 8 << 20,
-		MaxDepth:       64,
-		MaxNodes:       1_000_000,
-		MaxStackDepth:  256,
-		Timeout:        5 * time.Second,
+		MaxWorkUnits:       toolPublishTransformUnits,
+		MaxAllocationUnits: toolPublishTransformUnits,
+		MaxSourceBytes:     64 << 10,
+		MaxInputBytes:      toolPublishTransformInputBytes,
+		MaxOutputBytes:     toolPublishTransformOutputBytes,
+		MaxDepth:           64,
+		MaxNodes:           toolPublishTransformNodes,
+		MaxStackDepth:      256,
+		Timeout:            5 * time.Second,
 	},
 }
 
@@ -79,12 +93,12 @@ func (s *service) CreateTool(ctx context.Context, resource *toolschema.Tool) (if
 	id := apid.New(apid.PrefixTool)
 	candidate := resource.ApplyCreateDefaults(id)
 
-	connectionId, err := s.resolveToolConnection(ctx, candidate)
+	connection, err := s.resolveToolConnection(ctx, candidate)
 	if err != nil {
 		return nil, err
 	}
 
-	prepared, err := s.prepareToolDefinition(ctx, candidate)
+	prepared, err := s.prepareToolDefinition(ctx, candidate, connection)
 	if err != nil {
 		return nil, err
 	}
@@ -93,7 +107,7 @@ func (s *service) CreateTool(ctx context.Context, resource *toolschema.Tool) (if
 		Id:           id,
 		Namespace:    candidate.Metadata.Namespace,
 		Name:         candidate.Metadata.Name,
-		ConnectionId: connectionId,
+		ConnectionId: connection.Id,
 		Labels:       database.Labels(maps.Clone(candidate.Metadata.Labels)),
 		Annotations:  database.Annotations(maps.Clone(candidate.Metadata.Annotations)),
 		Description:  candidate.Spec.Description,
@@ -145,19 +159,19 @@ func (s *service) UpdateTool(
 		return nil, fmt.Errorf("%w: %w", ErrInvalidArgument, err)
 	}
 
-	connectionId, err := s.resolveToolConnection(ctx, candidate)
+	connection, err := s.resolveToolConnection(ctx, candidate)
 	if err != nil {
 		return nil, err
 	}
 
-	prepared, err := s.prepareToolDefinition(ctx, candidate)
+	prepared, err := s.prepareToolDefinition(ctx, candidate, connection)
 	if err != nil {
 		return nil, err
 	}
 
 	updated := *current
 	updated.Name = candidate.Metadata.Name
-	updated.ConnectionId = connectionId
+	updated.ConnectionId = connection.Id
 	updated.Labels = database.Labels(maps.Clone(candidate.Metadata.Labels))
 	updated.Annotations = database.Annotations(maps.Clone(candidate.Metadata.Annotations))
 	updated.Description = candidate.Spec.Description
@@ -188,7 +202,8 @@ func (s *service) DeleteTool(ctx context.Context, id apid.ID, expectedRevision u
 // resolveToolConnection resolves an ID or namespace/name connection reference
 // and requires the live connection to be in the Tool's own namespace. A Tool
 // can never bind a connection elsewhere, even an ancestor or descendant.
-func (s *service) resolveToolConnection(ctx context.Context, tool *toolschema.Tool) (apid.ID, error) {
+// The returned row also pins helper-library selection during publication.
+func (s *service) resolveToolConnection(ctx context.Context, tool *toolschema.Tool) (*database.Connection, error) {
 	ref := tool.Spec.ConnectionRef
 	if ref.ID == "" && ref.Namespace == "" {
 		// A name-only reference is relative to the Tool's namespace.
@@ -198,28 +213,39 @@ func (s *service) resolveToolConnection(ctx context.Context, tool *toolschema.To
 	connection, err := s.db.ResolveConnectionReference(ctx, ref)
 	if err != nil {
 		if errors.Is(err, database.ErrNotFound) {
-			return apid.Nil, fmt.Errorf("%w: connection referenced by spec.connectionRef was not found", ErrInvalidArgument)
+			return nil, fmt.Errorf("%w: connection referenced by spec.connectionRef was not found", ErrInvalidArgument)
 		}
-		return apid.Nil, coreObjectReferenceError(ref.Kind, err)
+		return nil, coreObjectReferenceError(ref.Kind, err)
 	}
 	if connection.Namespace != tool.Metadata.Namespace {
-		return apid.Nil, fmt.Errorf(
+		return nil, fmt.Errorf(
 			"%w: spec.connectionRef must be in the tool namespace %q",
 			ErrInvalidArgument,
 			tool.Metadata.Namespace,
 		)
 	}
 
-	return connection.Id, nil
+	return connection, nil
 }
 
-// prepareToolDefinition validates and compiles the definition without
-// executing authored code or making requests, then serializes and encrypts it
-// for the Tool's namespace.
-func (s *service) prepareToolDefinition(ctx context.Context, tool *toolschema.Tool) (*preparedToolDefinition, error) {
+// prepareToolDefinition compiles a standalone definition and validates JavaScript
+// initialization with the resolved connection's pinned helpers. It never calls
+// execute or supplies live connection capabilities. Only a valid definition is
+// serialized and encrypted for publication in the Tool's namespace.
+func (s *service) prepareToolDefinition(
+	ctx context.Context,
+	tool *toolschema.Tool,
+	connection *database.Connection,
+) (*preparedToolDefinition, error) {
 	definition := &tool.Spec.ToolDefinition
-	if err := compileToolDefinition(definition, "spec"); err != nil {
-		return nil, err
+	if definition.Javascript != nil {
+		if _, err := s.validateToolJavaScriptPublication(ctx, definition, connection); err != nil {
+			return nil, err
+		}
+	} else {
+		if err := compileToolDefinition(definition, "spec"); err != nil {
+			return nil, err
+		}
 	}
 
 	plaintext, err := json.Marshal(definition)
@@ -248,6 +274,8 @@ func toolDefinitionDigest(plaintext []byte) string {
 // compileToolDefinition validates a Tool definition and compiles its executor
 // without running authored code or making requests. field prefixes error paths,
 // such as "spec" for a standalone Tool or a ToolSet template's spec path.
+// JavaScript ToolSet templates have no selected helper library at this point;
+// initialization is validated separately for each connection before activation.
 // Failures wrap ErrInvalidArgument.
 func compileToolDefinition(
 	definition *toolschema.ToolDefinition,
@@ -272,10 +300,13 @@ func compileToolDefinition(
 			return fmt.Errorf("%w: %s.proxyHttp.response: %w", ErrInvalidArgument, field, err)
 		}
 	case definition.Javascript != nil:
-		// The execute(params, context) host is not implemented yet, so there is
-		// no compiler that can validate an entry point. Refuse rather than store
-		// a definition that has never been compiled.
-		return fmt.Errorf("%w: %s.javascript tools are not supported yet; use %s.proxyHttp", ErrInvalidArgument, field, field)
+		if _, err := jsexec.Compile(
+			*definition,
+			nil, // library; omitted because no connector to supply it
+			toolPublishJavaScriptLimits,
+		); err != nil {
+			return fmt.Errorf("%w: %s.javascript: %w", ErrInvalidArgument, field, err)
+		}
 	default:
 		return fmt.Errorf("%w: %s must declare an executor", ErrInvalidArgument, field)
 	}

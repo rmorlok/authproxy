@@ -132,11 +132,11 @@ func TestToolSets(t *testing.T) {
 		template := toolSetTemplate("js", "")
 		spec := template["spec"].(map[string]any)
 		delete(spec, "proxyHttp")
-		spec["javascript"] = "async function execute(params, context) { return {}; }"
+		spec["javascript"] = "function execute(params, context) { return {}; }"
 		javascript["spec"].(map[string]any)["definition"] = toolSetDefinition(template)
 		w = s.do(t, http.MethodPost, "/toolsets", javascript, all)
 		require.Equal(t, http.StatusBadRequest, w.Code, w.Body.String())
-		require.Contains(t, w.Body.String(), "not supported yet")
+		require.Contains(t, w.Body.String(), "explicit.tools[0].spec.javascript")
 
 		mcp := toolSetBody("root.acme", "mcp", "")
 		mcp["spec"].(map[string]any)["definition"] = map[string]any{
@@ -267,8 +267,9 @@ func TestToolSets(t *testing.T) {
 		require.Equal(t, uint64(2), published.Metadata.Generation)
 		require.Equal(t, toolsetschema.ToolSetReleaseStatePrimary, published.Status.Release.State)
 
+		// The generation list is oldest first by default.
 		generations := decodeToolSetList(t, s.do(t, http.MethodGet, path+"/generations", nil, all))
-		require.Equal(t, []string{"2:primary", "1:active"}, generationStates(generations))
+		require.Equal(t, []string{"1:active", "2:primary"}, generationStates(generations))
 		for _, item := range generations.Items {
 			require.Equal(t, toolsetschema.ToolSetReleaseStatePrimary, item.Spec.Release.DesiredState, "published generations keep primary intent")
 		}
@@ -282,7 +283,7 @@ func TestToolSets(t *testing.T) {
 		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 		require.Equal(t, uint64(3), decodeToolSet(t, w).Metadata.Generation)
 		generations = decodeToolSetList(t, s.do(t, http.MethodGet, path+"/generations", nil, all))
-		require.Equal(t, []string{"3:primary", "2:active", "1:active"}, generationStates(generations))
+		require.Equal(t, []string{"1:active", "2:active", "3:primary"}, generationStates(generations))
 	})
 
 	t.Run("generation endpoints edit drafts only and project the current selector", func(t *testing.T) {
@@ -340,11 +341,12 @@ func TestToolSets(t *testing.T) {
 		}), all)
 		require.Equal(t, http.StatusCreated, w.Code, w.Body.String())
 		require.Equal(t, uint64(3), decodeToolSet(t, w).Metadata.Generation)
+		// The default oldest-first order pages through the cursor to the new primary.
 		generations := decodeToolSetList(t, s.do(t, http.MethodGet, path+"/generations?limit=2", nil, all))
-		require.Equal(t, []string{"3:primary", "2:active"}, generationStates(generations))
+		require.Equal(t, []string{"1:active", "2:active"}, generationStates(generations))
 		require.NotEmpty(t, generations.Metadata.Continue)
 		next := decodeToolSetList(t, s.do(t, http.MethodGet, path+"/generations?cursor="+url.QueryEscape(generations.Metadata.Continue), nil, all))
-		require.Equal(t, []string{"1:active"}, generationStates(next))
+		require.Equal(t, []string{"3:primary"}, generationStates(next))
 
 		w = s.do(t, http.MethodGet, path+"/generations/9", nil, all)
 		require.Equal(t, http.StatusNotFound, w.Code, w.Body.String())
@@ -413,11 +415,11 @@ func TestToolSets(t *testing.T) {
 		require.NotEmpty(t, page.Metadata.Continue)
 		require.Equal(t, []string{"alpha"}, names("/toolsets?cursor="+url.QueryEscape(page.Metadata.Continue)))
 
-		// Generations default to newest first, and orderBy overrides that.
+		// Generations default to oldest first, and orderBy overrides that.
 		generations := decodeToolSetList(t, s.do(t, http.MethodGet, path+"/generations", nil, all))
-		require.Equal(t, []string{"2:draft", "1:primary"}, generationStates(generations))
-		generations = decodeToolSetList(t, s.do(t, http.MethodGet, path+"/generations?orderBy=generation", nil, all))
 		require.Equal(t, []string{"1:primary", "2:draft"}, generationStates(generations))
+		generations = decodeToolSetList(t, s.do(t, http.MethodGet, path+"/generations?orderBy="+url.QueryEscape("generation desc"), nil, all))
+		require.Equal(t, []string{"2:draft", "1:primary"}, generationStates(generations))
 
 		// Unknown fields and directions are client errors on both lists.
 		require.Equal(t, http.StatusBadRequest, s.do(t, http.MethodGet, "/toolsets?orderBy=bogus", nil, all).Code)
@@ -475,4 +477,64 @@ func TestToolSets(t *testing.T) {
 		w = s.do(t, http.MethodPost, "/toolsets", toolSetBody("root.acme", "calendar", ""), all)
 		require.Equal(t, http.StatusCreated, w.Code, w.Body.String())
 	})
+}
+
+// TestToolSetJavaScriptPublication compiles JavaScript templates without choosing
+// a connection or running initialization, including when promoting an existing draft.
+func TestToolSetJavaScriptPublication(t *testing.T) {
+	s, _ := newToolsTestSetup(t)
+	all := aschema.AllPermissions()
+	const source = `const path = connectorPath(); async function execute(params, context) {
+		return context.connections[0].fetch(path);
+	}`
+	template := toolSetTemplate("customer-lookup", "")
+	spec := template["spec"].(map[string]any)
+	delete(spec, "proxyHttp")
+	spec["javascript"] = source
+	body := toolSetBody("root.acme", "javascript-templates", "")
+	body["spec"].(map[string]any)["definition"] = toolSetDefinition(template)
+
+	// The helper is intentionally unavailable: only per-connection installation can validate it.
+	w := s.do(t, http.MethodPost, "/toolsets", body, all)
+	require.Equal(t, http.StatusCreated, w.Code, w.Body.String())
+	created := decodeToolSet(t, w)
+	require.Equal(t, toolsetschema.ToolSetReleaseStateDraft, created.Status.Release.State)
+	path := "/toolsets/" + created.Metadata.ID + "/generations/1"
+
+	for name, change := range map[string]map[string]any{
+		"syntax": {"javascript": `async function execute( {`},
+		"entry":  {"javascript": `function execute() { return true; }`},
+		"host":   {"javascript": `const fetch = 1; async function execute() {}`},
+		"schema": {"inputSchema": map[string]any{"type": "object", "properties": map[string]any{"id": map[string]any{"type": "invalid"}}}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			invalid := toolSetTemplate("customer-lookup", "")
+			invalidSpec := invalid["spec"].(map[string]any)
+			delete(invalidSpec, "proxyHttp")
+			invalidSpec["javascript"] = source
+			for field, value := range change {
+				invalidSpec[field] = value
+			}
+
+			// A failed replacement cannot change the draft's definition or release state.
+			w := s.do(t, http.MethodPatch, path, toolSetPatchBody(nil, map[string]any{
+				"definition": toolSetDefinition(invalid),
+			}), all)
+			require.Equal(t, http.StatusBadRequest, w.Code, w.Body.String())
+			w = s.do(t, http.MethodGet, path, nil, all)
+			require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+			stored := decodeToolSet(t, w)
+			require.Equal(t, source, *stored.Spec.Definition.Source.Explicit.Tools[0].Spec.Javascript)
+			require.Equal(t, toolsetschema.ToolSetReleaseStateDraft, stored.Status.Release.State)
+		})
+	}
+
+	// Publication rechecks the exact draft source without a sample connector or I/O.
+	w = s.do(t, http.MethodPatch, path, toolSetPatchBody(nil, map[string]any{
+		"release": map[string]any{"desiredState": "primary"},
+	}), all)
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	published := decodeToolSet(t, w)
+	require.Equal(t, toolsetschema.ToolSetReleaseStatePrimary, published.Status.Release.State)
+	require.Equal(t, source, *published.Spec.Definition.Source.Explicit.Tools[0].Spec.Javascript)
 }

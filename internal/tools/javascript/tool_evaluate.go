@@ -2,62 +2,49 @@ package javascript
 
 import (
 	"context"
-	"reflect"
 
 	"github.com/dop251/goja"
-	"github.com/rmorlok/authproxy/internal/schema/common"
+	apjsruntime "github.com/rmorlok/authproxy/internal/apjs/runtime"
 )
 
 // Evaluate runs execute(params, context) in a fresh runtime and converts its
-// fulfilled Promise value into detached JSON. The supplied input is copied
+// settled Promise value into a detached Tool Result. The supplied input is copied
 // before connector initialization; helpers called by execute can read cfg and
 // the other captured aliases. The caller owns schema validation and admission.
 //
-// This execution path supplies no I/O capabilities. Native Promise chains and
-// await work normally, but a pending Promise with no host work cannot make
-// progress and returns ErrEvaluation. Rejected entry points and otherwise
-// unhandled rejections also return ErrEvaluation without exposing their values.
-// The entry point must return a native Promise, even if top-level code replaced
-// the async declaration. Output follows Expression.Evaluate's JSON rules.
+// This execution path supplies no I/O capabilities and context.connections is
+// empty. Native Promise chains and await work normally, but a pending Promise with
+// no host work cannot make progress and returns apjsruntime.ErrEvaluation. Rejected
+// entry points return apjsruntime.ErrEvaluation without exposing their values,
+// except genuine ToolError rejections: these return Result.Error and nil Go error.
+// Unrelated unhandled rejections still fail, even alongside a ToolError. The entry point must
+// return a native Promise, even if top-level code replaced the async declaration.
+// Ordinary JSON becomes structured content; strings also produce a text block.
+// Only toolResult handles opt into explicit rich content.
 //
 // The policy timeout and caller cancellation cover input copying, initialization,
 // promise settlement, and output conversion. No runtime or pending authored
 // state is reused; compiled programs may be evaluated concurrently.
-func (p *ToolProgram) Evaluate(ctx context.Context, input Input) (common.RawJSON, error) {
+func (p *ToolProgram) Evaluate(ctx context.Context, input Input) (*Result, error) {
 	if p == nil || p.program == nil || ctx == nil {
-		return nil, ErrInvalidInput
+		return nil, apjsruntime.ErrInvalidInput
 	}
 
-	return evaluateJSON(ctx, p.limits, input, func(vm *goja.Runtime) (goja.Value, error) {
-		// Match publication validation by tracking initialization as well as
-		// the entry point. Goja drains Promise microtasks before calls return.
-		tracker := newPromiseTracker(vm)
-		defer tracker.close()
-
-		execute, err := p.Initialize(vm)
-		if err != nil {
-			return nil, err
-		}
-
-		if err := tracker.checkRejections(); err != nil {
-			return nil, err
-		}
-
-		value, err := execute(
-			goja.Undefined(),
-			vm.Get("params"),
-			vm.Get("context"),
-		)
-		if err != nil {
-			return nil, runtimeEvaluationError(err)
-		}
-
-		// Check the native export type before Export: exporting an arbitrary
-		// authored object could traverse getters or allocate an unchecked graph.
-		if value == nil || value.ExportType() != reflect.TypeFor[*goja.Promise]() {
-			return nil, ErrEvaluation
-		}
-
-		return tracker.settledResult(value.Export().(*goja.Promise))
-	})
+	return p.program.Evaluate(
+		ctx,
+		func(
+			runCtx context.Context,
+			vm *goja.Runtime,
+			invocation *apjsruntime.AsyncInvocation,
+		) error {
+			return p.prepareInvocation(
+				runCtx,
+				vm,
+				invocation,
+				input,
+				nil, // host
+				nil, // session
+			)
+		},
+	)
 }

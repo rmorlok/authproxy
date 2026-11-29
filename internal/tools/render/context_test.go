@@ -50,6 +50,7 @@ func TestContextSnapshot(t *testing.T) {
 			"note": "original",
 		},
 		ConnectionID:        "cxn_example",
+		ConnectionName:      "Captured",
 		ConnectionNamespace: "root.product.user",
 		ToolID:              "tol_example",
 		Revision:            9007199254740993,
@@ -66,11 +67,11 @@ func TestContextSnapshot(t *testing.T) {
 	input.Cfg["nested"].(map[string]any)["region"] = "eu"
 	input.Labels["team"], input.Annotations["note"] = "red", "changed"
 	generation, catalog = 8, 13
-	result := renderText(t, `{{#params.items}}{{name}}{{/params.items}} {{cfg.nested.region}} {{labels.team}} {{annotations.note}} {{connection.id}} {{connection.namespace}} {{tool.id}} {{tool.revision}} {{tool.toolSetId}} {{tool.toolSetGeneration}} {{tool.catalogRevision}}`, data)
-	require.Equal(t, "original us blue original cxn_example root.product.user tol_example 9007199254740993 tls_example 7 12", result)
+	result := renderText(t, `{{#params.items}}{{name}}{{/params.items}} {{cfg.nested.region}} {{labels.team}} {{annotations.note}} {{connection.id}} {{connection.name}} {{connection.namespace}} {{tool.id}} {{tool.revision}} {{tool.toolSetId}} {{tool.toolSetGeneration}} {{tool.catalogRevision}}`, data)
+	require.Equal(t, "original us blue original cxn_example Captured root.product.user tol_example 9007199254740993 tls_example 7 12", result)
 
 	// The safe connection projection contains only identity, never runtime handles.
-	require.JSONEq(t, `{"id":"cxn_example","namespace":"root.product.user"}`, renderText(t, `{{json.connection}}`, data))
+	require.JSONEq(t, `{"id":"cxn_example","name":"Captured","namespace":"root.product.user"}`, renderText(t, `{{json.connection}}`, data))
 }
 
 func TestContextEncodings(t *testing.T) {
@@ -212,14 +213,18 @@ func TestContextRejectsNonJSONAndBounds(t *testing.T) {
 	_, err := NewContext(Input{Params: map[string]any{"private-field": func() {}}}, testLimits())
 	require.ErrorContains(t, err, "context field params:")
 	require.NotContains(t, err.Error(), "private-field")
+	// Disabled policy is invalid configuration, distinct from exhausting a valid cap.
+	_, err = NewContext(Input{}, Limits{})
+	require.Error(t, err)
+	require.NotErrorIs(t, err, ErrLimit)
 	for _, limits := range []Limits{
-		{}, {MaxBytes: 1, MaxDepth: 32, MaxSteps: 10000},
+		{MaxBytes: 1, MaxDepth: 32, MaxSteps: 10000},
 		{MaxBytes: 1 << 20, MaxDepth: 1, MaxSteps: 10000},
 		{MaxBytes: 1 << 20, MaxDepth: 32, MaxSteps: 1},
 	} {
-		// Limits apply while copying, before a render can retain the snapshot.
+		// Limit categories survive the snapshot's contextual wrapping.
 		_, err := NewContext(Input{Params: map[string]any{"large": strings.Repeat("x", 100)}}, limits)
-		require.Error(t, err)
+		require.ErrorIs(t, err, ErrLimit)
 	}
 }
 

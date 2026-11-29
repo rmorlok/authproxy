@@ -12,3 +12,104 @@ Kubernetes-style `ObjectReference` values are resolved through the typed
 logical resource identity; core is responsible for domain conversion and
 hydration, such as selecting a connector definition generation or loading the
 connector generation pinned by a connection.
+
+## Standalone Tool publication
+
+Creating or updating a standalone JavaScript Tool compiles its source and schemas,
+then checks initialization with the helper library from its connection's pinned
+connector generation. For example, a connector can define:
+
+```javascript
+function apiVersion() { return "v2"; }
+```
+
+A Tool can call that pure helper during initialization:
+
+```javascript
+const path = "/" + apiVersion() + "/customers";
+async function execute(params, context) {
+    const response = await context.connections[0].fetch(
+        context.connections[0].cfg.apiBase + path);
+    return response.json();
+}
+```
+
+Publication initializes the library and Tool, including queued microtasks, but
+does not call `execute`. Arguments, connection configuration, credentials, HTTP,
+and authored logging are unavailable. A connection can still be in setup or
+disabled; execution checks readiness separately.
+
+The fixed publication profile admits 256 KiB of combined Tool and helper source.
+Helper preparation has a five-second allowance; initialization then gets up to
+five seconds, with finite stack and native work/allocation budgets. Authored caps
+can lower initialization limits without shortening dependency loading. Preparation
+timeouts remain internal errors, while an initialization timeout rejects the Tool.
+`tools.invocation` controls the separate execution profile. Synchronous compilation
+is checked for cancellation after it returns; the schema compiler still needs a
+work bound. A validation failure writes no revision. A successful update becomes
+active immediately, while earlier revisions remain inspectable.
+
+Explicit ToolSet JavaScript templates have two validation stages. Publishing a
+generation compiles each template's source and schemas without initializing code:
+there is no single connection from which to select helpers. The example above
+can therefore be published even though `apiVersion()` comes from a connector.
+
+Before installing an inventory, core validates each JavaScript template with that
+connection's pinned helper library using the same no-I/O profile as standalone
+publication. An incompatible template leaves the entire binding pending without
+retrying the queue task; other matching connections can still install. Storage
+failures and connector-generation changes still request retries. Existing installed
+bindings keep their generation when a new primary is published.
+
+Connector-generation migration schedules a fresh pass for pending bindings in a
+separate retryable workflow activity. Repairing the connector's helpers can then
+install those bindings without editing the ToolSet. The API currently reports
+`InventoryPending`; the specific validation failure is logged with the ToolSet,
+binding, and connection IDs. Persisted diagnostics and periodic repair are
+tracked in #953.
+
+The prepared inventory captures the connector ID and generation used for
+validation. Storage locks and rechecks these before commit, so migration makes
+the job retry from fresh state. It does not compare connector definitions: draft
+edits, administrative force-state edits within a generation, and key re-encryption
+do not invalidate preparation. Administrators accept the compatibility risk of
+changing helpers without changing the generation. No resolved connection
+configuration is stored in the generated definition.
+
+## Tool execution policy
+
+Core translates `tools.invocation` configuration into complete operator limits
+for the HTTP and JavaScript Tool executors. Omitted settings receive finite
+defaults, explicit invalid values fail, and compiled policies retain values
+rather than configuration pointers. Each executor then lowers selected limits
+with the captured Tool's authored caps.
+
+JavaScript Tools have separate source and combined-input limits from HTTP
+response transforms. They also bound each request and the number of pending
+fetch/body-read operations. The cumulative native work and allocation budgets
+scale with admitted argument, VM, and HTTP data; all operations share the same
+remaining allowances. See the [configuration reference](../../docs/src/content/docs/reference/configuration.md#tool-invocation-limits)
+for fields, defaults, and accounting formulas.
+
+The private `invokeTool` path authorizes one captured revision, selects its HTTP
+or JavaScript policy, and prepares the matching connection. Both executors retain
+the deadline started before preparation. A JavaScript Tool uses the helper
+library from that same pinned connector generation and receives exactly one
+connection capability; global direct `fetch` is absent.
+
+For example, a customer lookup can call a connector's `customerPath(id)` helper,
+read a customer through `context.connections[0].fetch(...)`, and then write an
+audit record through the same connection. Both requests keep the captured actor
+and connection attribution. Per-call labels still select the configured HTTP
+middleware. Changing a Tool or connector after admission does not replace the
+captured code or configuration during that call.
+
+Library and Tool initialization run once in the execution VM before outbound
+requests are enabled. Readiness failures return bounded `notStarted` results;
+execution failures after a possible send preserve `mayHaveExecuted`. Caller
+cancellation returns a Go error, while an authored/operator timeout can return a
+safe Tool failure using the original caller context. Compilation and dependency
+diagnostics remain internal errors.
+
+This is an internal composition point. Public invocation still requires the
+schema-evaluation work bound tracked in [#948](https://github.com/rmorlok/authproxy/issues/948).

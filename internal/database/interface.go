@@ -151,7 +151,8 @@ type DB interface {
 	ListToolSetsBuilder() ListToolSetsBuilder
 	ListToolSetsFromCursor(ctx context.Context, cursor string) (ListToolSetsExecutor, error)
 
-	// ListToolSetGenerationsBuilder pages through one live ToolSet's generations, newest first.
+	// ListToolSetGenerationsBuilder pages through one live ToolSet's generations, oldest first
+	// unless OrderBy selects another order.
 	ListToolSetGenerationsBuilder() ListToolSetGenerationsBuilder
 	ListToolSetGenerationsFromCursor(ctx context.Context, cursor string) (ListToolSetGenerationsExecutor, error)
 
@@ -193,6 +194,10 @@ type DB interface {
 	// InstallExplicitToolSetInventory atomically pins a pending binding to its
 	// prepared primary generation and installs its complete first Tool inventory.
 	InstallExplicitToolSetInventory(ctx context.Context, install ToolSetInventoryInstall) (*ToolSetBinding, error)
+
+	// GetToolSetInventorySourceGenerations reads the last materialized
+	// generation of each retained source key, including tombstoned Tools.
+	GetToolSetInventorySourceGenerations(ctx context.Context, bindingID apid.ID) (map[string]uint64, error)
 
 	// ReplaceExplicitToolSetInventory replaces an installed inventory at its
 	// captured epoch/generation, preserving identities for retained source keys.
@@ -300,7 +305,9 @@ type DB interface {
 	// EnumerateOAuth2TokensExpiringWithin enumerates OAuth2 tokens that are expiring within a specified time interval
 	// of now. This includes tokens that are already expired. It also includes tokens whose refresh token is due for
 	// a proactive refresh (refresh_token_refresh_at has passed) regardless of access-token expiry. Deleted tokens are
-	// not considered, nor are tokens tied to a deleted connection.
+	// not considered, nor are tokens tied to a deleted connection. Tokens are visited in id order, each at most once,
+	// even when they are refreshed or deleted while the scan runs; a token that starts matching mid-scan may be seen
+	// only by the next scan.
 	EnumerateOAuth2TokensExpiringWithin(
 		ctx context.Context,
 		duration time.Duration,

@@ -43,6 +43,7 @@ func expectPreparationDecryption(f *toolAuthorizationFixture, ctx context.Contex
 func TestPrepareToolInvocationCapturedContext(t *testing.T) {
 	f := newToolAuthorizationFixture(t, []string{"tool:read"})
 	f.snapshot.Connection.State = database.ConnectionStateConfigured
+	f.snapshot.Connection.Name = "Captured connection"
 	f.snapshot.Connection.Labels = database.Labels{"owner": "captured-owner"}
 	f.snapshot.Connection.Annotations = database.Annotations{"note": "captured-note"}
 	ctx := context.Background()
@@ -60,6 +61,7 @@ func TestPrepareToolInvocationCapturedContext(t *testing.T) {
 	require.NoError(t, err)
 	require.Nil(t, got.snapshot.Params)
 	require.Equal(t, f.snapshot.Connection.Id.String(), got.snapshot.ConnectionID)
+	require.Equal(t, string(f.snapshot.Connection.Name), got.snapshot.ConnectionName)
 	require.Equal(t, f.snapshot.Connection.Namespace, got.snapshot.ConnectionNamespace)
 	require.Equal(t, f.snapshot.Revision.ToolId.String(), got.snapshot.ToolID)
 	require.Equal(t, f.snapshot.Revision.Revision, got.snapshot.Revision)
@@ -75,6 +77,7 @@ func TestPrepareToolInvocationCapturedContext(t *testing.T) {
 	require.True(t, ok)
 	require.Equal(t, f.snapshot.Connection.Id, client.connection.Id)
 	require.Equal(t, uint64(4), client.connection.connector.Generation)
+	require.Same(t, client.connection.connector, got.connector)
 	require.Equal(t, "captured generation", client.connection.connector.GetDefinition().Description)
 	require.Equal(t, httpf.RequestTypeProxy, client.options.RequestType)
 	require.Equal(t, authorized.actor.Id, client.options.Actor.Actor().GetId())

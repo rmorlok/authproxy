@@ -50,18 +50,23 @@ func publishReplacementGenerationForTest(t *testing.T, f *toolSetInventoryFixtur
 // TestReplaceExplicitToolSetInventoryLifecycle migrates and rolls back a binding
 // while retaining exact source identity, complete history, and caller ownership.
 func TestReplaceExplicitToolSetInventoryLifecycle(t *testing.T) {
-	// Capture the three original Tools before preparing a replacement generation.
-	f := installedInventoryForTest(t, 3)
+	// Install the original inventory with a caller-supplied default name.
+	f := explicitInventoryForTest(t, 3)
+	f.request.Tools[0].DefaultName = "first-source"
+	installed, err := f.db.InstallExplicitToolSetInventory(f.ctx, f.request)
+	require.NoError(t, err)
+	f.binding, f.request.ExpectedEpoch = installed, installed.Epoch
 
 	original := copyInventoryForTest(f.request)
 	first := readToolRowForTest(t, f.ctx, f.db, original.Tools[0].Tool.Id)
+	require.Equal(t, original.Tools[0].DefaultName, first.Name)
 
 	// Publish twice so the prepared target is active rather than the latest primary.
 	request := copyInventoryForTest(original)
 	request.Generation = publishReplacementGenerationForTest(t, f)
 	publishReplacementGenerationForTest(t, f) // The prepared target is now active, still eligible.
 
-	// Keep the first source key, but change its name, metadata, and definition.
+	// Keep the first source key and replace its default name with an explicit name.
 	request.Tools = request.Tools[:2]
 	request.Tools[0].Tool.Id, request.Tools[0].Tool.Name = apid.New(apid.PrefixTool), "renamed"
 	request.Tools[0].Tool.Description = "Updated operation"
@@ -71,8 +76,9 @@ func TestReplaceExplicitToolSetInventoryLifecycle(t *testing.T) {
 	request.Tools[0].EncryptedDefinition.Data = "bmV3"
 	request.Tools[0].DefinitionDigest = strings.Repeat("a", 64)
 
-	// Add a case-distinct source key and leave the other two original keys absent.
-	request.Tools[1].Tool.Id, request.Tools[1].Tool.Name = apid.New(apid.PrefixTool), "new-source"
+	// Add a case-distinct source key with a default name and omit two original keys.
+	request.Tools[1].Tool.Id = apid.New(apid.PrefixTool)
+	request.Tools[1].DefaultName = "new-source"
 	request.Tools[1].Tool.SourceKey = "Operation-0" // Distinct from operation-0.
 
 	// Commit the migration, advancing the binding without changing the request.
@@ -112,8 +118,19 @@ func TestReplaceExplicitToolSetInventoryLifecycle(t *testing.T) {
 	newTool, err := f.db.GetTool(f.ctx, request.Tools[1].Tool.Id)
 	require.NoError(t, err)
 	require.Equal(t, request.Tools[1].Tool.SourceKey, newTool.SourceKey)
-	require.Equal(t, request.Tools[1].Tool.Name, newTool.Name)
+	require.Equal(t, request.Tools[1].DefaultName, newTool.Name)
 	require.Equal(t, uint64(1), newTool.ActiveRevision)
+
+	// A later preparation can find the last materialized generation of both
+	// live keys and tombstones, even when their names have changed.
+	sourceGenerations, err := f.db.GetToolSetInventorySourceGenerations(f.ctx, migrated.Id)
+	require.NoError(t, err)
+	require.Equal(t, map[string]uint64{
+		first.SourceKey:                  request.Generation,
+		newTool.SourceKey:                request.Generation,
+		original.Tools[1].Tool.SourceKey: 1,
+		original.Tools[2].Tool.SourceKey: 1,
+	}, sourceGenerations)
 
 	// Current reads switch to the new definition and the replacement's complete set.
 	current, err := f.db.GetCurrentToolRevision(f.ctx, first.Id)
@@ -134,12 +151,13 @@ func TestReplaceExplicitToolSetInventoryLifecycle(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, stored, unchanged)
 
-	// Prepare a rollback with disposable IDs and omitted names for the original keys.
+	// Prepare a rollback with disposable IDs and different defaults for the original keys.
 	rollback := copyInventoryForTest(original)
 	rollback.ExpectedEpoch = migrated.Epoch
 
 	for index := range rollback.Tools {
 		rollback.Tools[index].Tool.Id = apid.New(apid.PrefixTool)
+		rollback.Tools[index].DefaultName = "unused-default"
 	}
 
 	// Roll back to the earlier active generation using the migrated binding's epoch.
@@ -160,6 +178,8 @@ func TestReplaceExplicitToolSetInventoryLifecycle(t *testing.T) {
 		if index == 0 {
 			wantRevision = 3
 			require.Equal(t, common.ResourceName("renamed"), restored.Name)
+		} else {
+			require.Equal(t, common.ResourceName(entry.Tool.Id.String()), restored.Name)
 		}
 		require.Equal(t, wantRevision, restored.ActiveRevision)
 		revision, err := f.db.GetToolRevision(f.ctx, restored.Id, wantRevision)

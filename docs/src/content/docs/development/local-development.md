@@ -7,7 +7,7 @@ observability, or direct control over individual services.
 
 ## Toolchain
 
-The backend requires Go 1.24.5 or a compatible newer release. Frontend versions
+The backend requires Go 1.27 or a compatible newer release. Frontend versions
 are pinned in the root `package.json` through Volta.
 
 On macOS, one setup is:

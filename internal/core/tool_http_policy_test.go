@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	aphttp "github.com/rmorlok/authproxy/internal/apjs/http"
 	"github.com/rmorlok/authproxy/internal/config"
 	"github.com/rmorlok/authproxy/internal/schema/api"
 	"github.com/rmorlok/authproxy/internal/schema/common"
@@ -16,7 +17,6 @@ import (
 	toolschema "github.com/rmorlok/authproxy/internal/schema/resources/tools"
 	"github.com/rmorlok/authproxy/internal/tools/httpcodec"
 	"github.com/rmorlok/authproxy/internal/tools/httpexec"
-	"github.com/rmorlok/authproxy/internal/tools/httphost"
 	"github.com/rmorlok/authproxy/internal/tools/javascript"
 	"github.com/rmorlok/authproxy/internal/tools/render"
 	"github.com/rmorlok/authproxy/internal/tools/validation"
@@ -43,9 +43,11 @@ func TestToolHTTPInvocationPolicyDefaults(t *testing.T) {
 			MaxDepth: 64, MaxValues: 1_000_000, MaxNumberDigits: 4096},
 		Response: httpcodec.ResponseLimits{MaxSourceBytes: 256 << 10, MaxResponseBytes: 8 << 20,
 			MaxOutputBytes: 8 << 20, MaxEncodedResultBytes: 16 << 20,
-			Transform: javascript.Limits{MaxSourceBytes: 256 << 10, MaxInputBytes: 16 << 20,
+			Transform: javascript.Limits{
+				MaxWorkUnits:       16*(24<<20) + 32*1_000_000,
+				MaxAllocationUnits: 16*(24<<20) + 32*1_000_000, MaxSourceBytes: 256 << 10, MaxInputBytes: 16 << 20,
 				MaxOutputBytes: 8 << 20, MaxDepth: 64, MaxNodes: 1_000_000, MaxStackDepth: 256, Timeout: time.Minute}},
-		HTTP: httphost.Limits{Timeout: time.Minute, MaxRequests: 20,
+		HTTP: aphttp.Limits{Timeout: time.Minute, MaxRequests: 20,
 			MaxResponseBytes: 8 << 20, MaxStreamBytes: 8 << 20, MaxHeaderBytes: 64 << 10},
 	}
 	for _, test := range []struct {
@@ -102,9 +104,11 @@ func TestToolHTTPInvocationPolicyConfigured(t *testing.T) {
 			MaxDepth: 12, MaxValues: 3000, MaxNumberDigits: 80},
 		Response: httpcodec.ResponseLimits{MaxSourceBytes: 10 << 10, MaxResponseBytes: 3 << 10,
 			MaxOutputBytes: 4 << 10, MaxEncodedResultBytes: 5 << 10,
-			Transform: javascript.Limits{MaxSourceBytes: 10 << 10, MaxInputBytes: 7 << 10,
+			Transform: javascript.Limits{
+				MaxWorkUnits:       16*(11<<10) + 32*3000,
+				MaxAllocationUnits: 16*(11<<10) + 32*3000, MaxSourceBytes: 10 << 10, MaxInputBytes: 7 << 10,
 				MaxOutputBytes: 4 << 10, MaxDepth: 12, MaxNodes: 3000, MaxStackDepth: 48, Timeout: 3 * time.Second}},
-		HTTP: httphost.Limits{Timeout: 3 * time.Second, MaxRequests: 4,
+		HTTP: aphttp.Limits{Timeout: 3 * time.Second, MaxRequests: 4,
 			MaxResponseBytes: 3 << 10, MaxStreamBytes: 8 << 10, MaxHeaderBytes: 9 << 10},
 	}
 
@@ -141,7 +145,7 @@ func TestInvokeHTTPToolConfiguredInputCaps(t *testing.T) {
 			expectHTTPToolPreparation(f)
 
 			// Even semantically empty whitespace consumes argument bytes; strict mocks reject I/O.
-			result, err := f.service.invokeHTTPTool(context.Background(), toolInvocationAuth(toolInvocationGrant("tool:read"), nil), f.snapshot.Revision.ToolId, nil, common.RawJSON(`{} `))
+			result, err := f.service.invokeTool(context.Background(), toolInvocationAuth(toolInvocationGrant("tool:read"), nil), f.snapshot.Revision.ToolId, nil, common.RawJSON(`{} `))
 			require.NoError(t, err)
 			requireHTTPToolFailure(t, f, result, "EXECUTION_LIMIT_EXCEEDED", api.ToolExecutionStateNotStarted)
 		})
@@ -155,7 +159,7 @@ func TestInvokeHTTPToolConfiguredInputCaps(t *testing.T) {
 		expectHTTPToolDefinition(t, f)
 
 		// A denied Tool is still hidden even when the operator configuration is invalid.
-		result, err := f.service.invokeHTTPTool(context.Background(), toolInvocationAuth(toolInvocationGrant("tool:other"), nil), f.snapshot.Revision.ToolId, nil, common.RawJSON(`{}`))
+		result, err := f.service.invokeTool(context.Background(), toolInvocationAuth(toolInvocationGrant("tool:other"), nil), f.snapshot.Revision.ToolId, nil, common.RawJSON(`{}`))
 		require.ErrorIs(t, err, ErrNotFound)
 		require.Nil(t, result)
 	})
@@ -193,7 +197,7 @@ func TestInvokeHTTPToolConfiguredResultCaps(t *testing.T) {
 			})
 
 			// A shrinking projection cannot bypass the independent upstream/input limits.
-			result, err := f.service.invokeHTTPTool(context.Background(), toolInvocationAuth(toolInvocationGrant("tool:read"), nil), f.snapshot.Revision.ToolId, nil, common.RawJSON(`{}`))
+			result, err := f.service.invokeTool(context.Background(), toolInvocationAuth(toolInvocationGrant("tool:read"), nil), f.snapshot.Revision.ToolId, nil, common.RawJSON(`{}`))
 			require.NoError(t, err)
 			require.Equal(t, 1, calls)
 			requireHTTPToolFailure(t, f, result, code, api.ToolExecutionStateMayHaveExecuted)
@@ -224,7 +228,7 @@ func TestInvokeHTTPToolIndependentInputBudgets(t *testing.T) {
 	})
 
 	// The two-byte argument is valid while the larger connection snapshot and response flow through.
-	result, err := f.service.invokeHTTPTool(context.Background(), toolInvocationAuth(toolInvocationGrant("tool:read"), nil), f.snapshot.Revision.ToolId, nil, common.RawJSON(`{}`))
+	result, err := f.service.invokeTool(context.Background(), toolInvocationAuth(toolInvocationGrant("tool:read"), nil), f.snapshot.Revision.ToolId, nil, common.RawJSON(`{}`))
 	require.NoError(t, err)
 	require.False(t, result.IsError)
 	require.JSONEq(t, `{"tenant":"acme/team","value":"provider response"}`, string(result.StructuredContent))
@@ -244,7 +248,7 @@ func TestInvokeHTTPToolConfiguredRenderCap(t *testing.T) {
 	expectHTTPToolPreparation(f)
 
 	// Strict factory mocks prove the render allowance is enforced before I/O.
-	result, err := f.service.invokeHTTPTool(context.Background(), toolInvocationAuth(toolInvocationGrant("tool:read"), nil), f.snapshot.Revision.ToolId, nil, common.RawJSON(`{}`))
+	result, err := f.service.invokeTool(context.Background(), toolInvocationAuth(toolInvocationGrant("tool:read"), nil), f.snapshot.Revision.ToolId, nil, common.RawJSON(`{}`))
 	require.NoError(t, err)
 	requireHTTPToolFailure(t, f, result, "INPUT_INVALID", api.ToolExecutionStateNotStarted)
 }

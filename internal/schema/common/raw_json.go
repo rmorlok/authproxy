@@ -25,10 +25,12 @@ func (r RawJSON) MarshalJSON() ([]byte, error) {
 	return json.RawMessage(r).MarshalJSON()
 }
 
-// UnmarshalJSON stores the raw JSON bytes.
+// UnmarshalJSON stores a copy of the raw JSON bytes. The json.Unmarshaler
+// contract lets the decoder reuse data after this call returns (Go 1.27's
+// encoding/json does), so retaining the slice itself would let later decoding
+// overwrite the stored document.
 func (r *RawJSON) UnmarshalJSON(data []byte) error {
-	rm := json.RawMessage(data)
-	*r = RawJSON(rm)
+	*r = append((*r)[:0:0], data...)
 	return nil
 }
 
