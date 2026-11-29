@@ -277,7 +277,7 @@ func (s *service) InsertOAuth2Token(
 	now := apctx.GetClock(ctx).Now()
 	var newToken *OAuth2Token
 
-	err := s.transaction(func(tx *sql.Tx) error {
+	err := s.transaction(ctx, func(tx *sql.Tx) error {
 		// Check if a token exists for refreshedFrom
 		dbResult, err := s.sq.Update(OAuth2TokensTable).
 			Set("deleted_at", now).

@@ -172,7 +172,7 @@ func (s *service) CreateRateLimit(ctx context.Context, rl *RateLimit) error {
 		return err
 	}
 
-	return s.transaction(func(tx *sql.Tx) error {
+	return s.transaction(ctx, func(tx *sql.Tx) error {
 		nsLabels, err := s.fetchLabelsForCarryForward(ctx, tx, NamespacesTable, sq.Eq{
 			"path":       rl.Namespace,
 			"deleted_at": nil,
@@ -307,7 +307,7 @@ func (s *service) UpdateRateLimitLabels(ctx context.Context, id apid.ID, labels 
 	}
 
 	var result *RateLimit
-	err := s.transaction(func(tx *sql.Tx) error {
+	err := s.transaction(ctx, func(tx *sql.Tx) error {
 		var rl RateLimit
 		err := s.sq.
 			Select(rl.cols()...).
@@ -353,7 +353,7 @@ func (s *service) PutRateLimitLabels(ctx context.Context, id apid.ID, labels map
 	}
 
 	var result *RateLimit
-	err := s.transaction(func(tx *sql.Tx) error {
+	err := s.transaction(ctx, func(tx *sql.Tx) error {
 		var rl RateLimit
 		err := s.sq.
 			Select(rl.cols()...).
@@ -399,7 +399,7 @@ func (s *service) DeleteRateLimitLabels(ctx context.Context, id apid.ID, keys []
 	}
 
 	var result *RateLimit
-	err := s.transaction(func(tx *sql.Tx) error {
+	err := s.transaction(ctx, func(tx *sql.Tx) error {
 		var rl RateLimit
 		err := s.sq.
 			Select(rl.cols()...).
@@ -443,7 +443,7 @@ func (s *service) UpdateRateLimitAnnotations(ctx context.Context, id apid.ID, an
 	}
 
 	var result *RateLimit
-	err := s.transaction(func(tx *sql.Tx) error {
+	err := s.transaction(ctx, func(tx *sql.Tx) error {
 		var rl RateLimit
 		err := s.sq.
 			Select(rl.cols()...).
@@ -489,7 +489,7 @@ func (s *service) PutRateLimitAnnotations(ctx context.Context, id apid.ID, annot
 	}
 
 	var result *RateLimit
-	err := s.transaction(func(tx *sql.Tx) error {
+	err := s.transaction(ctx, func(tx *sql.Tx) error {
 		var rl RateLimit
 		err := s.sq.
 			Select(rl.cols()...).
@@ -531,7 +531,7 @@ func (s *service) DeleteRateLimitAnnotations(ctx context.Context, id apid.ID, ke
 	}
 
 	var result *RateLimit
-	err := s.transaction(func(tx *sql.Tx) error {
+	err := s.transaction(ctx, func(tx *sql.Tx) error {
 		var rl RateLimit
 		err := s.sq.
 			Select(rl.cols()...).

@@ -313,7 +313,7 @@ func (s *service) refreshToolsForConnection(
 // drift was detected and corrected.
 func (s *service) recomputeConnectionLabelsTx(ctx context.Context, id apid.ID) (bool, error) {
 	var corrected bool
-	err := s.transaction(func(tx *sql.Tx) error {
+	err := s.transaction(ctx, func(tx *sql.Tx) error {
 		var conn Connection
 		err := s.sq.
 			Select(conn.cols()...).
@@ -365,7 +365,7 @@ func (s *service) recomputeConnectionLabelsTx(ctx context.Context, id apid.ID) (
 // if drift was detected and corrected.
 func (s *service) recomputeActorLabelsTx(ctx context.Context, id apid.ID) (bool, error) {
 	var corrected bool
-	err := s.transaction(func(tx *sql.Tx) error {
+	err := s.transaction(ctx, func(tx *sql.Tx) error {
 		var a Actor
 		err := s.sq.
 			Select(a.cols()...).
@@ -408,7 +408,7 @@ func (s *service) recomputeActorLabelsTx(ctx context.Context, id apid.ID) (bool,
 // Returns true if drift was detected and corrected.
 func (s *service) recomputeEncryptionKeyLabelsTx(ctx context.Context, id apid.ID) (bool, error) {
 	var corrected bool
-	err := s.transaction(func(tx *sql.Tx) error {
+	err := s.transaction(ctx, func(tx *sql.Tx) error {
 		var ek Key
 		err := s.sq.
 			Select(ek.cols()...).
@@ -451,7 +451,7 @@ func (s *service) recomputeEncryptionKeyLabelsTx(ctx context.Context, id apid.ID
 // true if drift was detected and corrected.
 func (s *service) recomputeRateLimitLabelsTx(ctx context.Context, id apid.ID) (bool, error) {
 	var corrected bool
-	err := s.transaction(func(tx *sql.Tx) error {
+	err := s.transaction(ctx, func(tx *sql.Tx) error {
 		var rl RateLimit
 		err := s.sq.
 			Select(rl.cols()...).
@@ -494,7 +494,7 @@ func (s *service) recomputeRateLimitLabelsTx(ctx context.Context, id apid.ID) (b
 // user labels. Returns true if drift was detected and corrected.
 func (s *service) recomputeConnectorLabelsTx(ctx context.Context, id apid.ID) (bool, error) {
 	var corrected bool
-	err := s.transaction(func(tx *sql.Tx) error {
+	err := s.transaction(ctx, func(tx *sql.Tx) error {
 		var connector Connector
 		err := s.sq.
 			Select(connector.cols()...).
@@ -650,7 +650,7 @@ func (s *service) recomputeToolLabelsTx(
 // Returns true if drift was detected and corrected.
 func (s *service) recomputeNamespaceLabelsTx(ctx context.Context, path string) (bool, error) {
 	var corrected bool
-	err := s.transaction(func(tx *sql.Tx) error {
+	err := s.transaction(ctx, func(tx *sql.Tx) error {
 		var ns Namespace
 		err := s.sq.
 			Select(ns.cols()...).
