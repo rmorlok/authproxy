@@ -2,7 +2,7 @@ package runtime
 
 import (
 	"github.com/dop251/goja"
-	whatwgurl "github.com/nlnwa/whatwg-url/url"
+	whatwgurl "github.com/nationallibraryofnorway/whatwg-url/url"
 )
 
 // urlConstructorFactory supplies ordinary new/subclass semantics without
@@ -18,15 +18,30 @@ var urlConstructorFactory = goja.MustCompile("", `(function (initialize) {
 // Parser results never enter JavaScript as reflected Go objects.
 type urlHost struct {
 	host      *utilityHost                       // Execution accounting, cancellation, and owner VM.
-	parser    whatwgurl.Parser                   // Owner-only parser with default URL Standard behavior.
+	parser    urlParser                          // Owner-only parser with default URL Standard behavior.
 	instances map[*goja.Object]map[string]string // Cached serialized components, retained until VM disposal.
 }
 
-// newURLHost creates independent receiver state. Diagnostic collection stays
-// disabled so malformed inputs cannot retain a list of private parser errors.
+// urlParser is the parser surface this host needs: absolute parsing for a
+// supplied base and basic parsing that resolves input against that base.
+type urlParser interface {
+	whatwgurl.Parser
+	whatwgurl.BasicParsing
+}
+
+// newURLParser builds a default URL Standard parser with diagnostic retention
+// disabled, so successful parses never keep a list of private validation
+// errors. The library returns its concrete parser as whatwgurl.Parser; it has
+// always implemented BasicParsing, so a failed assertion means an incompatible
+// library upgrade and panics rather than silently losing base resolution.
+func newURLParser() urlParser {
+	return whatwgurl.NewParser(whatwgurl.WithReportValidationErrors(false)).(urlParser)
+}
+
+// newURLHost creates independent receiver state around a private parser.
 func newURLHost(host *utilityHost) *urlHost {
 	return &urlHost{
-		host: host, parser: whatwgurl.NewParser(),
+		host: host, parser: newURLParser(),
 		instances: make(map[*goja.Object]map[string]string),
 	}
 }
@@ -106,7 +121,7 @@ func (u *urlHost) initialize(call goja.FunctionCall) goja.Value {
 		u.host.failLimit()
 	}
 	u.admitNative(len(input) + baseLength)
-	parsed, err := u.parser.BasicParser(input, base, nil, whatwgurl.NoState)
+	parsed, err := u.parser.BasicParse(input, base, nil, whatwgurl.NoState)
 	u.checkParsed(parsed, err)
 
 	// Cache once under the parser's conservative admission. Subsequent reads

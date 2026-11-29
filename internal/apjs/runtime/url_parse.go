@@ -2,7 +2,7 @@ package runtime
 
 import (
 	"github.com/dop251/goja"
-	whatwgurl "github.com/nlnwa/whatwg-url/url"
+	whatwgurl "github.com/nationallibraryofnorway/whatwg-url/url"
 )
 
 // argument admits only primitive strings and converts UTF-16 to scalar UTF-8,
@@ -23,9 +23,8 @@ func (u *urlHost) argument(value goja.Value) string {
 }
 
 // admitNative reserves a conservative quadratic allowance before a parser or
-// serialization pass. The pinned Go-compatible parser can repeatedly copy
-// userinfo and path prefixes; a linear charge would miss that temporary work
-// and storage. Logical units bound those costs by fixed implementation factors.
+// serialization pass. The native parser can repeatedly copy userinfo and path
+// prefixes; a linear charge would miss that temporary work and storage. Logical units bound those costs by fixed implementation factors.
 // Resolution includes the base's serialized length because parsing clones it.
 // Native parser calls have no cancellation hook, so their admitted input bounds
 // the work between the surrounding context checks. No goroutine retains the VM.
