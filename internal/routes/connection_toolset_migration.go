@@ -71,16 +71,29 @@ func (r *ConnectionsRoutes) migrateToolSetGeneration(gctx *gin.Context) {
 		return
 	}
 
+	// Deserialize the request
 	var req schemaapi.ConnectionToolSetGenerationMigrationAction
-	if err := apgin.BindActionJSON(gctx, &req, schemaapi.ConnectionToolSetGenerationMigrationActionKind); err != nil {
+	if err := apgin.BindActionJSON(
+		gctx,
+		&req,
+		schemaapi.ConnectionToolSetGenerationMigrationActionKind,
+	); err != nil {
 		writeError(httperr.RequestValidationErr(err, httperr.WithPublicErr(err)))
 		return
 	}
-	if err := validateConnectionActionIdentity(req.Metadata.Target, connection.Id, connection.Namespace, connection.Name); err != nil {
+
+	// Validate the request payload
+	if err := validateConnectionActionIdentity(
+		req.Metadata.Target,
+		connection.Id,
+		connection.Namespace,
+		connection.Name,
+	); err != nil {
 		writeError(httperr.BadRequestErr(err, httperr.WithPublicErr(err)))
 		return
 	}
 
+	// Validate the toolset exists
 	ref := req.Spec.ToolSetRef
 	toolSet, err := r.lookupMigrationToolSet(ctx, ref)
 	if err != nil {
@@ -95,11 +108,18 @@ func (r *ConnectionsRoutes) migrateToolSetGeneration(gctx *gin.Context) {
 	// Check the same permission as an exact-generation read. The ToolSet can
 	// live in an ancestor namespace that the connection grant does not cover.
 	requestAuth := auth.MustGetAuthFromGinContext(gctx)
-	if !requestAuth.Allows(toolSet.Namespace, "toolsets", "list/generations", toolSet.Id.String()) {
+	if !requestAuth.Allows(
+		toolSet.Namespace,
+		"toolsets",          // resource
+		"list/generations",  // verb
+		toolSet.Id.String(), // id
+	) {
 		writeError(httperr.Forbidden("toolsets:list/generations is required on the target ToolSet"))
 		return
 	}
-	if ref.HasNamespacedName() && (ref.Namespace != toolSet.Namespace || ref.Name != toolSet.Name) {
+
+	if ref.HasNamespacedName() &&
+		(ref.Namespace != toolSet.Namespace || ref.Name != toolSet.Name) {
 		writeError(httperr.BadRequest("spec.toolSetRef namespace/name does not match its id"))
 		return
 	}
@@ -109,20 +129,41 @@ func (r *ConnectionsRoutes) migrateToolSetGeneration(gctx *gin.Context) {
 		// Action validation bounds seconds before conversion to a duration.
 		timeout = time.Duration(*seconds) * time.Second
 	}
-	task, err := r.core.MigrateToolSetBinding(ctx, id, toolSet.Id, ref.Generation, timeout)
+
+	task, err := r.core.MigrateToolSetBinding(
+		ctx,
+		id,
+		toolSet.Id,
+		ref.Generation,
+		timeout,
+	)
 	if err != nil {
 		writeError(toolSetMigrationHTTPError(err))
 		return
 	}
-	taskID, err := task.BindToActor(requestAuth.MustGetActor()).ToSecureEncryptedString(ctx, r.encrypt)
+
+	taskID, err := task.
+		BindToActor(requestAuth.MustGetActor()).
+		ToSecureEncryptedString(ctx, r.encrypt)
 	if err != nil {
 		writeError(httperr.InternalServerError(httperr.WithInternalErr(err)))
 		return
 	}
 
-	response := schemaapi.NewConnectionToolSetGenerationMigrationResponse(req.Metadata.Target, req.Spec,
-		schemaapi.ConnectionToolSetActionStatus{TaskID: taskID})
-	if err := apgin.RenderActionJSON(gctx, http.StatusOK, &response, schemaapi.ConnectionToolSetGenerationMigrationActionKind); err != nil {
+	response := schemaapi.NewConnectionToolSetGenerationMigrationResponse(
+		req.Metadata.Target,
+		req.Spec,
+		schemaapi.ConnectionToolSetActionStatus{
+			TaskID: taskID,
+		},
+	)
+	
+	if err := apgin.RenderActionJSON(
+		gctx,
+		http.StatusOK,
+		&response,
+		schemaapi.ConnectionToolSetGenerationMigrationActionKind,
+	); err != nil {
 		writeError(httperr.InternalServerError(httperr.WithInternalErr(err)))
 	}
 }
