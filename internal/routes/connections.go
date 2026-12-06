@@ -96,7 +96,12 @@ func validateConnectionActionPathTarget(
 	target smeta.ObjectReference,
 	connection coreIface.Connection,
 ) error {
-	return validateConnectionActionIdentity(target, connection.GetId(), connection.GetNamespace(), connection.GetName())
+	return validateConnectionActionIdentity(
+		target,
+		connection.GetId(),
+		connection.GetNamespace(),
+		connection.GetName(),
+	)
 }
 
 // validateConnectionActionIdentity checks each supplied target address against

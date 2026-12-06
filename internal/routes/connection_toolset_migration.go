@@ -157,7 +157,7 @@ func (r *ConnectionsRoutes) migrateToolSetGeneration(gctx *gin.Context) {
 			TaskID: taskID,
 		},
 	)
-	
+
 	if err := apgin.RenderActionJSON(
 		gctx,
 		http.StatusOK,
