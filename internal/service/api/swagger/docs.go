@@ -1281,6 +1281,88 @@ const docTemplateApi = `{
                 ]
             }
         },
+        "/connections/{id}/_migrateToolSetGeneration": {
+            "post": {
+                "description": "Start migration of one installed ToolSet binding to a primary or active generation. Requires connections:update on the connection and toolsets:list/generations on the ToolSet. Use the returned task ID to track completion. Timeout defaults to 600 seconds and is capped at 1800 seconds.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "connections"
+                ],
+                "summary": "Migrate a connection's ToolSet binding",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Connection ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "ToolSet migration action",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/openapi.ConnectionToolSetGenerationMigrationRequestJson"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/openapi.ConnectionToolSetGenerationMigrationResponseJson"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/routes.ErrorResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/routes.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/routes.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/routes.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict",
+                        "schema": {
+                            "$ref": "#/definitions/routes.ErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/routes.ErrorResponse"
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ]
+            }
+        },
         "/connections/{id}/_proxy": {
             "post": {
                 "description": "Proxy an HTTP request through an authenticated connection to the external service.",
@@ -6620,6 +6702,36 @@ const docTemplateApi = `{
                 }
             }
         },
+        "api.ConnectionToolSetActionStatus": {
+            "type": "object",
+            "required": [
+                "taskId"
+            ],
+            "properties": {
+                "taskId": {
+                    "description": "TaskID is the existing opaque, actor-bound encrypted tracking token for\nGET /tasks/{token}, not an APID or a raw Asynq/workflow identifier. The\nproducer issues it only after the operation has been accepted durably.",
+                    "type": "string"
+                }
+            }
+        },
+        "api.ConnectionToolSetGenerationMigrationSpec": {
+            "type": "object",
+            "required": [
+                "toolSetRef"
+            ],
+            "properties": {
+                "timeoutSeconds": {
+                    "description": "TimeoutSeconds bounds background migration work, including queue time.\nThe service defaults to 600 seconds and accepts up to 1800 seconds.",
+                    "type": "integer",
+                    "default": 600,
+                    "maximum": 1800,
+                    "minimum": 1
+                },
+                "toolSetRef": {
+                    "$ref": "#/definitions/meta.ObjectReference"
+                }
+            }
+        },
         "api.ConnectorForceStateSpec": {
             "type": "object",
             "properties": {
@@ -7413,6 +7525,72 @@ const docTemplateApi = `{
                     "items": {
                         "$ref": "#/definitions/openapi.ConnectionToolSetBindingConditionJson"
                     }
+                }
+            }
+        },
+        "openapi.ConnectionToolSetGenerationMigrationRequestJson": {
+            "type": "object",
+            "required": [
+                "apiVersion",
+                "kind",
+                "metadata",
+                "spec"
+            ],
+            "properties": {
+                "apiVersion": {
+                    "type": "string",
+                    "enum": [
+                        "authproxy.net/v1alpha1"
+                    ],
+                    "example": "authproxy.net/v1alpha1"
+                },
+                "kind": {
+                    "type": "string",
+                    "enum": [
+                        "ConnectionToolSetGenerationMigration"
+                    ],
+                    "example": "ConnectionToolSetGenerationMigration"
+                },
+                "metadata": {
+                    "$ref": "#/definitions/openapi.ConnectionActionMetaJson"
+                },
+                "spec": {
+                    "$ref": "#/definitions/api.ConnectionToolSetGenerationMigrationSpec"
+                }
+            }
+        },
+        "openapi.ConnectionToolSetGenerationMigrationResponseJson": {
+            "type": "object",
+            "required": [
+                "apiVersion",
+                "kind",
+                "metadata",
+                "spec",
+                "status"
+            ],
+            "properties": {
+                "apiVersion": {
+                    "type": "string",
+                    "enum": [
+                        "authproxy.net/v1alpha1"
+                    ],
+                    "example": "authproxy.net/v1alpha1"
+                },
+                "kind": {
+                    "type": "string",
+                    "enum": [
+                        "ConnectionToolSetGenerationMigration"
+                    ],
+                    "example": "ConnectionToolSetGenerationMigration"
+                },
+                "metadata": {
+                    "$ref": "#/definitions/openapi.ConnectionActionMetaJson"
+                },
+                "spec": {
+                    "$ref": "#/definitions/api.ConnectionToolSetGenerationMigrationSpec"
+                },
+                "status": {
+                    "$ref": "#/definitions/api.ConnectionToolSetActionStatus"
                 }
             }
         },

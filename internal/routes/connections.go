@@ -96,13 +96,28 @@ func validateConnectionActionPathTarget(
 	target smeta.ObjectReference,
 	connection coreIface.Connection,
 ) error {
-	if target.ID != "" && target.ID != connection.GetId().String() {
+	return validateConnectionActionIdentity(
+		target,
+		connection.GetId(),
+		connection.GetNamespace(),
+		connection.GetName(),
+	)
+}
+
+// validateConnectionActionIdentity checks each supplied target address against
+// the connection selected by the path. Callers can use stored metadata alone.
+func validateConnectionActionIdentity(
+	target smeta.ObjectReference,
+	id apid.ID,
+	namespace string,
+	name scommon.ResourceName,
+) error {
+	if target.ID != "" && target.ID != id.String() {
 		return errors.New("metadata.target.id does not match the connection path")
 	}
 
 	if target.HasNamespacedName() &&
-		(target.Namespace != connection.GetNamespace() ||
-			target.Name != connection.GetName()) {
+		(target.Namespace != namespace || target.Name != name) {
 		return errors.New("metadata.target namespace/name does not match the connection path")
 	}
 
@@ -1632,6 +1647,15 @@ func (r *ConnectionsRoutes) Register(g gin.IRouter) {
 			ForIdField("id").
 			Build(),
 		r.migrateGeneration,
+	)
+	g.POST(
+		"/connections/:id/_migrateToolSetGeneration",
+		r.auth.NewRequiredBuilder().
+			ForResource("connections").
+			ForVerb("update").
+			ForIdField("id").
+			Build(),
+		r.migrateToolSetGeneration,
 	)
 	g.POST(
 		"/connections/:id/_cancelSetup",
