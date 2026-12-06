@@ -106,3 +106,66 @@ func TestTransactionHonorsContextWhileWaitingForConnection(t *testing.T) {
 	require.NoError(t, held.Close())
 	require.NoError(t, s.transaction(t.Context(), func(tx *sql.Tx) error { return nil }))
 }
+
+// TestTransactionPreservesCancellationAfterAutomaticRollback checks that when a
+// canceled context causes database/sql to roll back the transaction, the error
+// returned from the callback or Commit still carries context.Canceled rather
+// than only sql.ErrTxDone.
+func TestTransactionPreservesCancellationAfterAutomaticRollback(t *testing.T) {
+	_, db, _ := MustApplyBlankTestDbConfigRaw(t, nil)
+	s := db.(*service)
+
+	// cancelAndAwaitRollback cancels the transaction's context and waits until
+	// database/sql's background rollback has finished the transaction.
+	cancelAndAwaitRollback := func(t *testing.T, cancel context.CancelFunc, tx *sql.Tx) error {
+		cancel()
+		var txErr error
+		require.Eventually(t, func() bool {
+			_, txErr = tx.Exec(`SELECT 1`)
+			return errors.Is(txErr, sql.ErrTxDone)
+		}, time.Second, time.Millisecond)
+		return txErr
+	}
+
+	t.Run("callback returns ErrTxDone", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+
+		// The callback surfaces the ErrTxDone it saw after the automatic rollback.
+		err := s.transaction(ctx, func(tx *sql.Tx) error {
+			return cancelAndAwaitRollback(t, cancel, tx)
+		})
+
+		// The cancellation is in the chain alongside the original error.
+		require.ErrorIs(t, err, context.Canceled)
+		require.ErrorIs(t, err, sql.ErrTxDone)
+	})
+
+	t.Run("commit after automatic rollback", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+
+		// The callback succeeds, but the transaction was rolled back before commit.
+		err := s.transaction(ctx, func(tx *sql.Tx) error {
+			_ = cancelAndAwaitRollback(t, cancel, tx)
+			return nil
+		})
+
+		// Commit's ErrTxDone is reported with the cancellation that caused it.
+		require.ErrorIs(t, err, context.Canceled)
+		require.ErrorIs(t, err, sql.ErrTxDone)
+	})
+
+	t.Run("unrelated errors are unchanged", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		callbackErr := errors.New("callback failed")
+
+		// A non-ErrTxDone error is returned as-is even when ctx is canceled.
+		err := s.transaction(ctx, func(tx *sql.Tx) error {
+			cancel()
+			return callbackErr
+		})
+		require.Same(t, callbackErr, err)
+	})
+}
