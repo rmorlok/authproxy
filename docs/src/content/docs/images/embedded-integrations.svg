@@ -1,0 +1,143 @@
+<svg xmlns="http://www.w3.org/2000/svg" version="1.1" viewBox="0 0 1488.0203832794323 947.8674854530327" width="1488" height="948" role="img" aria-labelledby="embedded-integrations-title" aria-describedby="embedded-integrations-description" color="#1e1e1e">
+  <!-- Drawing exported from Excalidraw. -->
+  <title id="embedded-integrations-title">Embedded integrations</title>
+  <desc id="embedded-integrations-description">A user connects your application to Google Calendar and OneDrive using OAuth and to Slack using a user API key.</desc>
+  <defs>
+    <style>
+      @font-face { font-family: "Excalifont"; src: url(data:font/woff2;base64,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); unicode-range: U+20-7e,U+a0-a3,U+a5-a6,U+a8-ab,U+ad-b1,U+b4,U+b6-b8,U+ba-ff,U+131,U+152-153,U+2bc,U+2c6,U+2da,U+2dc,U+304,U+308,U+2013-2014,U+2018-201a,U+201c-201e,U+2020,U+2022,U+2024-2026,U+2030,U+2039-203a,U+20ac,U+2122,U+2212; }
+
+      /* Keep the text and outlines legible against the diagram's own background. */
+      @media (prefers-color-scheme: dark) {
+        svg { color: #e6edf3; }
+        .paper { fill: #202328; }
+      }
+    </style>
+  </defs>
+  <rect x="0" y="0" width="1488.0203832794323" height="947.8674854530327" fill="#ffffff" class="paper" rx="16" />
+  <g stroke-linecap="round" transform="translate(439.53636429864855 334.2231346003491) rotate(0 187.83216818608798 140.40853051052272)">
+    <path d="M32 0 C110.14 -1.08, 186.24 0.03, 343.66 0 M32 0 C155.69 1.17, 277.41 1.44, 343.66 0 M343.66 0 C364.4 -1.67, 376.73 11.09, 375.66 32 M343.66 0 C365.44 -0.01, 377.48 9.99, 375.66 32 M375.66 32 C373.75 84.54, 374.41 133.55, 375.66 248.82 M375.66 32 C375.76 93.81, 376.37 154.93, 375.66 248.82 M375.66 248.82 C373.83 269.66, 364.65 280.39, 343.66 280.82 M375.66 248.82 C377.21 272.25, 366.5 282.35, 343.66 280.82 M343.66 280.82 C255.05 278.35, 164.08 279.08, 32 280.82 M343.66 280.82 C235.35 282.11, 127.87 281.76, 32 280.82 M32 280.82 C11.91 280.77, 0.57 269.34, 0 248.82 M32 280.82 C8.74 282.13, -0.12 269.2, 0 248.82 M0 248.82 C1.43 193.26, 1.41 136.08, 0 32 M0 248.82 C1.31 195.42, 1.54 141.95, 0 32 M0 32 C-0.42 11.83, 11.22 -1.2, 32 0 M0 32 C-0.32 9.17, 12.03 0.08, 32 0" stroke="currentColor" stroke-width="2" fill="none" />
+  </g>
+  <g transform="translate(551.5165503680373 452.13166511087184) rotate(0 75.85198211669922 22.5)">
+    <text x="75.85198211669922" y="31.716" font-family="Excalifont, Xiaolai, sans-serif, Segoe UI Emoji" font-size="36px" fill="currentColor" text-anchor="middle" style="white-space: pre;" direction="ltr" dominant-baseline="alphabetic">Your App</text>
+  </g>
+  <g stroke-linecap="round" transform="translate(1102.3560469072563 10) rotate(0 187.83216818608798 140.40853051052272)">
+    <path d="M32 0 C121.84 -2.61, 208.32 -0.07, 343.66 0 M32 0 C132.62 -1.97, 234.05 -1.23, 343.66 0 M343.66 0 C365.38 -0.01, 377.24 10.08, 375.66 32 M343.66 0 C363.5 -1.2, 376.35 9.44, 375.66 32 M375.66 32 C375.09 117.42, 375.02 200.33, 375.66 248.82 M375.66 32 C374.87 100.48, 375.52 169.21, 375.66 248.82 M375.66 248.82 C377.01 271.97, 366.3 282.15, 343.66 280.82 M375.66 248.82 C375.39 269.95, 362.77 282.77, 343.66 280.82 M343.66 280.82 C257.7 281.05, 171.18 280.82, 32 280.82 M343.66 280.82 C246.26 280.02, 148.17 279.75, 32 280.82 M32 280.82 C8.99 281.96, -0.11 269.33, 0 248.82 M32 280.82 C9.65 280.8, -0.85 272.02, 0 248.82 M0 248.82 C-2.47 183.32, -3.19 120.24, 0 32 M0 248.82 C-0.66 191.73, -0.24 133.11, 0 32 M0 32 C-0.28 9.36, 11.85 0.07, 32 0 M0 32 C2.13 10.84, 8.77 -2.04, 32 0" stroke="currentColor" stroke-width="2" fill="none" />
+  </g>
+  <g transform="translate(1150.0942667290865 127.90853051052272) rotate(0 140.0939483642578 22.5)">
+    <text x="140.0939483642578" y="31.716" font-family="Excalifont, Xiaolai, sans-serif, Segoe UI Emoji" font-size="36px" fill="currentColor" text-anchor="middle" style="white-space: pre;" direction="ltr" dominant-baseline="alphabetic">Google Calendar</text>
+  </g>
+  <g stroke-linecap="round" transform="translate(1102.3560469072563 329.59940018188354) rotate(0 187.83216818608798 140.40853051052272)">
+    <path d="M32 0 C98.88 -3.38, 165.98 -2.45, 343.66 0 M32 0 C99.59 -0.47, 167.47 -0.68, 343.66 0 M343.66 0 C363.7 -1.04, 376.26 9.6, 375.66 32 M343.66 0 C367.09 -0.36, 375.2 10.31, 375.66 32 M375.66 32 C375.58 105.11, 374.51 176.61, 375.66 248.82 M375.66 32 C375.93 92.57, 375.91 152.14, 375.66 248.82 M375.66 248.82 C375.43 269.98, 363.06 282.51, 343.66 280.82 M375.66 248.82 C375.16 270.24, 365.68 281.89, 343.66 280.82 M343.66 280.82 C259.7 280.14, 174.84 280.68, 32 280.82 M343.66 280.82 C250.25 280.33, 157.99 279.63, 32 280.82 M32 280.82 C9.79 280.8, -0.74 271.78, 0 248.82 M32 280.82 C10.59 282.66, -2.29 268.88, 0 248.82 M0 248.82 C1.22 199.38, 0.48 148.69, 0 32 M0 248.82 C-0.65 170.64, -0.01 93.63, 0 32 M0 32 C1.85 10.82, 9.02 -1.77, 32 0 M0 32 C-0.04 12.64, 10.18 -2.06, 32 0" stroke="currentColor" stroke-width="2" fill="none" />
+  </g>
+  <g transform="translate(1211.924238042563 447.50793069240626) rotate(0 78.26397705078125 22.5)">
+    <text x="78.26397705078125" y="31.716" font-family="Excalifont, Xiaolai, sans-serif, Segoe UI Emoji" font-size="36px" fill="currentColor" text-anchor="middle" style="white-space: pre;" direction="ltr" dominant-baseline="alphabetic">OneDrive</text>
+  </g>
+  <g stroke-linecap="round" transform="translate(1102.3560469072563 657.0504244319873) rotate(0 187.83216818608798 140.40853051052272)">
+    <path d="M32 0 C94.74 1.42, 160.16 0.94, 343.66 0 M32 0 C124.94 0.29, 219.02 0.28, 343.66 0 M343.66 0 C366.82 -0.32, 375.26 10.35, 375.66 32 M343.66 0 C365.85 -0.46, 374.06 11.05, 375.66 32 M375.66 32 C374.4 96.77, 374.45 163.31, 375.66 248.82 M375.66 32 C376.79 116.72, 376.05 202.32, 375.66 248.82 M375.66 248.82 C375.22 270.23, 365.59 281.75, 343.66 280.82 M375.66 248.82 C374.98 271.39, 363.94 281.14, 343.66 280.82 M343.66 280.82 C242.45 282.6, 140.73 281, 32 280.82 M343.66 280.82 C232.06 279.89, 120.83 280.48, 32 280.82 M32 280.82 C10.6 282.42, -1.99 269.05, 0 248.82 M32 280.82 C9.06 278.6, -0.02 269.36, 0 248.82 M0 248.82 C2.46 178.75, 0.4 107.47, 0 32 M0 248.82 C-0.31 197.98, -1.83 146.24, 0 32 M0 32 C-0.03 12.38, 10.24 -1.79, 32 0 M0 32 C-1.63 12.46, 12.82 -0.09, 32 0" stroke="currentColor" stroke-width="2" fill="none" />
+  </g>
+  <g transform="translate(1245.9082315728365 774.95895494251) rotate(0 44.27998352050781 22.5)">
+    <text x="44.27998352050781" y="31.716" font-family="Excalifont, Xiaolai, sans-serif, Segoe UI Emoji" font-size="36px" fill="currentColor" text-anchor="middle" style="white-space: pre;" direction="ltr" dominant-baseline="alphabetic">Slack</text>
+  </g>
+  <g stroke-linecap="round" transform="translate(10 346.89953889334447) rotate(0 43.91643144988302 43.91643144988302)">
+    <path d="M60.27 3.67 C67.4 6.25, 74.93 13.41, 79.5 19.84 C84.06 26.26, 87.32 34.4, 87.65 42.22 C87.98 50.04, 85.55 60.04, 81.49 66.76 C77.44 73.47, 70.34 79.05, 63.31 82.52 C56.28 85.99, 47.23 88.47, 39.32 87.57 C31.41 86.68, 22.08 82.15, 15.86 77.15 C9.64 72.14, 4.43 64.8, 1.98 57.55 C-0.47 50.3, -0.99 41.19, 1.17 33.66 C3.33 26.13, 9 17.89, 14.95 12.38 C20.9 6.86, 28.43 1.84, 36.86 0.57 C45.28 -0.7, 59.92 3.33, 65.52 4.76 C71.11 6.19, 70.76 8.29, 70.42 9.14 M53.34 1.39 C60.93 2.3, 70.14 7.25, 75.9 12.91 C81.66 18.56, 86.37 27.58, 87.92 35.33 C89.47 43.08, 88.47 51.89, 85.2 59.41 C81.94 66.92, 74.84 75.78, 68.34 80.4 C61.83 85.03, 53.98 86.88, 46.17 87.15 C38.37 87.43, 28.47 85.67, 21.51 82.06 C14.56 78.45, 8.01 72.29, 4.44 65.48 C0.88 58.67, -0.43 49.41, 0.12 41.19 C0.67 32.96, 3.06 22.83, 7.75 16.14 C12.44 9.45, 20.56 3.63, 28.27 1.05 C35.98 -1.52, 49.69 0.69, 54.02 0.66 C58.34 0.64, 54.43 -0.06, 54.21 0.89" stroke="currentColor" stroke-width="2" fill="none" />
+  </g>
+  <g stroke-linecap="round">
+    <g transform="translate(53.88291842032413 435.32606117387786) rotate(0 0.3715318588019727 59.65984739501391)">
+      <path d="M0.95 -0.35 C0.78 19.6, -0.68 99.69, -0.78 119.7 M-0.02 -1.59 C0.18 18.51, 1.56 100.53, 1.52 120.91" stroke="currentColor" stroke-width="2" fill="none" />
+    </g>
+  </g>
+  <mask />
+  <g stroke-linecap="round">
+    <g transform="translate(19.78908671377394 480.82943441007865) rotate(0 34.23936188265452 0.5278575591205481)">
+      <path d="M-0.78 -0.62 C10.61 -0.64, 57.46 -0.53, 69.26 -0.42 M1.01 1.66 C12.19 1.83, 57.03 0.85, 68.5 0.79" stroke="currentColor" stroke-width="2" fill="none" />
+    </g>
+  </g>
+  <mask />
+  <g stroke-linecap="round">
+    <g transform="translate(19.99567744342494 602.1294541307334) rotate(0 17.05932577621843 -22.2364770848244)">
+      <path d="M0.36 -0.64 C6.33 -8.22, 29.48 -38.53, 35.03 -46.11 M-0.92 1.64 C5.06 -5.7, 29.04 -36.92, 34.66 -44.67" stroke="currentColor" stroke-width="2" fill="none" />
+    </g>
+  </g>
+  <mask />
+  <g stroke-linecap="round">
+    <g transform="translate(82.27692782477425 602.8412285753611) rotate(0 -14.37813584520336 -24.991948159624826)">
+      <path d="M1.09 -0.19 C-3.76 -8.38, -23.91 -41.52, -28.77 -49.79 M0.21 -1.33 C-4.86 -9.28, -25.04 -40.47, -29.85 -48.36" stroke="currentColor" stroke-width="2" fill="none" />
+    </g>
+  </g>
+  <mask />
+  <g transform="translate(18.83274785289177 617.7071857795736) rotate(0 31.107986450195312 17.5)">
+    <text x="0" y="24.668" font-family="Excalifont, Xiaolai, sans-serif, Segoe UI Emoji" font-size="28px" fill="currentColor" text-anchor="start" style="white-space: pre;" direction="ltr" dominant-baseline="alphabetic">User</text>
+  </g>
+  <g mask="url(#mask-4PPNlNRAEUogqBIHkuC4v)" stroke-linecap="round">
+    <g transform="translate(107.53848973087224 477.23520985244704) rotate(0 162.80368924146933 -1.2827147466377937)">
+      <path d="M0.45 -0.24 C54.68 -0.6, 270.9 -1.86, 325.16 -2.33" stroke="currentColor" stroke-width="2.5" fill="none" stroke-dasharray="8 10" />
+    </g>
+    <g transform="translate(107.53848973087224 477.23520985244704) rotate(0 162.80368924146933 -1.2827147466377937)">
+      <path d="M301.73 6.39 C307.9 2.47, 315.2 1.42, 325.16 -2.33" stroke="currentColor" stroke-width="2.5" fill="none" />
+    </g>
+    <g transform="translate(107.53848973087224 477.23520985244704) rotate(0 162.80368924146933 -1.2827147466377937)">
+      <path d="M301.61 -10.71 C307.79 -9.85, 315.12 -6.1, 325.16 -2.33" stroke="currentColor" stroke-width="2.5" fill="none" />
+    </g>
+  </g>
+  <mask id="mask-4PPNlNRAEUogqBIHkuC4v" maskUnits="userSpaceOnUse" x="0" y="0" width="533.5363642986495" height="579.7641280772559">
+    <rect x="0" y="0" fill="#fff" width="533.5363642986495" height="579.7641280772559" />
+    <rect x="188.26345545714412" y="448.4707507400426" fill="#000" width="164.54794311523438" height="55" opacity="1" />
+  </mask>
+  <g transform="translate(193.26345545714412 453.4707507400426) rotate(0 77.07872351519745 22.481744365766644)">
+    <text x="77.27397155761719" y="31.716" font-family="Excalifont, Xiaolai, sans-serif, Segoe UI Emoji" font-size="36px" fill="currentColor" text-anchor="middle" style="white-space: pre;" direction="ltr" dominant-baseline="alphabetic">connects</text>
+  </g>
+  <g mask="url(#mask-9bUoNm3Q2fMrHdWaeyK4F)" stroke-linecap="round">
+    <g transform="translate(821.2007006708245 467.8852297024623) rotate(0 137.15995303991167 -155.50295001783752)">
+      <path d="M-0.84 0.2 C44.95 -51.63, 229.34 -259.35, 275.16 -311.21" stroke="currentColor" stroke-width="2.5" fill="none" stroke-dasharray="8 10" />
+    </g>
+    <g transform="translate(821.2007006708245 467.8852297024623) rotate(0 137.15995303991167 -155.50295001783752)">
+      <path d="M265.98 -287.95 C269.46 -295.73, 271.32 -305.41, 275.16 -311.21" stroke="currentColor" stroke-width="2.5" fill="none" />
+    </g>
+    <g transform="translate(821.2007006708245 467.8852297024623) rotate(0 137.15995303991167 -155.50295001783752)">
+      <path d="M253.18 -299.29 C260.95 -303.15, 267.13 -309.01, 275.16 -311.21" stroke="currentColor" stroke-width="2.5" fill="none" />
+    </g>
+  </g>
+  <mask id="mask-9bUoNm3Q2fMrHdWaeyK4F" maskUnits="userSpaceOnUse" x="0" y="0" width="1196.3560469072563" height="878.5593300737892">
+    <rect x="0" y="0" fill="#fff" width="1196.3560469072563" height="878.5593300737892" />
+    <rect x="873.5164032690209" y="290.048179516798" fill="#000" width="170.52394104003906" height="45" opacity="1" />
+  </mask>
+  <g transform="translate(878.5164032690209 295.048179516798) rotate(0 79.8442504417153 17.33410016782682)">
+    <text x="80.26197052001953" y="24.668" font-family="Excalifont, Xiaolai, sans-serif, Segoe UI Emoji" font-size="28px" fill="currentColor" text-anchor="middle" style="white-space: pre;" direction="ltr" dominant-baseline="alphabetic">User OAuth</text>
+  </g>
+  <g mask="url(#mask-86m_A4paJwXv3Dru3lXcY)" stroke-linecap="round">
+    <g transform="translate(821.2007006708245 474.56313567295547) rotate(0 136.92338642480672 -2.48823361516952)">
+      <path d="M-1.1 -0.29 C44.72 -0.98, 228.77 -4.18, 274.95 -4.68" stroke="currentColor" stroke-width="2.5" fill="none" stroke-dasharray="8 10" />
+    </g>
+    <g transform="translate(821.2007006708245 474.56313567295547) rotate(0 136.92338642480672 -2.48823361516952)">
+      <path d="M251.58 4.21 C258.15 1.41, 265.22 0.43, 274.95 -4.68" stroke="currentColor" stroke-width="2.5" fill="none" />
+    </g>
+    <g transform="translate(821.2007006708245 474.56313567295547) rotate(0 136.92338642480672 -2.48823361516952)">
+      <path d="M251.33 -12.89 C257.9 -10.55, 265.05 -6.4, 274.95 -4.68" stroke="currentColor" stroke-width="2.5" fill="none" />
+    </g>
+  </g>
+  <mask id="mask-86m_A4paJwXv3Dru3lXcY" maskUnits="userSpaceOnUse" x="0" y="0" width="1196.3560469072563" height="578.9936478033833">
+    <rect x="0" y="0" fill="#fff" width="1196.3560469072563" height="578.9936478033833" />
+    <rect x="873.5164032690209" y="449.84787960774247" fill="#000" width="170.52394104003906" height="45" opacity="1" />
+  </mask>
+  <g transform="translate(878.5164032690209 454.84787960774247) rotate(0 79.60768382661036 17.227022450043478)">
+    <text x="80.26197052001953" y="24.668" font-family="Excalifont, Xiaolai, sans-serif, Segoe UI Emoji" font-size="28px" fill="currentColor" text-anchor="middle" style="white-space: pre;" direction="ltr" dominant-baseline="alphabetic">User OAuth</text>
+  </g>
+  <g mask="url(#mask-beYj3kPJng9w9oBTkElHb)" stroke-linecap="round">
+    <g transform="translate(814.8687121749854 474.33917412025494) rotate(0 141.53782840088343 159.1491133342879)">
+      <path d="M0.81 1.09 C47.89 54, 235.51 264.67, 282.27 317.21" stroke="currentColor" stroke-width="2.5" fill="none" stroke-dasharray="8 10" />
+    </g>
+    <g transform="translate(814.8687121749854 474.33917412025494) rotate(0 141.53782840088343 159.1491133342879)">
+      <path d="M260.26 305.35 C268.28 309.85, 274.02 311.67, 282.27 317.21" stroke="currentColor" stroke-width="2.5" fill="none" />
+    </g>
+    <g transform="translate(814.8687121749854 474.33917412025494) rotate(0 141.53782840088343 159.1491133342879)">
+      <path d="M273.03 293.97 C277.42 301.79, 279.54 306.82, 282.27 317.21" stroke="currentColor" stroke-width="2.5" fill="none" />
+    </g>
+  </g>
+  <mask id="mask-beYj3kPJng9w9oBTkElHb" maskUnits="userSpaceOnUse" x="0" y="0" width="1196.3560469072563" height="890.7427841514518">
+    <rect x="0" y="0" fill="#fff" width="1196.3560469072563" height="890.7427841514518" />
+    <rect x="858.4784150025471" y="610.0409791358534" fill="#000" width="194.26792907714844" height="45" opacity="1" />
+  </mask>
+  <g transform="translate(863.4784150025471 615.0409791358534) rotate(0 92.92812557332172 18.447308318689466)">
+    <text x="92.13396453857422" y="24.668" font-family="Excalifont, Xiaolai, sans-serif, Segoe UI Emoji" font-size="28px" fill="currentColor" text-anchor="middle" style="white-space: pre;" direction="ltr" dominant-baseline="alphabetic">User API Key</text>
+  </g>
+</svg>

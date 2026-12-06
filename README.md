@@ -6,18 +6,17 @@ credentials at request time, refreshes OAuth tokens, and records what happened.
 Your application keeps using each provider's native API while AuthProxy manages
 the connection lifecycle.
 
+![Two microservices send outbound API calls to AuthProxy, which applies rate limits through Redis and adds credentials before forwarding the calls to a third-party service.](docs/src/content/docs/images/authenticating-proxy.svg)
+
 ## What AuthProxy is and why use it
 
-AuthProxy sits between your application and the APIs it integrates with:
+AuthProxy is a service that sits between your application's logic and the
+third-party systems you let your customers connect to, centralizing the
+management of credentials and rate limits. This allows you to securely build
+integrations and agents within your system without worrying about the complexity
+of managing credentials, permissions, token refresh, and third-party rate limits.
 
-```mermaid
-flowchart LR
-    User["Application user"] --> Host["Your application"]
-    Host -->|"Request with connection ID"| AP["AuthProxy"]
-    AP -->|"Inject credentials and forward"| Provider["Third-party API"]
-    AP --- Store[("Encrypted credentials")]
-    AP --- Audit[("Request events and telemetry")]
-```
+![A user connects your application to Google Calendar and OneDrive with OAuth, and to Slack with an API key.](docs/src/content/docs/images/embedded-integrations.svg)
 
 A **connector** describes how a provider authenticates and how a connection is
 set up. A **connection** is a namespace-scoped configured instance of that

@@ -21,15 +21,35 @@ hero:
 ---
 
 import { CardGrid, LinkCard } from '@astrojs/starlight/components';
+import { Image } from 'astro:assets';
+import authenticatingProxy from './images/authenticating-proxy.svg';
+import embeddedIntegrations from './images/embedded-integrations.svg';
 
-## One integration boundary
+## What AuthProxy is and why use it
 
-```mermaid
-flowchart LR
-    Host["Your application"] -->|Actor and namespace context| AP["AuthProxy"]
-    AP -->|OAuth, API key, or no-auth request| APIs["Third-party APIs"]
-    Admin["Your operators"] -->|Configure and monitor| AP
-```
+AuthProxy is an open-source, embeddable connection platform for applications
+that call third-party APIs. It centralizes OAuth tokens and API keys, injects
+credentials at request time, refreshes OAuth tokens, and records what happened.
+Your application keeps using each provider's native API while AuthProxy manages
+the connection lifecycle.
+
+<Image
+  src={authenticatingProxy}
+  alt="Two microservices send outbound API calls to AuthProxy, which applies rate limits through Redis and adds credentials before forwarding the calls to a third-party service."
+  class="landing-diagram"
+/>
+
+AuthProxy is a service that sits between your application's logic and the
+third-party systems you let your customers connect to, centralizing the
+management of credentials and rate limits. This allows you to securely build
+integrations and agents within your system without worrying about the complexity
+of managing credentials, permissions, token refresh, and third-party rate limits.
+
+<Image
+  src={embeddedIntegrations}
+  alt="A user connects your application to Google Calendar and OneDrive with OAuth, and to Slack with an API key."
+  class="landing-diagram"
+/>
 
 ## Choose your path
 
