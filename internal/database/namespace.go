@@ -364,7 +364,7 @@ func (s *service) CreateNamespace(ctx context.Context, ns *Namespace) error {
 		return err
 	}
 
-	err := s.transaction(func(tx *sql.Tx) error {
+	err := s.transaction(ctx, func(tx *sql.Tx) error {
 		return s.createNamespace(ctx, tx, ns)
 	})
 
@@ -378,7 +378,7 @@ func (s *service) EnsureNamespaceByPath(ctx context.Context, path string) error 
 		return err
 	}
 
-	err := s.transaction(func(tx *sql.Tx) error {
+	err := s.transaction(ctx, func(tx *sql.Tx) error {
 		prefixes := namespace.SplitPathToPrefixes(path)
 
 		for i := 0; i < len(prefixes); i++ {
@@ -445,7 +445,7 @@ func (s *service) DeleteNamespace(ctx context.Context, path string) error {
 func (s *service) SetNamespaceKeyId(ctx context.Context, path string, ekId *apid.ID) (*Namespace, error) {
 	now := apctx.GetClock(ctx).Now()
 
-	err := s.transaction(func(tx *sql.Tx) error {
+	err := s.transaction(ctx, func(tx *sql.Tx) error {
 		if ekId != nil {
 			if err := s.validateNamespaceKeyScope(ctx, tx, path, *ekId); err != nil {
 				return err
@@ -787,7 +787,7 @@ func (s *service) UpdateNamespaceLabels(ctx context.Context, path string, labels
 
 	var result *Namespace
 
-	err := s.transaction(func(tx *sql.Tx) error {
+	err := s.transaction(ctx, func(tx *sql.Tx) error {
 		ns, err := s.getNamespaceByPath(ctx, tx, path)
 		if err != nil {
 			return err
@@ -828,7 +828,7 @@ func (s *service) PutNamespaceLabels(ctx context.Context, path string, labels ma
 
 	var result *Namespace
 
-	err := s.transaction(func(tx *sql.Tx) error {
+	err := s.transaction(ctx, func(tx *sql.Tx) error {
 		ns, err := s.getNamespaceByPath(ctx, tx, path)
 		if err != nil {
 			return err
@@ -869,7 +869,7 @@ func (s *service) DeleteNamespaceLabels(ctx context.Context, path string, keys [
 
 	var result *Namespace
 
-	err := s.transaction(func(tx *sql.Tx) error {
+	err := s.transaction(ctx, func(tx *sql.Tx) error {
 		ns, err := s.getNamespaceByPath(ctx, tx, path)
 		if err != nil {
 			return err
@@ -907,7 +907,7 @@ func (s *service) UpdateNamespaceAnnotations(ctx context.Context, path string, a
 
 	var result *Namespace
 
-	err := s.transaction(func(tx *sql.Tx) error {
+	err := s.transaction(ctx, func(tx *sql.Tx) error {
 		ns, err := s.getNamespaceByPath(ctx, tx, path)
 		if err != nil {
 			return err
@@ -947,7 +947,7 @@ func (s *service) PutNamespaceAnnotations(ctx context.Context, path string, anno
 
 	var result *Namespace
 
-	err := s.transaction(func(tx *sql.Tx) error {
+	err := s.transaction(ctx, func(tx *sql.Tx) error {
 		ns, err := s.getNamespaceByPath(ctx, tx, path)
 		if err != nil {
 			return err
@@ -983,7 +983,7 @@ func (s *service) DeleteNamespaceAnnotations(ctx context.Context, path string, k
 
 	var result *Namespace
 
-	err := s.transaction(func(tx *sql.Tx) error {
+	err := s.transaction(ctx, func(tx *sql.Tx) error {
 		ns, err := s.getNamespaceByPath(ctx, tx, path)
 		if err != nil {
 			return err

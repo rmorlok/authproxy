@@ -233,7 +233,7 @@ func (s *service) InsertApiKeyCredential(
 	now := apctx.GetClock(ctx).Now()
 	var newCred *ApiKeyCredential
 
-	err := s.transaction(func(tx *sql.Tx) error {
+	err := s.transaction(ctx, func(tx *sql.Tx) error {
 		dbResult, err := s.sq.Update(ConnectionCredentialsTable).
 			Set("deleted_at", now).
 			Where(sq.Eq{

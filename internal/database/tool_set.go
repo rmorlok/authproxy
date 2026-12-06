@@ -390,7 +390,7 @@ func (s *service) UpdateToolSetMetadata(
 	}
 
 	var result *ToolSet
-	err := s.transaction(func(tx *sql.Tx) error {
+	err := s.transaction(ctx, func(tx *sql.Tx) error {
 		// PostgreSQL locks the row so a concurrent system-label refresh between
 		// this read and the write cannot be lost; SQLite serializes writers.
 		query := s.sq.

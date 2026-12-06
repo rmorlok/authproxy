@@ -258,7 +258,7 @@ func (s *service) CreateKey(ctx context.Context, ek *Key) error {
 		return err
 	}
 
-	return s.transaction(func(tx *sql.Tx) error {
+	return s.transaction(ctx, func(tx *sql.Tx) error {
 		nsLabels, err := s.fetchLabelsForCarryForward(ctx, tx, NamespacesTable, sq.Eq{
 			"path":       ek.Namespace,
 			"deleted_at": nil,
@@ -440,7 +440,7 @@ func (s *service) UpdateKeyLabels(ctx context.Context, id apid.ID, labels map[st
 
 	var result *Key
 
-	err := s.transaction(func(tx *sql.Tx) error {
+	err := s.transaction(ctx, func(tx *sql.Tx) error {
 		// Verify the key exists
 		var ek Key
 		err := s.sq.
@@ -490,7 +490,7 @@ func (s *service) PutKeyLabels(ctx context.Context, id apid.ID, labels map[strin
 
 	var result *Key
 
-	err := s.transaction(func(tx *sql.Tx) error {
+	err := s.transaction(ctx, func(tx *sql.Tx) error {
 		var ek Key
 		err := s.sq.
 			Select(ek.cols()...).
@@ -539,7 +539,7 @@ func (s *service) DeleteKeyLabels(ctx context.Context, id apid.ID, keys []string
 
 	var result *Key
 
-	err := s.transaction(func(tx *sql.Tx) error {
+	err := s.transaction(ctx, func(tx *sql.Tx) error {
 		var ek Key
 		err := s.sq.
 			Select(ek.cols()...).
@@ -586,7 +586,7 @@ func (s *service) UpdateKeyAnnotations(ctx context.Context, id apid.ID, annotati
 
 	var result *Key
 
-	err := s.transaction(func(tx *sql.Tx) error {
+	err := s.transaction(ctx, func(tx *sql.Tx) error {
 		var ek Key
 		err := s.sq.
 			Select(ek.cols()...).
@@ -635,7 +635,7 @@ func (s *service) PutKeyAnnotations(ctx context.Context, id apid.ID, annotations
 
 	var result *Key
 
-	err := s.transaction(func(tx *sql.Tx) error {
+	err := s.transaction(ctx, func(tx *sql.Tx) error {
 		var ek Key
 		err := s.sq.
 			Select(ek.cols()...).
@@ -680,7 +680,7 @@ func (s *service) DeleteKeyAnnotations(ctx context.Context, id apid.ID, keys []s
 
 	var result *Key
 
-	err := s.transaction(func(tx *sql.Tx) error {
+	err := s.transaction(ctx, func(tx *sql.Tx) error {
 		var ek Key
 		err := s.sq.
 			Select(ek.cols()...).

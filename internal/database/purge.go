@@ -24,7 +24,7 @@ var tablesToPurge = []string{
 func (s *service) PurgeSoftDeletedRecords(ctx context.Context, olderThan time.Time) (int64, error) {
 	var totalDeleted int64
 
-	err := s.transaction(func(tx *sql.Tx) error {
+	err := s.transaction(ctx, func(tx *sql.Tx) error {
 		for _, table := range tablesToPurge {
 			query, args, err := s.sq.
 				Delete(table).

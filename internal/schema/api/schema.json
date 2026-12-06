@@ -1070,7 +1070,7 @@
           ],
           "description": "Identifies the published ToolSet generation to apply to this connection."
         },
-        "timeoutSeconds": { "type": "integer", "minimum": 1 }
+        "timeoutSeconds": { "type": "integer", "minimum": 1, "maximum": 1800, "default": 600 }
       },
       "additionalProperties": false
     },

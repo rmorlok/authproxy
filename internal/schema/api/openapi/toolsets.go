@@ -1,6 +1,7 @@
 package openapi
 
 import (
+	schemaapi "github.com/rmorlok/authproxy/internal/schema/api"
 	"github.com/rmorlok/authproxy/internal/schema/resources/meta"
 )
 
@@ -112,4 +113,20 @@ type ConnectionToolSetBindingJson struct {
 type ConnectionToolSetBindingListJson struct {
 	ResourceListJson
 	Items []ConnectionToolSetBindingJson `json:"items" binding:"required"`
+}
+
+// ConnectionToolSetGenerationMigrationRequestJson documents the action that
+// moves one installed binding to a specified published ToolSet generation.
+type ConnectionToolSetGenerationMigrationRequestJson struct {
+	APIVersion string                                             `json:"apiVersion" binding:"required" enums:"authproxy.net/v1alpha1" example:"authproxy.net/v1alpha1"`
+	Kind       string                                             `json:"kind" binding:"required" enums:"ConnectionToolSetGenerationMigration" example:"ConnectionToolSetGenerationMigration"`
+	Metadata   ConnectionActionMetaJson                           `json:"metadata" binding:"required"`
+	Spec       schemaapi.ConnectionToolSetGenerationMigrationSpec `json:"spec" binding:"required"`
+}
+
+// ConnectionToolSetGenerationMigrationResponseJson includes the task token
+// issued when the migration is accepted.
+type ConnectionToolSetGenerationMigrationResponseJson struct {
+	ConnectionToolSetGenerationMigrationRequestJson
+	Status schemaapi.ConnectionToolSetActionStatus `json:"status" binding:"required"`
 }

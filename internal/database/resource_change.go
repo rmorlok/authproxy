@@ -255,7 +255,7 @@ func (s *service) transactionWithResourceChanges(
 	fn func(tx *sql.Tx, changes *resourceChangeRecorder) error,
 ) error {
 	recorder := &resourceChangeRecorder{s: s, ctx: ctx}
-	err := s.transaction(func(tx *sql.Tx) error {
+	err := s.transaction(ctx, func(tx *sql.Tx) error {
 		recorder.tx = tx
 		return fn(tx, recorder)
 	})

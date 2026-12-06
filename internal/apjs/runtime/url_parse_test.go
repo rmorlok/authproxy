@@ -6,7 +6,7 @@ import (
 	"testing"
 
 	"github.com/dop251/goja"
-	whatwgurl "github.com/nlnwa/whatwg-url/url"
+	whatwgurl "github.com/nationallibraryofnorway/whatwg-url/url"
 	"github.com/stretchr/testify/require"
 )
 
@@ -40,9 +40,9 @@ func TestURLNativeAdmissionOverflow(t *testing.T) {
 // cancelingURLParser cancels immediately after the real parser finishes the
 // selected stage, without timing races or changes to production parsing code.
 type cancelingURLParser struct {
-	whatwgurl.Parser
+	urlParser
 	cancel          context.CancelFunc // Cancels the host before its next context check.
-	cancelAfterBase bool               // Selects Parse rather than final BasicParser.
+	cancelAfterBase bool               // Selects Parse rather than final BasicParse.
 	parseCalls      int                // Counts base parses reached before cancellation.
 	basicCalls      int                // Counts final parses reached before cancellation.
 	nativeErr       error              // Records the selected parser's actual outcome.
@@ -51,7 +51,7 @@ type cancelingURLParser struct {
 // Parse cancels after base parsing when that is the selected native stage.
 func (p *cancelingURLParser) Parse(input string) (*whatwgurl.Url, error) {
 	p.parseCalls++
-	parsed, err := p.Parser.Parse(input)
+	parsed, err := p.urlParser.Parse(input)
 	if p.cancelAfterBase {
 		p.nativeErr = err
 		p.cancel()
@@ -59,10 +59,10 @@ func (p *cancelingURLParser) Parse(input string) (*whatwgurl.Url, error) {
 	return parsed, err
 }
 
-// BasicParser cancels after final parsing when that is the selected native stage.
-func (p *cancelingURLParser) BasicParser(input string, base, target *whatwgurl.Url, state whatwgurl.State) (*whatwgurl.Url, error) {
+// BasicParse cancels after final parsing when that is the selected native stage.
+func (p *cancelingURLParser) BasicParse(input string, base, target *whatwgurl.Url, state whatwgurl.State) (*whatwgurl.Url, error) {
 	p.basicCalls++
-	parsed, err := p.Parser.BasicParser(input, base, target, state)
+	parsed, err := p.urlParser.BasicParse(input, base, target, state)
 	if !p.cancelAfterBase {
 		p.nativeErr = err
 		p.cancel()
@@ -94,7 +94,7 @@ func TestURLParserReturnCancellation(t *testing.T) {
 			vm := goja.New()
 			host := newURLHost(&utilityHost{ctx: budgetCtx, vm: vm})
 			parser := &cancelingURLParser{
-				Parser: host.parser, cancel: cancel, cancelAfterBase: test.cancelAfterBase,
+				urlParser: host.parser, cancel: cancel, cancelAfterBase: test.cancelAfterBase,
 			}
 			host.parser = parser
 			receiver := vm.NewObject()

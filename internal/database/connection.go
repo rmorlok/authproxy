@@ -269,7 +269,7 @@ func (s *service) CreateConnection(ctx context.Context, c *Connection) error {
 		return err
 	}
 
-	return s.transaction(func(tx *sql.Tx) error {
+	return s.transaction(ctx, func(tx *sql.Tx) error {
 		// Fetch parent labels for carry-forward materialization. Missing
 		// parents yield nil — the daily consistency checker reconciles any
 		// drift if the parent appears later.
@@ -618,7 +618,7 @@ func (s *service) UpdateConnectionForGenerationMigration(ctx context.Context, up
 	}
 
 	var result *Connection
-	err := s.transaction(func(tx *sql.Tx) error {
+	err := s.transaction(ctx, func(tx *sql.Tx) error {
 		var existing Connection
 		err := s.sq.
 			Select(existing.cols()...).
@@ -1019,7 +1019,7 @@ func (s *service) UpdateConnectionLabels(ctx context.Context, id apid.ID, labels
 
 	var result *Connection
 
-	err := s.transaction(func(tx *sql.Tx) error {
+	err := s.transaction(ctx, func(tx *sql.Tx) error {
 		// Get the current connection within the transaction
 		var conn Connection
 		err := s.sq.
@@ -1071,7 +1071,7 @@ func (s *service) PutConnectionLabels(ctx context.Context, id apid.ID, labels ma
 
 	var result *Connection
 
-	err := s.transaction(func(tx *sql.Tx) error {
+	err := s.transaction(ctx, func(tx *sql.Tx) error {
 		// Get the current connection within the transaction
 		var conn Connection
 		err := s.sq.
@@ -1120,7 +1120,7 @@ func (s *service) UpdateConnectionAnnotations(ctx context.Context, id apid.ID, a
 
 	var result *Connection
 
-	err := s.transaction(func(tx *sql.Tx) error {
+	err := s.transaction(ctx, func(tx *sql.Tx) error {
 		var conn Connection
 		err := s.sq.
 			Select(conn.cols()...).
@@ -1170,7 +1170,7 @@ func (s *service) PutConnectionAnnotations(ctx context.Context, id apid.ID, anno
 
 	var result *Connection
 
-	err := s.transaction(func(tx *sql.Tx) error {
+	err := s.transaction(ctx, func(tx *sql.Tx) error {
 		var conn Connection
 		err := s.sq.
 			Select(conn.cols()...).
@@ -1216,7 +1216,7 @@ func (s *service) DeleteConnectionAnnotations(ctx context.Context, id apid.ID, k
 
 	var result *Connection
 
-	err := s.transaction(func(tx *sql.Tx) error {
+	err := s.transaction(ctx, func(tx *sql.Tx) error {
 		var conn Connection
 		err := s.sq.
 			Select(conn.cols()...).
@@ -1267,7 +1267,7 @@ func (s *service) DeleteConnectionLabels(ctx context.Context, id apid.ID, keys [
 
 	var result *Connection
 
-	err := s.transaction(func(tx *sql.Tx) error {
+	err := s.transaction(ctx, func(tx *sql.Tx) error {
 		// Get the current connection within the transaction
 		var conn Connection
 		err := s.sq.

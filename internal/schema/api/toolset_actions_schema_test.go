@@ -182,3 +182,28 @@ func TestConnectionToolSetActionsSchemaBoundaries(t *testing.T) {
 		}
 	}
 }
+
+// TestConnectionToolSetMigrationTimeoutLimit keeps the schema's advertised
+// limit aligned with validation before the route converts seconds to duration.
+func TestConnectionToolSetMigrationTimeoutLimit(t *testing.T) {
+	compiled := compileRefSchema(t, "./schema.json#/$defs/ConnectionToolSetGenerationMigrationActionRequest")
+	document := toolSetActionSchemaFixture(true, false, false)
+	spec := document["spec"].(map[string]any)
+	for _, seconds := range []int64{ConnectionToolSetMigrationMaxTimeoutSeconds, ConnectionToolSetMigrationMaxTimeoutSeconds + 1} {
+		spec["timeoutSeconds"] = seconds
+		encoded, err := json.Marshal(document)
+		require.NoError(t, err)
+		var action ConnectionToolSetGenerationMigrationAction
+		require.NoError(t, json.Unmarshal(encoded, &action))
+		goErr := action.ValidateRequest(ConnectionToolSetGenerationMigrationActionKind)
+		schemaErr := compiled.Validate(document)
+		// The exact service maximum is accepted in both contracts.
+		if seconds == ConnectionToolSetMigrationMaxTimeoutSeconds {
+			require.NoError(t, goErr)
+			require.NoError(t, schemaErr)
+		} else {
+			require.ErrorContains(t, goErr, "spec.timeoutSeconds")
+			require.Error(t, schemaErr)
+		}
+	}
+}

@@ -226,7 +226,7 @@ func (s *service) UpdateConnectorLabels(
 	}
 
 	var result *Connector
-	err := s.transaction(func(tx *sql.Tx) error {
+	err := s.transaction(ctx, func(tx *sql.Tx) error {
 		var connector Connector
 		err := s.sq.
 			Select(connector.cols()...).
@@ -282,7 +282,7 @@ func (s *service) UpdateConnectorAnnotations(
 	}
 
 	var result *Connector
-	err := s.transaction(func(tx *sql.Tx) error {
+	err := s.transaction(ctx, func(tx *sql.Tx) error {
 		var connector Connector
 		err := s.sq.
 			Select(connector.cols()...).

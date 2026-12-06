@@ -27,6 +27,19 @@
   border-radius: 0.75rem;
 }
 
+.landing-diagram {
+  margin-inline: auto;
+}
+
+/* Embedded SVGs use the image element's color scheme for their palettes. */
+:root[data-theme='light'] .landing-diagram {
+  color-scheme: light;
+}
+
+:root[data-theme='dark'] .landing-diagram {
+  color-scheme: dark;
+}
+
 .sl-markdown-content .mermaid {
   overflow-x: auto;
   padding: 1rem;

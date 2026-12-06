@@ -36,6 +36,32 @@ definitions:
       returnToUrl:
         type: string
     type: object
+  api.ConnectionToolSetActionStatus:
+    properties:
+      taskId:
+        description: |-
+          TaskID is the existing opaque, actor-bound encrypted tracking token for
+          GET /tasks/{token}, not an APID or a raw Asynq/workflow identifier. The
+          producer issues it only after the operation has been accepted durably.
+        type: string
+    required:
+    - taskId
+    type: object
+  api.ConnectionToolSetGenerationMigrationSpec:
+    properties:
+      timeoutSeconds:
+        default: 600
+        description: |-
+          TimeoutSeconds bounds background migration work, including queue time.
+          The service defaults to 600 seconds and accepts up to 1800 seconds.
+        maximum: 1800
+        minimum: 1
+        type: integer
+      toolSetRef:
+        $ref: '#/definitions/meta.ObjectReference'
+    required:
+    - toolSetRef
+    type: object
   api.ConnectorForceStateSpec:
     properties:
       state:
@@ -574,6 +600,53 @@ definitions:
         items:
           $ref: '#/definitions/openapi.ConnectionToolSetBindingConditionJson'
         type: array
+    type: object
+  openapi.ConnectionToolSetGenerationMigrationRequestJson:
+    properties:
+      apiVersion:
+        enum:
+        - authproxy.net/v1alpha1
+        example: authproxy.net/v1alpha1
+        type: string
+      kind:
+        enum:
+        - ConnectionToolSetGenerationMigration
+        example: ConnectionToolSetGenerationMigration
+        type: string
+      metadata:
+        $ref: '#/definitions/openapi.ConnectionActionMetaJson'
+      spec:
+        $ref: '#/definitions/api.ConnectionToolSetGenerationMigrationSpec'
+    required:
+    - apiVersion
+    - kind
+    - metadata
+    - spec
+    type: object
+  openapi.ConnectionToolSetGenerationMigrationResponseJson:
+    properties:
+      apiVersion:
+        enum:
+        - authproxy.net/v1alpha1
+        example: authproxy.net/v1alpha1
+        type: string
+      kind:
+        enum:
+        - ConnectionToolSetGenerationMigration
+        example: ConnectionToolSetGenerationMigration
+        type: string
+      metadata:
+        $ref: '#/definitions/openapi.ConnectionActionMetaJson'
+      spec:
+        $ref: '#/definitions/api.ConnectionToolSetGenerationMigrationSpec'
+      status:
+        $ref: '#/definitions/api.ConnectionToolSetActionStatus'
+    required:
+    - apiVersion
+    - kind
+    - metadata
+    - spec
+    - status
     type: object
   openapi.ConnectorJson:
     description: Kubernetes-style Connector resource
@@ -3530,6 +3603,62 @@ paths:
       security:
       - BearerAuth: []
       summary: Migrate connection connector generation
+      tags:
+      - connections
+  /connections/{id}/_migrateToolSetGeneration:
+    post:
+      consumes:
+      - application/json
+      description: Start migration of one installed ToolSet binding to a primary or
+        active generation. Requires connections:update on the connection and toolsets:list/generations
+        on the ToolSet. Use the returned task ID to track completion. Timeout defaults
+        to 600 seconds and is capped at 1800 seconds.
+      parameters:
+      - description: Connection ID
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: ToolSet migration action
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/openapi.ConnectionToolSetGenerationMigrationRequestJson'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/openapi.ConnectionToolSetGenerationMigrationResponseJson'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/routes.ErrorResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/routes.ErrorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/routes.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/routes.ErrorResponse'
+        "409":
+          description: Conflict
+          schema:
+            $ref: '#/definitions/routes.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/routes.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Migrate a connection's ToolSet binding
       tags:
       - connections
   /connections/{id}/_proxy:
