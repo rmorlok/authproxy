@@ -3,6 +3,8 @@
 AuthProxy is an open-source, white-labeled tool that helps you build 
 integrations that you offer to your customers within your application. 
 
+![A user connects your application to Google Calendar and OneDrive with OAuth, and to Slack with an API key.](docs/src/content/docs/images/embedded-integrations.svg)
+
 Building integrations is hard. You need to offer a portal to let your users connect 
 3rd party system, go through the OAuth flow, refresh credentials, and handle cases 
 where access gets revoked outside of your application. You need to respect 3rd 
@@ -14,8 +16,6 @@ AuthProxy is designed to solve these problems so that you can focus on the
 business logic of your application and providing value on top of those 
 connections to 3rd parties.
 
-![Two microservices send outbound API calls to AuthProxy, which applies rate limits through Redis and adds credentials before forwarding the calls to a third-party service.](docs/src/content/docs/images/authenticating-proxy.svg)
-
 ## What AuthProxy is and why use it
 
 AuthProxy is a service that sits between your application's logic and the
@@ -24,7 +24,7 @@ management of credentials and rate limits. It centralizes OAuth tokens and API
 keys, injects credentials at request time, refreshes OAuth tokens, and records 
 what happened.
 
-![A user connects your application to Google Calendar and OneDrive with OAuth, and to Slack with an API key.](docs/src/content/docs/images/embedded-integrations.svg)
+![Two microservices send outbound API calls to AuthProxy, which applies rate limits through Redis and adds credentials before forwarding the calls to a third-party service.](docs/src/content/docs/images/authenticating-proxy.svg)
 
 AuthProxy is useful when you want to:
 
