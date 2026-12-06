@@ -1,0 +1,71 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 490 580" width="490" height="580" role="img" aria-labelledby="title desc">
+  <title id="title">AuthProxy authenticates outbound API calls</title>
+  <desc id="desc">Two microservices send unauthenticated API calls to the outbound proxy service. The proxy stores secure credentials, uses Redis for rate limiting, and sends authenticated API calls to the third-party service.</desc>
+  <style>
+    svg {
+      --paper: #fff;
+      --ink: #1e1e1e;
+    }
+
+    @media (prefers-color-scheme: dark) {
+      svg {
+        --paper: #202328;
+        --ink: #e6edf3;
+      }
+    }
+  </style>
+  <defs>
+    <path id="database" d="M-41.17-28.55v57.1
+      c0 5.26 18.43 9.52 41.17 9.52s41.17-4.26 41.17-9.52v-57.1
+      c0-5.26-18.43-9.52-41.17-9.52s-41.17 4.26-41.17 9.52z
+      m0 0c0 5.25 18.43 9.51 41.17 9.51s41.17-4.26 41.17-9.51"/>
+    <path id="arrowhead" d="M-3 3 0-3l3 6z"/>
+  </defs>
+
+  <!-- The backing panel keeps the labels legible on any page background. -->
+  <rect width="490" height="580" rx="10" fill="var(--paper)"/>
+
+  <g fill="none" stroke="var(--ink)" stroke-width="2" stroke-linecap="round">
+    <!-- Outline and placement follow the original PDF. -->
+    <path transform="translate(239.15 79)" d="M61.7-17.7 61.69-13.9l3.16 1.77
+      C73.33-7.38 79 1.88 79 12.43c0 13.62-9.48 25.13-22.19 27.48l-2.53.47-1.4 2.28
+      C47.06 52.14 35.57 58.99 21.91 58.99c-7.24 0-13.91-1.93-19.44-5.18l-2.86-1.69-2.86 1.7
+      C-8.85 57.13-15.18 59-21.91 59c-14.52 0-27.43-8.75-34.66-22.21l-1.08-2-2.03-.79
+      C-70.73 29.73-79 17.67-79 3.11c0-12.67 6.27-23.48 15.2-28.87l2.04-1.23.69-2.39
+      c3.98-13.83 15.28-23.41 28.21-23.41 6.11 0 11.81 2.12 16.56 5.8l4.76 3.68 3.47-5.06
+      C-3.57-54.94 3.34-59 10.95-59c8.13 0 15.45 4.62 19.9 11.98l1.96 3.25 3.62-.41
+      c6.52-.73 12.93 1.39 17.83 6.48 4.88 5.06 7.46 12.26 7.44 20z"/>
+    <rect x="115.59" y="221.51" width="247.11" height="146.18" rx="8"/>
+    <use href="#database" x="179.10" y="309.60"/>
+    <use href="#database" x="304.83" y="309.60"/>
+    <rect x="20" y="442.17" width="158" height="118" rx="8"/>
+    <rect x="311.45" y="442.17" width="158" height="118" rx="8"/>
+
+    <path stroke-dasharray="5 5" d="M239.15 220.51v-77.27M99 441.17l72.32-65.12m219.13 65.12-97.87-66.31"/>
+  </g>
+  <g fill="var(--ink)">
+    <use href="#arrowhead" transform="translate(239.15 138.24) scale(2)"/>
+    <use href="#arrowhead" transform="translate(175.03 372.71) rotate(48) scale(2)"/>
+    <use href="#arrowhead" transform="translate(288.44 372.06) rotate(-56) scale(2)"/>
+  </g>
+
+  <!-- Label backgrounds interrupt the dashed lines where they cross the text. -->
+  <g fill="var(--paper)">
+    <rect x="194.15" y="160.61" width="90" height="27"/>
+    <rect x="91.49" y="391.41" width="98" height="29"/>
+    <rect x="285.49" y="394.92" width="98" height="29"/>
+  </g>
+  <g font-family="system-ui, sans-serif" font-size="16" text-anchor="middle" fill="var(--ink)">
+    <text x="239.15" y="65.2">3rd Party<tspan x="239.15" dy="19.2">Service</tspan></text>
+    <text x="239.15" y="241.51">Outbound Proxy<tspan x="239.15" dy="19.2">Service</tspan></text>
+    <text x="99" y="491.97">Your Microservice<tspan x="99" dy="19.2">A</tspan></text>
+    <text x="390.45" y="491.97">Your Microservice<tspan x="390.45" dy="19.2">B</tspan></text>
+    <g font-size="12">
+      <text x="239.15" y="172.61">Authenticated<tspan x="239.15" dy="14.4">API call</tspan></text>
+      <text x="179.10" y="303.13">Secure<tspan x="179.10" dy="14.4">Credentials</tspan></text>
+      <text x="304.83" y="303.13">Redis for<tspan x="304.83" dy="14.4">Rate Limit</tspan></text>
+      <text x="140.49" y="401.41">Unauthenticated<tspan x="140.49" dy="14.4">API call</tspan></text>
+      <text x="334.49" y="404.92">Unauthenticated<tspan x="334.49" dy="14.4">API call</tspan></text>
+    </g>
+  </g>
+</svg>
