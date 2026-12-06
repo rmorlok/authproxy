@@ -91,7 +91,7 @@ func (s *service) CheckNonceValidAndMarkUsed(
 		return false, fmt.Errorf("invalid nonce: %w", err)
 	}
 
-	err = s.transaction(func(tx *sql.Tx) error {
+	err = s.transaction(ctx, func(tx *sql.Tx) error {
 		hasBeenUsed, err := s.hasNonceBeenUsed(ctx, tx, nonce)
 		if err != nil {
 			wasValid = false

@@ -173,7 +173,7 @@ func (s *service) CreateDataEncryptionKey(ctx context.Context, dek *DataEncrypti
 	dek.CreatedAt = now
 	dek.UpdatedAt = now
 
-	return s.transaction(func(tx *sql.Tx) error {
+	return s.transaction(ctx, func(tx *sql.Tx) error {
 		if dek.IsCurrent {
 			if _, err := s.sq.
 				Update(DataEncryptionKeysTable).
@@ -327,7 +327,7 @@ func (s *service) ClearCurrentDataEncryptionKeyFlagForKey(ctx context.Context, k
 func (s *service) SetDataEncryptionKeyCurrentFlag(ctx context.Context, id apid.ID, isCurrent bool) error {
 	now := apctx.GetClock(ctx).Now()
 
-	return s.transaction(func(tx *sql.Tx) error {
+	return s.transaction(ctx, func(tx *sql.Tx) error {
 		var keyId apid.ID
 		err := s.sq.
 			Select("key_id").

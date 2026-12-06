@@ -389,7 +389,7 @@ func (s *service) UpsertNotification(
 	}
 
 	var result *Notification
-	err := s.transaction(func(tx *sql.Tx) error {
+	err := s.transaction(ctx, func(tx *sql.Tx) error {
 		existing, err := s.getNotificationByKeyTx(ctx, tx, n.Key)
 		if err != nil && !errors.Is(err, ErrNotFound) {
 			return err

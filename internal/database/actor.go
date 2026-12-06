@@ -373,7 +373,7 @@ func (s *service) CreateActor(ctx context.Context, a *Actor) error {
 		return validationErr
 	}
 
-	return s.transaction(func(tx *sql.Tx) error {
+	return s.transaction(ctx, func(tx *sql.Tx) error {
 		var count int64
 		err := s.sq.
 			Select("COUNT(*)").
@@ -481,7 +481,7 @@ func (s *service) UpsertActor(ctx context.Context, d IActorData) (*Actor, error)
 
 	var result *Actor
 
-	err := s.transaction(func(tx *sql.Tx) error {
+	err := s.transaction(ctx, func(tx *sql.Tx) error {
 		var existingActor Actor
 		err := s.sq.
 			Select(existingActor.cols()...).
@@ -905,7 +905,7 @@ func (s *service) PutActorLabels(ctx context.Context, id apid.ID, labels map[str
 
 	var result *Actor
 
-	err := s.transaction(func(tx *sql.Tx) error {
+	err := s.transaction(ctx, func(tx *sql.Tx) error {
 		var actor Actor
 		err := s.sq.
 			Select(actor.cols()...).
@@ -954,7 +954,7 @@ func (s *service) UpdateActorAnnotations(ctx context.Context, id apid.ID, annota
 
 	var result *Actor
 
-	err := s.transaction(func(tx *sql.Tx) error {
+	err := s.transaction(ctx, func(tx *sql.Tx) error {
 		var actor Actor
 		err := s.sq.
 			Select(actor.cols()...).
@@ -1005,7 +1005,7 @@ func (s *service) PutActorAnnotations(ctx context.Context, id apid.ID, annotatio
 
 	var result *Actor
 
-	err := s.transaction(func(tx *sql.Tx) error {
+	err := s.transaction(ctx, func(tx *sql.Tx) error {
 		var actor Actor
 		err := s.sq.
 			Select(actor.cols()...).
@@ -1052,7 +1052,7 @@ func (s *service) DeleteActorAnnotations(ctx context.Context, id apid.ID, keys [
 
 	var result *Actor
 
-	err := s.transaction(func(tx *sql.Tx) error {
+	err := s.transaction(ctx, func(tx *sql.Tx) error {
 		var actor Actor
 		err := s.sq.
 			Select(actor.cols()...).
@@ -1103,7 +1103,7 @@ func (s *service) DeleteActorLabels(ctx context.Context, id apid.ID, keys []stri
 
 	var result *Actor
 
-	err := s.transaction(func(tx *sql.Tx) error {
+	err := s.transaction(ctx, func(tx *sql.Tx) error {
 		var actor Actor
 		err := s.sq.
 			Select(actor.cols()...).
