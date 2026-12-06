@@ -27,11 +27,25 @@ import embeddedIntegrations from './images/embedded-integrations.svg';
 
 ## What AuthProxy is and why use it
 
-AuthProxy is an open-source, embeddable connection platform for applications
-that call third-party APIs. It centralizes OAuth tokens and API keys, injects
-credentials at request time, refreshes OAuth tokens, and records what happened.
-Your application keeps using each provider's native API while AuthProxy manages
-the connection lifecycle.
+AuthProxy is an open-source, white-labeled tool that helps you build
+integrations that you offer to your customers within your application.
+
+<Image
+  src={embeddedIntegrations}
+  alt="A user connects your application to Google Calendar and OneDrive with OAuth, and to Slack with an API key."
+  class="landing-diagram"
+/>
+
+Building integrations is hard. You need to offer a portal to let your users connect
+3rd party system, go through the OAuth flow, refresh credentials, and handle cases
+where access gets revoked outside of your application. You need to respect 3rd
+party rate limits and backoff in a centralized way. You need to store all the
+data securely, and if you are building agents, you need to be able to restrict
+what an agent can do even within the context of specific customer.
+
+AuthProxy is designed to solve these problems so that you can focus on the
+business logic of your application and providing value on top of those
+connections to 3rd parties.
 
 <Image
   src={authenticatingProxy}
@@ -44,12 +58,6 @@ third-party systems you let your customers connect to, centralizing the
 management of credentials and rate limits. This allows you to securely build
 integrations and agents within your system without worrying about the complexity
 of managing credentials, permissions, token refresh, and third-party rate limits.
-
-<Image
-  src={embeddedIntegrations}
-  alt="A user connects your application to Google Calendar and OneDrive with OAuth, and to Slack with an API key."
-  class="landing-diagram"
-/>
 
 ## Choose your path
 
