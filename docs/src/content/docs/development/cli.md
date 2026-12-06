@@ -222,6 +222,32 @@ or publishing requires `toolsets:update`. List output defaults to a JSON array.
 Create, update, and publish return the affected generation as a JSON object.
 They support the same output formats as the management reads above.
 
+### `ap toolsets migrate`
+
+Move one connection's installed ToolSet binding to a primary or active
+generation. Choose an older active generation to roll back the binding.
+
+```bash
+ap toolsets migrate inventory-tools --namespace root.integrations \
+  --connection cxn_01example0000001 --generation 2 \
+  -o 'jsonpath={.status.taskId}'
+```
+
+Use a ToolSet ID or an exact name with `--namespace`. Both forms send the
+reference to the migration endpoint directly. If you also supply
+`--namespace` with an ID, the CLI verifies it using `toolsets:get`.
+Migration requires `connections:update` on the connection and
+`toolsets:list/generations` on the ToolSet.
+
+`--timeout-seconds` bounds background work. It accepts 1 through 1800 and
+defaults to 600. `--request-timeout` separately limits each HTTP request.
+
+Successful output confirms that the server accepted the migration. Work completes
+in the background. JSON is the default output, and YAML, JSONPath, and Go templates
+use the same action response. `-o name` prints `task/<token>`. The JSONPath
+example extracts the token alone. Poll `GET /tasks/{token}` as the same actor to
+check the result.
+
 ### `ap sign-jwt`
 
 Prints a signed JWT to stdout — useful for piping into 

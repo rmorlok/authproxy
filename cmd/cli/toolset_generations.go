@@ -49,7 +49,7 @@ func cmdToolSets() *cobra.Command {
 	}
 
 	generations.AddCommand(list, create, cmdUpdateToolSetGeneration(), publish)
-	cmd.AddCommand(generations)
+	cmd.AddCommand(generations, cmdMigrateToolSet())
 	return cmd
 }
 
