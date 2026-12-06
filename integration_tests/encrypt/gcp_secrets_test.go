@@ -19,6 +19,7 @@ import (
 	sconfig "github.com/rmorlok/authproxy/internal/schema/config"
 	"github.com/rmorlok/authproxy/internal/util"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/types/known/durationpb"
 )
 
 const (
@@ -33,6 +34,7 @@ func init() {
 	util.LoadDotEnv()
 }
 
+// TestGcpSecretManagerKeySyncAndReencrypt verifies key sync and re-encryption across a secret version change.
 func TestGcpSecretManagerKeySyncAndReencrypt(t *testing.T) {
 	if os.Getenv(gcpSecretsTestEnv) != "1" {
 		t.Skipf("%s is not set to 1", gcpSecretsTestEnv)
@@ -45,7 +47,6 @@ func TestGcpSecretManagerKeySyncAndReencrypt(t *testing.T) {
 
 	ctx := context.Background()
 	sm := newGcpSecretManagerClient(t, ctx)
-	defer sm.Close()
 
 	env := helpers.Setup(t, helpers.SetupOptions{Service: helpers.ServiceTypeAPI})
 	defer env.Cleanup()
@@ -62,16 +63,21 @@ func TestGcpSecretManagerKeySyncAndReencrypt(t *testing.T) {
 					Automatic: &secretmanagerpb.Replication_Automatic{},
 				},
 			},
+			// Expire this test secret even if the runner stops before cleanup.
+			Expiration: &secretmanagerpb.Secret_Ttl{Ttl: durationpb.New(time.Hour)},
 		},
 	})
 	require.NoError(t, err)
 
+	// Register deletion after client cleanup so it runs while the client is still open.
 	t.Cleanup(func() {
 		cleanupCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
-		_ = sm.DeleteSecret(cleanupCtx, &secretmanagerpb.DeleteSecretRequest{
+		if err := sm.DeleteSecret(cleanupCtx, &secretmanagerpb.DeleteSecretRequest{
 			Name: createdSecret.Name,
-		})
+		}); err != nil {
+			t.Errorf("delete test secret %s: %v", createdSecret.Name, err)
+		}
 	})
 
 	_, err = sm.AddSecretVersion(ctx, &secretmanagerpb.AddSecretVersionRequest{
@@ -153,10 +159,16 @@ func TestGcpSecretManagerKeySyncAndReencrypt(t *testing.T) {
 	require.Equal(t, plaintext, decrypted)
 }
 
+// newGcpSecretManagerClient creates a client and registers its closure for test cleanup.
 func newGcpSecretManagerClient(t *testing.T, ctx context.Context) *secretmanager.Client {
 	t.Helper()
 
 	client, err := secretmanager.NewClient(ctx)
 	require.NoError(t, err)
+	t.Cleanup(func() {
+		if err := client.Close(); err != nil {
+			t.Errorf("close Secret Manager client: %v", err)
+		}
+	})
 	return client
 }
