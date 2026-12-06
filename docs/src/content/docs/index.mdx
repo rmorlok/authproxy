@@ -21,15 +21,43 @@ hero:
 ---
 
 import { CardGrid, LinkCard } from '@astrojs/starlight/components';
+import { Image } from 'astro:assets';
+import authenticatingProxy from './images/authenticating-proxy.svg';
+import embeddedIntegrations from './images/embedded-integrations.svg';
 
-## One integration boundary
+## What AuthProxy is and why use it
 
-```mermaid
-flowchart LR
-    Host["Your application"] -->|Actor and namespace context| AP["AuthProxy"]
-    AP -->|OAuth, API key, or no-auth request| APIs["Third-party APIs"]
-    Admin["Your operators"] -->|Configure and monitor| AP
-```
+AuthProxy is an open-source, white-labeled tool that helps you build
+integrations that you offer to your customers within your application.
+
+<Image
+  src={embeddedIntegrations}
+  alt="A user connects your application to Google Calendar and OneDrive with OAuth, and to Slack with an API key."
+  class="landing-diagram"
+/>
+
+Building integrations is hard. You need to offer a portal to let your users connect
+3rd party system, go through the OAuth flow, refresh credentials, and handle cases
+where access gets revoked outside of your application. You need to respect 3rd
+party rate limits and backoff in a centralized way. You need to store all the
+data securely, and if you are building agents, you need to be able to restrict
+what an agent can do even within the context of specific customer.
+
+AuthProxy is designed to solve these problems so that you can focus on the
+business logic of your application and providing value on top of those
+connections to 3rd parties.
+
+<Image
+  src={authenticatingProxy}
+  alt="Two microservices send outbound API calls to AuthProxy, which applies rate limits through Redis and adds credentials before forwarding the calls to a third-party service."
+  class="landing-diagram"
+/>
+
+AuthProxy is a service that sits between your application's logic and the
+third-party systems you let your customers connect to, centralizing the
+management of credentials and rate limits. This allows you to securely build
+integrations and agents within your system without worrying about the complexity
+of managing credentials, permissions, token refresh, and third-party rate limits.
 
 ## Choose your path
 
