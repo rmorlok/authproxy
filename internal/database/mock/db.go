@@ -2254,6 +2254,21 @@ func (mr *MockDBMockRecorder) ResolveRateLimitReference(ctx, reference interface
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ResolveRateLimitReference", reflect.TypeOf((*MockDB)(nil).ResolveRateLimitReference), ctx, reference)
 }
 
+// RetireToolSetBindingsWithDeletedParents mocks base method.
+func (m *MockDB) RetireToolSetBindingsWithDeletedParents(ctx context.Context) (int64, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "RetireToolSetBindingsWithDeletedParents", ctx)
+	ret0, _ := ret[0].(int64)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// RetireToolSetBindingsWithDeletedParents indicates an expected call of RetireToolSetBindingsWithDeletedParents.
+func (mr *MockDBMockRecorder) RetireToolSetBindingsWithDeletedParents(ctx interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "RetireToolSetBindingsWithDeletedParents", reflect.TypeOf((*MockDB)(nil).RetireToolSetBindingsWithDeletedParents), ctx)
+}
+
 // SaveTaskCheckpoint mocks base method.
 func (m *MockDB) SaveTaskCheckpoint(ctx context.Context, key database.TaskCheckpointKey, expectedRevision string, payload json.RawMessage, ttl time.Duration) (string, error) {
 	m.ctrl.T.Helper()

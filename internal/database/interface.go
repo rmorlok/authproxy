@@ -207,6 +207,11 @@ type DB interface {
 	// and current selector snapshot. Deleted-parent cleanup ignores selector revision.
 	DeleteToolSetBinding(ctx context.Context, id apid.ID, expectedEpoch uint64, expectedSelectorRevision uint64) error
 
+	// RetireToolSetBindingsWithDeletedParents removes assignments and generated
+	// inventories of deleted parents in bounded pages, preserving their history.
+	// It returns the committed retirement count even when later work fails.
+	RetireToolSetBindingsWithDeletedParents(ctx context.Context) (int64, error)
+
 	/*
 	 *  Standalone Tool identity and revision storage
 	 */
