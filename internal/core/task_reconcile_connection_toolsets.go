@@ -29,7 +29,7 @@ const (
 
 // toolSetChangeAspects are the connection changes that can alter which ToolSets
 // select a connection or whether its bindings can install.
-const toolSetChangeAspects = AspectCreated | AspectState | AspectLabels | AspectDeleted
+const toolSetChangeAspects = AspectCreated | AspectState | AspectLabels
 
 // toolSetChangeSubscriber keeps ToolSet bindings in step with connections. A
 // connection's change runs that connection's membership pass across every
@@ -49,7 +49,8 @@ func (t *toolSetChangeSubscriber) Name() string {
 }
 
 // Interested reports whether c is a connection change that can affect ToolSet
-// membership: creation, state, effective labels or deletion.
+// membership: creation, state or effective labels. The binding cleanup
+// subscriber handles deletion.
 func (t *toolSetChangeSubscriber) Interested(c ResourceChange) bool {
 	return c.Kind == ResourceKindConnection && c.Aspects&toolSetChangeAspects != 0
 }
