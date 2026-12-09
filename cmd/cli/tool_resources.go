@@ -276,7 +276,18 @@ func (r *toolResourceOptions) write(
 		return nil
 	}
 
-	objects := make([]any, 0, len(resources))
+	values := make([]any, len(resources))
+	for i, resource := range resources {
+		values[i] = resource.Resource
+	}
+	return r.writeValues(cmd, printer, values, single)
+}
+
+// writeValues sanitizes and formats resources or action acknowledgments. A
+// single result is rendered as one object for JSON, YAML, and expressions.
+func (r *toolResourceOptions) writeValues(cmd *cobra.Command, printer applyPrinter, values []any, single bool) error {
+	w := cmd.OutOrStdout()
+	objects := make([]any, 0, len(values))
 	sanitize := apserde.SanitizeJSONForAPI
 	if r.output == "yaml" {
 		// Use the YAML codec so revisions, generations, and numeric schema
@@ -284,8 +295,8 @@ func (r *toolResourceOptions) write(
 		sanitize = apserde.SanitizeYAMLForAPI
 	}
 
-	for _, resource := range resources {
-		object, _, err := sanitize(cmd.Context(), resource.Resource)
+	for _, value := range values {
+		object, _, err := sanitize(cmd.Context(), value)
 		if err != nil {
 			return fmt.Errorf("cannot sanitize resource output: %w", err)
 		}
