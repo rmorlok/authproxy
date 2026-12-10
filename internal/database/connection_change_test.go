@@ -166,6 +166,15 @@ func TestConnectionWritesRecordChanges(t *testing.T) {
 		require.Empty(t, f.drain(t))
 	})
 
+	t.Run("renaming an untracked resource records nothing", func(t *testing.T) {
+		f := newConnectionChangeFixture(t)
+
+		// Connectors share the rename helper but are untracked, so a real rename
+		// of one records no change of its own.
+		require.NoError(t, f.s.UpdateConnectorName(f.ctx, f.connectorId, "renamed-connector"))
+		require.Empty(t, f.drain(t))
+	})
+
 	t.Run("generation migration records labels only when they change", func(t *testing.T) {
 		f := newConnectionChangeFixture(t)
 		migrate := func(userLabels map[string]string) {

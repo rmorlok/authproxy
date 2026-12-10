@@ -24,6 +24,15 @@ const ResourceChangesTable = "resource_changes"
 type ResourceChangeKind string
 
 const (
+	// ResourceChangeKindUntracked marks a resource whose changes are not
+	// recorded in the outbox, because no subscriber watches its kind yet.
+	// Shared write helpers take a kind so that tracked resources record their
+	// changes automatically; callers for untracked resources pass this value
+	// and the helper records nothing. It is the zero value and is never
+	// stored: validation rejects a record with this kind. Give the resource a
+	// real kind, and record its writes, when a subscriber needs its changes.
+	ResourceChangeKindUntracked ResourceChangeKind = ""
+
 	ResourceChangeKindConnection ResourceChangeKind = "connection"
 	ResourceChangeKindConnector  ResourceChangeKind = "connector"
 	ResourceChangeKindNamespace  ResourceChangeKind = "namespace"
@@ -85,7 +94,7 @@ type ResourceChangeRecord struct {
 
 // validate reports ErrInvalidResourceChange when r cannot be recorded.
 func (r ResourceChangeRecord) validate() error {
-	if r.Kind == "" {
+	if r.Kind == ResourceChangeKindUntracked {
 		return fmt.Errorf("%w: kind is required", ErrInvalidResourceChange)
 	}
 

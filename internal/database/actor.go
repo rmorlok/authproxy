@@ -617,7 +617,7 @@ func (s *service) UpdateActorName(ctx context.Context, id apid.ID, name scommon.
 		return nil, fmt.Errorf("invalid actor name: %w", err)
 	}
 
-	if err := s.updateResourceNameAndSelfLabels(ctx, ActorTable, id, name, ""); err != nil {
+	if err := s.updateResourceNameAndSelfLabels(ctx, ActorTable, id, name, ResourceChangeKindUntracked); err != nil {
 		return nil, err
 	}
 	return s.GetActor(ctx, id)

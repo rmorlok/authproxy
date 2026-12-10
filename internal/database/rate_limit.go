@@ -265,7 +265,7 @@ func (s *service) UpdateRateLimitName(ctx context.Context, id apid.ID, name scom
 		return nil, fmt.Errorf("invalid rate limit name: %w", err)
 	}
 
-	if err := s.updateResourceNameAndSelfLabels(ctx, RateLimitsTable, id, name, ""); err != nil {
+	if err := s.updateResourceNameAndSelfLabels(ctx, RateLimitsTable, id, name, ResourceChangeKindUntracked); err != nil {
 		return nil, err
 	}
 	return s.GetRateLimit(ctx, id)

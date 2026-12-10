@@ -379,8 +379,8 @@ func InjectSelfImplicitLabels(id apid.ID, name scommon.ResourceName, namespacePa
 // the write transaction itself.
 //
 // changeKind names the resource change to record when the rename changes the
-// row's effective labels. Pass an empty kind for resources no subscriber
-// watches; nothing is recorded for them.
+// row's effective labels. Pass ResourceChangeKindUntracked for resources no
+// subscriber watches; nothing is recorded for them.
 func (s *service) updateResourceNameAndSelfLabels(
 	ctx context.Context,
 	table string,
@@ -431,7 +431,7 @@ func (s *service) updateResourceNameAndSelfLabels(
 
 		// The name is carried in an implicit label, so a real rename changes the
 		// effective labels; renaming to the current name changes nothing.
-		if changeKind == "" || labelsEqual(previous, labels) {
+		if changeKind == ResourceChangeKindUntracked || labelsEqual(previous, labels) {
 			return nil
 		}
 		return changes.Record(ResourceChangeRecord{
