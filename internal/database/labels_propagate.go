@@ -313,7 +313,7 @@ func (s *service) refreshToolsForConnection(
 // drift was detected and corrected.
 func (s *service) recomputeConnectionLabelsTx(ctx context.Context, id apid.ID) (bool, error) {
 	var corrected bool
-	err := s.transaction(ctx, func(tx *sql.Tx) error {
+	err := s.transactionWithResourceChanges(ctx, func(tx *sql.Tx, changes *resourceChangeRecorder) error {
 		var conn Connection
 		err := s.sq.
 			Select(conn.cols()...).
@@ -355,7 +355,12 @@ func (s *service) recomputeConnectionLabelsTx(ctx context.Context, id apid.ID) (
 
 		var werr error
 		corrected, werr = s.writeRecomputedLabels(ctx, tx, ConnectionsTable, sq.Eq{"id": id, "deleted_at": nil}, conn.Labels, newLabels)
-		return werr
+		if werr != nil || !corrected {
+			return werr
+		}
+		// A corrected row is how namespace and connector relabels, and the
+		// daily reconciler, change a connection's effective labels.
+		return changes.recordConnection(conn.Id, conn.Namespace, ResourceChangeAspectLabels)
 	})
 	return corrected, err
 }

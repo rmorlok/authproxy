@@ -377,13 +377,18 @@ func InjectSelfImplicitLabels(id apid.ID, name scommon.ResourceName, namespacePa
 // and its self-implicit name label. PostgreSQL locks the row between the read
 // and write so a concurrent label mutation cannot be lost; SQLite serializes
 // the write transaction itself.
+//
+// changeKind names the resource change to record when the rename changes the
+// row's effective labels. Pass an empty kind for resources no subscriber
+// watches; nothing is recorded for them.
 func (s *service) updateResourceNameAndSelfLabels(
 	ctx context.Context,
 	table string,
 	id apid.ID,
 	name scommon.ResourceName,
+	changeKind ResourceChangeKind,
 ) error {
-	return s.transaction(ctx, func(tx *sql.Tx) error {
+	return s.transactionWithResourceChanges(ctx, func(tx *sql.Tx, changes *resourceChangeRecorder) error {
 		var namespacePath string
 		var labels Labels
 		query := s.sq.
@@ -400,6 +405,7 @@ func (s *service) updateResourceNameAndSelfLabels(
 			return fmt.Errorf("failed to read %s before rename: %w", table, err)
 		}
 
+		previous := labels
 		labels = InjectSelfImplicitLabels(id, name, namespacePath, labels)
 		result, err := s.sq.
 			Update(table).
@@ -422,7 +428,18 @@ func (s *service) updateResourceNameAndSelfLabels(
 		if affected > 1 {
 			return fmt.Errorf("multiple %s rows were renamed: %w", table, ErrViolation)
 		}
-		return nil
+
+		// The name is carried in an implicit label, so a real rename changes the
+		// effective labels; renaming to the current name changes nothing.
+		if changeKind == "" || labelsEqual(previous, labels) {
+			return nil
+		}
+		return changes.Record(ResourceChangeRecord{
+			Kind:       changeKind,
+			ResourceId: id,
+			Namespace:  namespacePath,
+			Aspects:    ResourceChangeAspectLabels,
+		})
 	})
 }
 
