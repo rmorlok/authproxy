@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log"
 	"log/slog"
+	"sync/atomic"
 
 	sq "github.com/Masterminds/squirrel"
 	"github.com/rmorlok/authproxy/internal/schema/config"
@@ -41,6 +42,10 @@ type service struct {
 	db              *sql.DB
 	cursorEncryptor pagination.CursorEncryptor
 	logger          *slog.Logger
+
+	// changesCommittedHook is called after a transaction that recorded a
+	// resource change commits. See SetResourceChangesCommittedHook.
+	changesCommittedHook atomic.Pointer[func()]
 }
 
 func (s *service) SetCursorEncryptor(e pagination.CursorEncryptor) {
