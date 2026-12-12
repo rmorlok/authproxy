@@ -19,11 +19,12 @@ const (
 	// core:resource_change_sweep:toolsets.
 	toolSetSubscriberName = "toolsets"
 
-	// toolSetSweepCronspec is how often every live ToolSet is reconciled again,
-	// repairing membership that a missed or failed change left behind. Changes
-	// that are not published yet, such as labels a connection inherits from its
-	// namespace or connector, also wait for this sweep.
-	toolSetSweepCronspec = "@hourly"
+	// toolSetSweepCronspec is how often every live ToolSet is reconciled again.
+	// Connection changes, including labels inherited from a namespace or
+	// connector, reach ToolSets through the resource change outbox, so the sweep
+	// only repairs membership that a bug or a write that fails to record its
+	// change left behind.
+	toolSetSweepCronspec = "@daily"
 )
 
 // toolSetChangeAspects are the connection changes that can alter which ToolSets

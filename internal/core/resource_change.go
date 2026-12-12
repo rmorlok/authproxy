@@ -82,17 +82,10 @@ const (
 	resourceChangeSweepTaskTypePrefix = "core:resource_change_sweep:"
 )
 
-// changePublisher is where producers send committed changes. The registry is
-// the production implementation; tests replace it with a recorder and assert
-// which changes were published instead of which subscriber tasks were queued.
-type changePublisher interface {
-	publish(ctx context.Context, c ResourceChange)
-}
-
-// changeRegistry holds every change subscriber and delivers changes to them.
-// Delivery here is the first phase of the design: after the producer's commit,
-// queue one asynq task per interested subscriber, logging failures for each
-// subscriber's sweep to repair. A later phase delivers from the outbox instead.
+// changeRegistry holds every change subscriber and wires their tasks. The
+// relay reads committed changes from the outbox and hands each to dispatch,
+// which queues one asynq task per interested subscriber, so a slow or failing
+// subscriber retries on its own.
 type changeRegistry struct {
 	subscribers []ChangeSubscriber
 	ac          apasynq.Client
@@ -139,41 +132,41 @@ func sweeperTaskType(sub ChangeSubscriber) string {
 	return resourceChangeSweepTaskTypePrefix + sub.Name()
 }
 
-// publish queues one task for each subscriber interested in c. The change has
-// already committed, so queueing doesn't depend on the caller's context staying
-// live, and a failure is logged rather than returned: the producer's write has
-// succeeded, and the subscriber's sweep repairs what the lost task would have
-// done.
-func (r *changeRegistry) publish(ctx context.Context, c ResourceChange) {
-	payload, err := json.Marshal(c)
-	if err != nil {
-		r.logger.Error(
-			"failed to encode resource change",
-			"kind", c.Kind,
-			"resource_id", c.ResourceId,
-			"error", err,
-		)
-		return
-	}
-
-	ctx = context.WithoutCancel(ctx)
+// dispatch queues one task for each subscriber interested in c, for the relay.
+// Each task's id is rc:<dedupeKey>:<subscriber>, so dispatching the same
+// change again while the earlier task is still queued or retained is rejected
+// by asynq and counted as success. It returns the subscribers' errors joined,
+// after trying every interested subscriber.
+func (r *changeRegistry) dispatch(ctx context.Context, c ResourceChange, dedupeKey string) error {
+	var errs []error
 	for _, sub := range r.subscribers {
 		if !sub.Interested(c) {
 			continue
 		}
 
-		task := asynq.NewTask(subscriberTaskType(sub), payload)
-		if _, err := r.ac.EnqueueContext(ctx, task); err != nil {
-			r.logger.Error(
-				"failed to queue resource change for subscriber",
-				"subscriber", sub.Name(),
-				"kind", c.Kind,
-				"resource_id", c.ResourceId,
-				"namespace", c.Namespace,
-				"error", err,
-			)
+		err := r.enqueue(ctx, sub, c,
+			asynq.TaskID("rc:"+dedupeKey+":"+sub.Name()),
+			asynq.Retention(relayTaskRetention),
+		)
+		if errors.Is(err, asynq.ErrTaskIDConflict) {
+			// An earlier dispatch of this change already reached the subscriber.
+			continue
+		}
+		if err != nil {
+			errs = append(errs, fmt.Errorf("subscriber %s: %w", sub.Name(), err))
 		}
 	}
+	return errors.Join(errs...)
+}
+
+// enqueue queues c as sub's change task with opts.
+func (r *changeRegistry) enqueue(ctx context.Context, sub ChangeSubscriber, c ResourceChange, opts ...asynq.Option) error {
+	payload, err := json.Marshal(c)
+	if err != nil {
+		return fmt.Errorf("encode resource change: %w", err)
+	}
+	_, err = r.ac.EnqueueContext(ctx, asynq.NewTask(subscriberTaskType(sub), payload), opts...)
+	return err
 }
 
 // registerTasks adds a handler for each subscriber's change task and each
@@ -261,14 +254,4 @@ func (s *service) changeSubscribers() []ChangeSubscriber {
 	return []ChangeSubscriber{
 		&toolSetChangeSubscriber{s: s},
 	}
-}
-
-// publishChange sends a committed change to its subscribers. Producers call it
-// after their write commits, naming only the resource and what changed.
-func (s *service) publishChange(ctx context.Context, c ResourceChange) {
-	if s.changes == nil {
-		// Hand-built test services that don't exercise changes have no publisher.
-		return
-	}
-	s.changes.publish(ctx, c)
 }

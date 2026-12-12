@@ -89,7 +89,12 @@ func Serve(cfg config.C) {
 			status = http.StatusServiceUnavailable
 		}
 
-		response := gin.H{"service": "worker", "ok": allOk, "asyncIsScheduler": health.asyncIsScheduler.Load()}
+		response := gin.H{
+			"service":               "worker",
+			"ok":                    allOk,
+			"asyncIsScheduler":      health.asyncIsScheduler.Load(),
+			"isResourceChangeRelay": health.isResourceChangeRelay.Load(),
+		}
 		for k, v := range results {
 			response[k] = v
 		}
@@ -264,6 +269,23 @@ func Serve(cfg config.C) {
 		}
 		health.asyncIsScheduler.Store(false)
 		logger.Info("Async scheduler shutdown complete")
+	}()
+
+	// The resource change relay runs on whichever worker holds its lock. It
+	// stops on SIGTERM and releases the lock so another worker takes over.
+	relayCtx, stopRelay := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stopRelay()
+	relay := newRelayRunner(
+		dm.GetRedisClient(),
+		dm.GetCoreService().RunResourceChangeRelay,
+		health.onRelayHealthCheck,
+		dm.GetLogBuilder().WithComponent("resource-change-relay").Build(),
+	)
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		relay.Run(relayCtx)
+		logger.Info("Resource change relay shutdown complete")
 	}()
 
 	wg.Add(1)
