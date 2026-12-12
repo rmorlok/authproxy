@@ -127,7 +127,14 @@ func (l Labels) Copy() Labels {
 // lands between that read and this write; the caller can then compare current
 // with the result to decide whether the labels changed. Returns the merged
 // labels and the new updated_at time. current is not modified.
-func (s *service) putLabelsInTableTx(ctx context.Context, tx *sql.Tx, table string, where sq.Eq, current Labels, newLabels map[string]string) (Labels, time.Time, error) {
+func (s *service) putLabelsInTableTx(
+	ctx context.Context,
+	tx *sql.Tx,
+	table string,
+	where sq.Eq,
+	current Labels,
+	newLabels map[string]string,
+) (Labels, time.Time, error) {
 	currentLabels := current.Copy()
 	if currentLabels == nil {
 		currentLabels = make(Labels)
@@ -165,7 +172,14 @@ func (s *service) putLabelsInTableTx(ctx context.Context, tx *sql.Tx, table stri
 // The caller must have read current with rowWriteLock, as for
 // putLabelsInTableTx. Returns the remaining labels and the new updated_at
 // time. current is not modified.
-func (s *service) deleteLabelsInTableTx(ctx context.Context, tx *sql.Tx, table string, where sq.Eq, current Labels, keys []string) (Labels, time.Time, error) {
+func (s *service) deleteLabelsInTableTx(
+	ctx context.Context,
+	tx *sql.Tx,
+	table string,
+	where sq.Eq,
+	current Labels,
+	keys []string,
+) (Labels, time.Time, error) {
 	currentLabels := current.Copy()
 	if currentLabels != nil {
 		for _, k := range keys {
@@ -205,7 +219,14 @@ func (s *service) deleteLabelsInTableTx(ctx context.Context, tx *sql.Tx, table s
 // with rowWriteLock, as for putLabelsInTableTx.
 //
 // Returns the merged final label set written and the new updated_at time.
-func (s *service) replaceUserLabelsInTableTx(ctx context.Context, tx *sql.Tx, table string, where sq.Eq, current Labels, newUserLabels Labels) (Labels, time.Time, error) {
+func (s *service) replaceUserLabelsInTableTx(
+	ctx context.Context,
+	tx *sql.Tx,
+	table string,
+	where sq.Eq,
+	current Labels,
+	newUserLabels Labels,
+) (Labels, time.Time, error) {
 	currentLabels := current
 	_, apxy := SplitUserAndApxyLabels(currentLabels)
 	merged := MergeApxyAndUserLabels(newUserLabels, apxy)
@@ -562,7 +583,12 @@ func BuildCarriedLabels(parentRt string, parentLabels Labels) Labels {
 // expected for carry-forward materialization but are not strictly required —
 // a missing parent simply yields no carry-forward and the daily consistency
 // checker can reconcile later if the parent appears.
-func (s *service) fetchLabelsForCarryForward(ctx context.Context, runner sq.BaseRunner, table string, where sq.Eq) (Labels, error) {
+func (s *service) fetchLabelsForCarryForward(
+	ctx context.Context,
+	runner sq.BaseRunner,
+	table string,
+	where sq.Eq,
+) (Labels, error) {
 	var labels Labels
 	err := s.sq.
 		Select("labels").

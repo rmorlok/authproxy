@@ -929,7 +929,17 @@ func (s *service) PutActorLabels(ctx context.Context, id apid.ID, labels map[str
 			return err
 		}
 
-		mergedLabels, now, err := s.putLabelsInTableTx(ctx, tx, ActorTable, sq.Eq{"id": id, "deleted_at": nil}, actor.Labels, labels)
+		mergedLabels, now, err := s.putLabelsInTableTx(
+			ctx,
+			tx,
+			ActorTable,
+			sq.Eq{
+				"id":         id,
+				"deleted_at": nil,
+			},
+			actor.Labels,
+			labels,
+		)
 		if err != nil {
 			return err
 		}
