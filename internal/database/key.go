@@ -259,10 +259,15 @@ func (s *service) CreateKey(ctx context.Context, ek *Key) error {
 	}
 
 	return s.transactionWithResourceChanges(ctx, func(tx *sql.Tx, changes *resourceChangeRecorder) error {
-		nsLabels, err := s.fetchLabelsForCarryForward(ctx, tx, NamespacesTable, sq.Eq{
-			"path":       ek.Namespace,
-			"deleted_at": nil,
-		})
+		nsLabels, err := s.fetchLabelsForCarryForward(
+			ctx,
+			tx,
+			NamespacesTable,
+			sq.Eq{
+				"path":       ek.Namespace,
+				"deleted_at": nil,
+			},
+		)
 		if err != nil {
 			return err
 		}
@@ -272,6 +277,7 @@ func (s *service) CreateKey(ctx context.Context, ek *Key) error {
 			ParentCarryForward{Rt: NamespaceLabelToken, Labels: nsLabels},
 		)
 		ek.Labels = InjectSelfImplicitLabels(ek.Id, ek.Name, ek.Namespace, ek.Labels)
+
 		now := apctx.GetClock(ctx).Now()
 		ek.CreatedAt = now
 		ek.UpdatedAt = now
@@ -329,13 +335,16 @@ func (s *service) UpdateKey(ctx context.Context, id apid.ID, updates map[string]
 			if err != nil {
 				return wrapDatabaseMutationError("failed to update key", err)
 			}
+
 			affected, err := result.RowsAffected()
 			if err != nil {
 				return fmt.Errorf("failed to update key: %w", err)
 			}
+
 			if affected == 0 {
 				return ErrNotFound
 			}
+
 			return nil
 		}
 
@@ -347,9 +356,11 @@ func (s *service) UpdateKey(ctx context.Context, id apid.ID, updates map[string]
 		if err != nil {
 			return wrapDatabaseMutationError("failed to update key", err)
 		}
+
 		if !updated {
 			return ErrNotFound
 		}
+
 		return nil
 	})
 	if err != nil {
@@ -409,9 +420,11 @@ func (s *service) DeleteKey(ctx context.Context, id apid.ID) error {
 		if err != nil {
 			return fmt.Errorf("failed to soft delete key: %w", err)
 		}
+
 		if !deleted {
 			return ErrNotFound
 		}
+
 		return nil
 	})
 	if err != nil {
@@ -512,7 +525,13 @@ func (s *service) UpdateKeyLabels(
 			return err
 		}
 
-		if err := changes.recordLabelsChange(ResourceChangeKindKey, id, ek.Namespace, ek.Labels, merged); err != nil {
+		if err := changes.recordLabelsChange(
+			ResourceChangeKindKey,
+			id,
+			ek.Namespace,
+			ek.Labels,
+			merged,
+		); err != nil {
 			return err
 		}
 
@@ -529,8 +548,13 @@ func (s *service) UpdateKeyLabels(
 	return result, nil
 }
 
-// PutKeyLabels adds or updates the specified labels on an encryption key within a single transaction.
-func (s *service) PutKeyLabels(ctx context.Context, id apid.ID, labels map[string]string) (*Key, error) {
+// PutKeyLabels adds or updates the specified labels on an encryption key within
+// a single transaction.
+func (s *service) PutKeyLabels(
+	ctx context.Context,
+	id apid.ID,
+	labels map[string]string,
+) (*Key, error) {
 	if id.IsNil() {
 		return nil, errors.New("encryption key id is required")
 	}
@@ -576,16 +600,22 @@ func (s *service) PutKeyLabels(ctx context.Context, id apid.ID, labels map[strin
 			return err
 		}
 
-		if err := changes.recordLabelsChange(ResourceChangeKindKey, id, ek.Namespace, ek.Labels, mergedLabels); err != nil {
+		if err := changes.recordLabelsChange(
+			ResourceChangeKindKey,
+			id,
+			ek.Namespace,
+			ek.Labels,
+			mergedLabels,
+		); err != nil {
 			return err
 		}
 
 		ek.Labels = mergedLabels
 		ek.UpdatedAt = now
 		result = &ek
+
 		return nil
 	})
-
 	if err != nil {
 		return nil, err
 	}
@@ -593,8 +623,13 @@ func (s *service) PutKeyLabels(ctx context.Context, id apid.ID, labels map[strin
 	return result, nil
 }
 
-// DeleteKeyLabels removes the specified label keys from an encryption key within a single transaction.
-func (s *service) DeleteKeyLabels(ctx context.Context, id apid.ID, keys []string) (*Key, error) {
+// DeleteKeyLabels removes the specified label keys from an encryption key within
+// a single transaction.
+func (s *service) DeleteKeyLabels(
+	ctx context.Context,
+	id apid.ID,
+	keys []string,
+) (*Key, error) {
 	if id.IsNil() {
 		return nil, errors.New("encryption key id is required")
 	}
@@ -640,7 +675,13 @@ func (s *service) DeleteKeyLabels(ctx context.Context, id apid.ID, keys []string
 			return err
 		}
 
-		if err := changes.recordLabelsChange(ResourceChangeKindKey, id, ek.Namespace, ek.Labels, remainingLabels); err != nil {
+		if err := changes.recordLabelsChange(
+			ResourceChangeKindKey,
+			id,
+			ek.Namespace,
+			ek.Labels,
+			remainingLabels,
+		); err != nil {
 			return err
 		}
 
@@ -687,12 +728,27 @@ func (s *service) UpdateKeyAnnotations(ctx context.Context, id apid.ID, annotati
 			return err
 		}
 
-		now, err := s.updateAnnotationsInTableTx(ctx, tx, KeysTable, sq.Eq{"id": id, "deleted_at": nil}, Annotations(annotations))
+		now, err := s.updateAnnotationsInTableTx(
+			ctx,
+			tx,
+			KeysTable,
+			sq.Eq{
+				"id":         id,
+				"deleted_at": nil,
+			},
+			Annotations(annotations),
+		)
 		if err != nil {
 			return err
 		}
 
-		if err := changes.recordAnnotationsChange(ResourceChangeKindKey, id, ek.Namespace, ek.Annotations, annotations); err != nil {
+		if err := changes.recordAnnotationsChange(
+			ResourceChangeKindKey,
+			id,
+			ek.Namespace,
+			ek.Annotations,
+			annotations,
+		); err != nil {
 			return err
 		}
 
@@ -710,7 +766,11 @@ func (s *service) UpdateKeyAnnotations(ctx context.Context, id apid.ID, annotati
 }
 
 // PutKeyAnnotations adds or updates the specified annotations on an encryption key within a single transaction.
-func (s *service) PutKeyAnnotations(ctx context.Context, id apid.ID, annotations map[string]string) (*Key, error) {
+func (s *service) PutKeyAnnotations(
+	ctx context.Context,
+	id apid.ID,
+	annotations map[string]string,
+) (*Key, error) {
 	if id.IsNil() {
 		return nil, errors.New("encryption key id is required")
 	}
@@ -755,13 +815,20 @@ func (s *service) PutKeyAnnotations(ctx context.Context, id apid.ID, annotations
 			return err
 		}
 
-		if err := changes.recordAnnotationsChange(ResourceChangeKindKey, id, ek.Namespace, ek.Annotations, mergedAnnotations); err != nil {
+		if err := changes.recordAnnotationsChange(
+			ResourceChangeKindKey,
+			id,
+			ek.Namespace,
+			ek.Annotations,
+			mergedAnnotations,
+		); err != nil {
 			return err
 		}
 
 		ek.Annotations = mergedAnnotations
 		ek.UpdatedAt = now
 		result = &ek
+
 		return nil
 	})
 
@@ -772,8 +839,13 @@ func (s *service) PutKeyAnnotations(ctx context.Context, id apid.ID, annotations
 	return result, nil
 }
 
-// DeleteKeyAnnotations removes the specified annotation keys from an encryption key within a single transaction.
-func (s *service) DeleteKeyAnnotations(ctx context.Context, id apid.ID, keys []string) (*Key, error) {
+// DeleteKeyAnnotations removes the specified annotation keys from an encryption
+// key within a single transaction.
+func (s *service) DeleteKeyAnnotations(
+	ctx context.Context,
+	id apid.ID,
+	keys []string,
+) (*Key, error) {
 	if id.IsNil() {
 		return nil, errors.New("encryption key id is required")
 	}
@@ -814,13 +886,20 @@ func (s *service) DeleteKeyAnnotations(ctx context.Context, id apid.ID, keys []s
 			return err
 		}
 
-		if err := changes.recordAnnotationsChange(ResourceChangeKindKey, id, ek.Namespace, ek.Annotations, remainingAnnotations); err != nil {
+		if err := changes.recordAnnotationsChange(
+			ResourceChangeKindKey,
+			id,
+			ek.Namespace,
+			ek.Annotations,
+			remainingAnnotations,
+		); err != nil {
 			return err
 		}
 
 		ek.Annotations = remainingAnnotations
 		ek.UpdatedAt = now
 		result = &ek
+		
 		return nil
 	})
 
