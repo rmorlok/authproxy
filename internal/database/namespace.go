@@ -957,7 +957,13 @@ func (s *service) DeleteNamespaceLabels(ctx context.Context, path string, keys [
 
 		// Descendants carry this namespace's labels forward, so record the
 		// change for the label propagation subscriber.
-		if err := changes.recordLabelsChange(ResourceChangeKindNamespace, apid.Nil, path, ns.Labels, remainingLabels); err != nil {
+		if err := changes.recordLabelsChange(
+			ResourceChangeKindNamespace,
+			apid.Nil,
+			path,
+			ns.Labels,
+			remainingLabels,
+		); err != nil {
 			return err
 		}
 
@@ -975,7 +981,11 @@ func (s *service) DeleteNamespaceLabels(ctx context.Context, path string, keys [
 }
 
 // UpdateNamespaceAnnotations replaces all annotations on a namespace within a single transaction.
-func (s *service) UpdateNamespaceAnnotations(ctx context.Context, path string, annotations map[string]string) (*Namespace, error) {
+func (s *service) UpdateNamespaceAnnotations(
+	ctx context.Context,
+	path string,
+	annotations map[string]string,
+) (*Namespace, error) {
 	if path == "" {
 		return nil, errors.New("namespace path is required")
 	}
@@ -994,7 +1004,16 @@ func (s *service) UpdateNamespaceAnnotations(ctx context.Context, path string, a
 			return err
 		}
 
-		now, err := s.updateAnnotationsInTableTx(ctx, tx, NamespacesTable, sq.Eq{"path": path, "deleted_at": nil}, Annotations(annotations))
+		now, err := s.updateAnnotationsInTableTx(
+			ctx,
+			tx,
+			NamespacesTable,
+			sq.Eq{
+				"path":       path,
+				"deleted_at": nil,
+			},
+			Annotations(annotations),
+		)
 		if err != nil {
 			return err
 		}
@@ -1013,7 +1032,11 @@ func (s *service) UpdateNamespaceAnnotations(ctx context.Context, path string, a
 }
 
 // PutNamespaceAnnotations adds or updates the specified annotations on a namespace within a single transaction.
-func (s *service) PutNamespaceAnnotations(ctx context.Context, path string, annotations map[string]string) (*Namespace, error) {
+func (s *service) PutNamespaceAnnotations(
+	ctx context.Context,
+	path string,
+	annotations map[string]string,
+) (*Namespace, error) {
 	if path == "" {
 		return nil, errors.New("namespace path is required")
 	}
@@ -1034,7 +1057,16 @@ func (s *service) PutNamespaceAnnotations(ctx context.Context, path string, anno
 			return err
 		}
 
-		mergedAnnotations, now, err := s.putAnnotationsInTableTx(ctx, tx, NamespacesTable, sq.Eq{"path": path, "deleted_at": nil}, annotations)
+		mergedAnnotations, now, err := s.putAnnotationsInTableTx(
+			ctx,
+			tx,
+			NamespacesTable,
+			sq.Eq{
+				"path":       path,
+				"deleted_at": nil,
+			},
+			annotations,
+		)
 		if err != nil {
 			return err
 		}
@@ -1053,7 +1085,11 @@ func (s *service) PutNamespaceAnnotations(ctx context.Context, path string, anno
 }
 
 // DeleteNamespaceAnnotations removes the specified annotation keys from a namespace within a single transaction.
-func (s *service) DeleteNamespaceAnnotations(ctx context.Context, path string, keys []string) (*Namespace, error) {
+func (s *service) DeleteNamespaceAnnotations(
+	ctx context.Context,
+	path string,
+	keys []string,
+) (*Namespace, error) {
 	if path == "" {
 		return nil, errors.New("namespace path is required")
 	}
@@ -1070,7 +1106,16 @@ func (s *service) DeleteNamespaceAnnotations(ctx context.Context, path string, k
 			return err
 		}
 
-		remainingAnnotations, now, err := s.deleteAnnotationsInTableTx(ctx, tx, NamespacesTable, sq.Eq{"path": path, "deleted_at": nil}, keys)
+		remainingAnnotations, now, err := s.deleteAnnotationsInTableTx(
+			ctx,
+			tx,
+			NamespacesTable,
+			sq.Eq{
+				"path":       path,
+				"deleted_at": nil,
+			},
+			keys,
+		)
 		if err != nil {
 			return err
 		}
@@ -1106,7 +1151,11 @@ type NamespaceTargetDataEncryptionKeyUpdate struct {
 
 func (s *service) EnumerateNamespaceEncryptionTargets(
 	ctx context.Context,
-	callback func(targets []NamespaceEncryptionTarget, lastPage bool) (updates []NamespaceTargetDataEncryptionKeyUpdate, keepGoing pagination.KeepGoing, err error),
+	callback func(targets []NamespaceEncryptionTarget, lastPage bool) (
+		updates []NamespaceTargetDataEncryptionKeyUpdate,
+		keepGoing pagination.KeepGoing,
+		err error,
+	),
 ) error {
 	const pageSize = 100
 	var lastDepth uint64
