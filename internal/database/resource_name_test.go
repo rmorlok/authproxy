@@ -518,7 +518,9 @@ func TestResourceNameMigrationBackfillsExistingRows(t *testing.T) {
 	require.Equal(t, "key_global", globalKeyName)
 
 	// The partial uniqueness indexes introduced by the migration must not let
-	// a populated soft-deleted row reserve its backfilled name forever.
+	// a populated soft-deleted row reserve its backfilled name forever. Writes
+	// record resource changes, so migrate up to the outbox first.
+	migrateDatabaseToLatest(t, service)
 	replacementID := apid.New(apid.PrefixActor)
 	require.NoError(t, db.CreateActor(ctx, &Actor{
 		Id:         replacementID,

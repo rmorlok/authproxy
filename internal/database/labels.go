@@ -395,9 +395,10 @@ func InjectSelfImplicitLabels(
 // and write so a concurrent label mutation cannot be lost; SQLite serializes
 // the write transaction itself.
 //
-// changeKind names the resource change to record when the rename changes the
-// row's effective labels. Pass ResourceChangeKindUntracked for resources no
-// subscriber watches; nothing is recorded for them.
+// changeKind is the renamed resource's kind. A rename that changes the name
+// records a spec and labels change, since the name is part of the resource's
+// definition and is carried in an implicit label; renaming a resource to its
+// current name records nothing.
 func (s *service) updateResourceNameAndSelfLabels(
 	ctx context.Context,
 	table string,
@@ -448,7 +449,15 @@ func (s *service) updateResourceNameAndSelfLabels(
 
 		// The name is carried in an implicit label, so a real rename changes the
 		// effective labels; renaming to the current name changes nothing.
-		return changes.recordLabelsChange(changeKind, id, namespacePath, previous, labels)
+		if labelsEqual(previous, labels) {
+			return nil
+		}
+		return changes.recordChange(
+			changeKind,
+			id,
+			namespacePath,
+			ResourceChangeAspectSpec|ResourceChangeAspectLabels,
+		)
 	})
 }
 

@@ -258,7 +258,7 @@ func (s *service) CreateKey(ctx context.Context, ek *Key) error {
 		return err
 	}
 
-	return s.transaction(ctx, func(tx *sql.Tx) error {
+	return s.transactionWithResourceChanges(ctx, func(tx *sql.Tx, changes *resourceChangeRecorder) error {
 		nsLabels, err := s.fetchLabelsForCarryForward(ctx, tx, NamespacesTable, sq.Eq{
 			"path":       ek.Namespace,
 			"deleted_at": nil,
@@ -295,13 +295,25 @@ func (s *service) CreateKey(ctx context.Context, ek *Key) error {
 			return errors.New("failed to create key; no rows inserted")
 		}
 
-		return nil
+		// A new resource is created with its first effective labels.
+		return changes.recordChange(
+			ResourceChangeKindKey,
+			ek.Id,
+			ek.Namespace,
+			ResourceChangeAspectCreated|ResourceChangeAspectLabels,
+		)
 	})
 }
 
+// UpdateKey sets the given columns on a live key. Replacing the key's provider
+// data records a spec change. An update that sets encrypted_at is the
+// re-encryption task rewriting the same data under a new data encryption key;
+// like other re-encryption writes it is storage bookkeeping, not a change to
+// the key, so it records nothing. It returns ErrNotFound when no live key has
+// id.
 func (s *service) UpdateKey(ctx context.Context, id apid.ID, updates map[string]interface{}) (*Key, error) {
-	now := apctx.GetClock(ctx).Now()
-	updates["updated_at"] = now
+	_, reencrypting := updates["encrypted_at"]
+	updates["updated_at"] = apctx.GetClock(ctx).Now()
 
 	q := s.sq.
 		Update(KeysTable).
@@ -311,18 +323,37 @@ func (s *service) UpdateKey(ctx context.Context, id apid.ID, updates map[string]
 		q = q.Set(k, v)
 	}
 
-	dbResult, err := q.RunWith(s.db).Exec()
-	if err != nil {
-		return nil, wrapDatabaseMutationError("failed to update key", err)
-	}
+	err := s.transactionWithResourceChanges(ctx, func(tx *sql.Tx, changes *resourceChangeRecorder) error {
+		if reencrypting {
+			result, err := q.RunWith(tx).ExecContext(ctx)
+			if err != nil {
+				return wrapDatabaseMutationError("failed to update key", err)
+			}
+			affected, err := result.RowsAffected()
+			if err != nil {
+				return fmt.Errorf("failed to update key: %w", err)
+			}
+			if affected == 0 {
+				return ErrNotFound
+			}
+			return nil
+		}
 
-	affected, err := dbResult.RowsAffected()
+		updated, err := changes.updateOneAndRecord(q, resourceChangeTarget{
+			Kind:       ResourceChangeKindKey,
+			ResourceId: id,
+			Aspects:    ResourceChangeAspectSpec,
+		})
+		if err != nil {
+			return wrapDatabaseMutationError("failed to update key", err)
+		}
+		if !updated {
+			return ErrNotFound
+		}
+		return nil
+	})
 	if err != nil {
-		return nil, fmt.Errorf("failed to update key: %w", err)
-	}
-
-	if affected == 0 {
-		return nil, ErrNotFound
+		return nil, err
 	}
 
 	return s.GetKey(ctx, id)
@@ -349,7 +380,7 @@ func (s *service) UpdateKeyName(
 		KeysTable,
 		id,
 		name,
-		ResourceChangeKindUntracked,
+		ResourceChangeKindKey,
 	); err != nil {
 		return nil, err
 	}
@@ -363,24 +394,28 @@ func (s *service) DeleteKey(ctx context.Context, id apid.ID) error {
 	}
 
 	now := apctx.GetClock(ctx).Now()
-	dbResult, err := s.sq.
-		Update(KeysTable).
-		Set("updated_at", now).
-		Set("deleted_at", now).
-		Where(sq.Eq{"id": id, "deleted_at": nil}).
-		RunWith(s.db).
-		Exec()
+	err := s.transactionWithResourceChanges(ctx, func(tx *sql.Tx, changes *resourceChangeRecorder) error {
+		deleted, err := changes.updateOneAndRecord(
+			s.sq.Update(KeysTable).
+				Set("updated_at", now).
+				Set("deleted_at", now).
+				Where(sq.Eq{"id": id, "deleted_at": nil}),
+			resourceChangeTarget{
+				Kind:       ResourceChangeKindKey,
+				ResourceId: id,
+				Aspects:    ResourceChangeAspectDeleted,
+			},
+		)
+		if err != nil {
+			return fmt.Errorf("failed to soft delete key: %w", err)
+		}
+		if !deleted {
+			return ErrNotFound
+		}
+		return nil
+	})
 	if err != nil {
-		return fmt.Errorf("failed to soft delete key: %w", err)
-	}
-
-	affected, err := dbResult.RowsAffected()
-	if err != nil {
-		return fmt.Errorf("failed to soft delete key: %w", err)
-	}
-
-	if affected == 0 {
-		return ErrNotFound
+		return err
 	}
 
 	if err := s.deleteDataEncryptionKeysForKey(ctx, id, now); err != nil {
@@ -408,33 +443,23 @@ func (s *service) deleteDataEncryptionKeysForKey(ctx context.Context, keyId apid
 	return nil
 }
 
+// SetKeyState sets a live key's state and records a state change only when the
+// state actually changed. Setting the current state again still refreshes
+// updated_at but records nothing. It returns ErrNotFound when no live key has
+// id.
 func (s *service) SetKeyState(ctx context.Context, id apid.ID, state KeyState) error {
 	if !IsValidKeyState(state) {
 		return errors.New("invalid key state")
 	}
 
-	now := apctx.GetClock(ctx).Now()
-	dbResult, err := s.sq.
-		Update(KeysTable).
-		Set("updated_at", now).
-		Set("state", state).
-		Where(sq.Eq{"id": id, "deleted_at": nil}).
-		RunWith(s.db).
-		Exec()
-	if err != nil {
-		return fmt.Errorf("failed to set key state: %w", err)
-	}
-
-	affected, err := dbResult.RowsAffected()
-	if err != nil {
-		return fmt.Errorf("failed to set key state: %w", err)
-	}
-
-	if affected == 0 {
-		return ErrNotFound
-	}
-
-	return nil
+	return s.setStateAndRecord(
+		ctx,
+		KeysTable,
+		sq.Eq{"id": id, "deleted_at": nil},
+		"state",
+		state,
+		resourceChangeTarget{Kind: ResourceChangeKindKey, ResourceId: id},
+	)
 }
 
 // UpdateKeyLabels replaces all labels on an encryption key within a single transaction.
@@ -455,7 +480,7 @@ func (s *service) UpdateKeyLabels(
 
 	var result *Key
 
-	err := s.transaction(ctx, func(tx *sql.Tx) error {
+	err := s.transactionWithResourceChanges(ctx, func(tx *sql.Tx, changes *resourceChangeRecorder) error {
 		// Verify the key exists
 		var ek Key
 		err := s.sq.
@@ -484,6 +509,10 @@ func (s *service) UpdateKeyLabels(
 			Labels(labels),
 		)
 		if err != nil {
+			return err
+		}
+
+		if err := changes.recordLabelsChange(ResourceChangeKindKey, id, ek.Namespace, ek.Labels, merged); err != nil {
 			return err
 		}
 
@@ -516,7 +545,7 @@ func (s *service) PutKeyLabels(ctx context.Context, id apid.ID, labels map[strin
 
 	var result *Key
 
-	err := s.transaction(ctx, func(tx *sql.Tx) error {
+	err := s.transactionWithResourceChanges(ctx, func(tx *sql.Tx, changes *resourceChangeRecorder) error {
 		var ek Key
 		err := s.sq.
 			Select(ek.cols()...).
@@ -544,6 +573,10 @@ func (s *service) PutKeyLabels(ctx context.Context, id apid.ID, labels map[strin
 			labels,
 		)
 		if err != nil {
+			return err
+		}
+
+		if err := changes.recordLabelsChange(ResourceChangeKindKey, id, ek.Namespace, ek.Labels, mergedLabels); err != nil {
 			return err
 		}
 
@@ -576,7 +609,7 @@ func (s *service) DeleteKeyLabels(ctx context.Context, id apid.ID, keys []string
 
 	var result *Key
 
-	err := s.transaction(ctx, func(tx *sql.Tx) error {
+	err := s.transactionWithResourceChanges(ctx, func(tx *sql.Tx, changes *resourceChangeRecorder) error {
 		var ek Key
 		err := s.sq.
 			Select(ek.cols()...).
@@ -607,6 +640,10 @@ func (s *service) DeleteKeyLabels(ctx context.Context, id apid.ID, keys []string
 			return err
 		}
 
+		if err := changes.recordLabelsChange(ResourceChangeKindKey, id, ek.Namespace, ek.Labels, remainingLabels); err != nil {
+			return err
+		}
+
 		ek.Labels = remainingLabels
 		ek.UpdatedAt = now
 		result = &ek
@@ -634,12 +671,13 @@ func (s *service) UpdateKeyAnnotations(ctx context.Context, id apid.ID, annotati
 
 	var result *Key
 
-	err := s.transaction(ctx, func(tx *sql.Tx) error {
+	err := s.transactionWithResourceChanges(ctx, func(tx *sql.Tx, changes *resourceChangeRecorder) error {
 		var ek Key
 		err := s.sq.
 			Select(ek.cols()...).
 			From(KeysTable).
 			Where(sq.Eq{"id": id, "deleted_at": nil}).
+			Suffix(s.rowWriteLock()).
 			RunWith(tx).QueryRow().
 			Scan(ek.fields()...)
 		if err != nil {
@@ -651,6 +689,10 @@ func (s *service) UpdateKeyAnnotations(ctx context.Context, id apid.ID, annotati
 
 		now, err := s.updateAnnotationsInTableTx(ctx, tx, KeysTable, sq.Eq{"id": id, "deleted_at": nil}, Annotations(annotations))
 		if err != nil {
+			return err
+		}
+
+		if err := changes.recordAnnotationsChange(ResourceChangeKindKey, id, ek.Namespace, ek.Annotations, annotations); err != nil {
 			return err
 		}
 
@@ -683,12 +725,13 @@ func (s *service) PutKeyAnnotations(ctx context.Context, id apid.ID, annotations
 
 	var result *Key
 
-	err := s.transaction(ctx, func(tx *sql.Tx) error {
+	err := s.transactionWithResourceChanges(ctx, func(tx *sql.Tx, changes *resourceChangeRecorder) error {
 		var ek Key
 		err := s.sq.
 			Select(ek.cols()...).
 			From(KeysTable).
 			Where(sq.Eq{"id": id, "deleted_at": nil}).
+			Suffix(s.rowWriteLock()).
 			RunWith(tx).QueryRow().
 			Scan(ek.fields()...)
 		if err != nil {
@@ -709,6 +752,10 @@ func (s *service) PutKeyAnnotations(ctx context.Context, id apid.ID, annotations
 			annotations,
 		)
 		if err != nil {
+			return err
+		}
+
+		if err := changes.recordAnnotationsChange(ResourceChangeKindKey, id, ek.Namespace, ek.Annotations, mergedAnnotations); err != nil {
 			return err
 		}
 
@@ -737,12 +784,13 @@ func (s *service) DeleteKeyAnnotations(ctx context.Context, id apid.ID, keys []s
 
 	var result *Key
 
-	err := s.transaction(ctx, func(tx *sql.Tx) error {
+	err := s.transactionWithResourceChanges(ctx, func(tx *sql.Tx, changes *resourceChangeRecorder) error {
 		var ek Key
 		err := s.sq.
 			Select(ek.cols()...).
 			From(KeysTable).
 			Where(sq.Eq{"id": id, "deleted_at": nil}).
+			Suffix(s.rowWriteLock()).
 			RunWith(tx).QueryRow().
 			Scan(ek.fields()...)
 		if err != nil {
@@ -763,6 +811,10 @@ func (s *service) DeleteKeyAnnotations(ctx context.Context, id apid.ID, keys []s
 			keys,
 		)
 		if err != nil {
+			return err
+		}
+
+		if err := changes.recordAnnotationsChange(ResourceChangeKindKey, id, ek.Namespace, ek.Annotations, remainingAnnotations); err != nil {
 			return err
 		}
 
@@ -1128,23 +1180,29 @@ func (s *service) DeleteUnusedKey(ctx context.Context, id apid.ID) error {
 		return ErrProtected
 	}
 	now := apctx.GetClock(ctx).Now()
-	result, err := s.sq.Update(KeysTable).
-		Set("updated_at", now).
-		Set("deleted_at", now).
-		Where(sq.Eq{"id": id, "deleted_at": nil}).
-		Where(sq.Expr("NOT EXISTS (SELECT 1 FROM namespaces WHERE key_id = ?)", id)).
-		Where(sq.Expr("NOT EXISTS (SELECT 1 FROM data_encryption_keys WHERE key_id = ?)", id)).
-		RunWith(s.db).ExecContext(ctx)
+	var deleted bool
+	err := s.transactionWithResourceChanges(ctx, func(tx *sql.Tx, changes *resourceChangeRecorder) error {
+		var err error
+		deleted, err = changes.updateOneAndRecord(
+			s.sq.Update(KeysTable).
+				Set("updated_at", now).
+				Set("deleted_at", now).
+				Where(sq.Eq{"id": id, "deleted_at": nil}).
+				Where(sq.Expr("NOT EXISTS (SELECT 1 FROM namespaces WHERE key_id = ?)", id)).
+				Where(sq.Expr("NOT EXISTS (SELECT 1 FROM data_encryption_keys WHERE key_id = ?)", id)),
+			resourceChangeTarget{
+				Kind:       ResourceChangeKindKey,
+				ResourceId: id,
+				Aspects:    ResourceChangeAspectDeleted,
+			},
+		)
+		return err
+	})
 	if err != nil {
 		return err
 	}
 
-	count, err := result.RowsAffected()
-	if err != nil {
-		return err
-	}
-
-	if count == 1 {
+	if deleted {
 		return nil
 	}
 

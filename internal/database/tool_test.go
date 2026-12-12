@@ -549,7 +549,19 @@ func TestToolMetadataRepairLockOrder(t *testing.T) {
 	require.NoError(t, s.lockToolForWrite(ctx, repairTx, tool.Id))
 	repaired := tool.Labels.Copy()
 	repaired["repaired"] = "yes"
-	changed, err := s.writeRecomputedLabels(ctx, repairTx, ToolsTable, sq.Eq{"id": tool.Id}, tool.Labels, repaired)
+	// The repair records its labels change in the same transaction.
+	changes := &resourceChangeRecorder{s: s, ctx: ctx, tx: repairTx}
+	changed, err := s.writeRecomputedLabels(
+		ctx,
+		changes,
+		ToolsTable,
+		sq.Eq{"id": tool.Id},
+		ResourceChangeKindTool,
+		tool.Id,
+		tool.Namespace,
+		tool.Labels,
+		repaired,
+	)
 	require.NoError(t, err, "repair must finish while the parent lock is still held")
 	require.True(t, changed)
 	require.NoError(t, repairTx.Commit())

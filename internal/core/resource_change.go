@@ -33,16 +33,21 @@ type ChangeAspects = database.ResourceChangeAspects
 // Resource kinds and change aspects, re-exported from the database layer so
 // core code reads in its own vocabulary.
 const (
+	ResourceKindActor      = database.ResourceChangeKindActor
 	ResourceKindConnection = database.ResourceChangeKindConnection
 	ResourceKindConnector  = database.ResourceChangeKindConnector
+	ResourceKindKey        = database.ResourceChangeKindKey
 	ResourceKindNamespace  = database.ResourceChangeKindNamespace
+	ResourceKindRateLimit  = database.ResourceChangeKindRateLimit
+	ResourceKindTool       = database.ResourceChangeKindTool
 	ResourceKindToolSet    = database.ResourceChangeKindToolSet
 
-	AspectCreated = database.ResourceChangeAspectCreated
-	AspectState   = database.ResourceChangeAspectState
-	AspectLabels  = database.ResourceChangeAspectLabels
-	AspectSpec    = database.ResourceChangeAspectSpec
-	AspectDeleted = database.ResourceChangeAspectDeleted
+	AspectCreated     = database.ResourceChangeAspectCreated
+	AspectState       = database.ResourceChangeAspectState
+	AspectLabels      = database.ResourceChangeAspectLabels
+	AspectSpec        = database.ResourceChangeAspectSpec
+	AspectDeleted     = database.ResourceChangeAspectDeleted
+	AspectAnnotations = database.ResourceChangeAspectAnnotations
 )
 
 // ChangeSubscriber is a resource or feature that keeps derived state in step
@@ -241,7 +246,7 @@ func (r *changeRegistry) changeHandler(sub ChangeSubscriber) asynq.HandlerFunc {
 			return fmt.Errorf("%s: invalid resource change payload: %v: %w", t.Type(), err, asynq.SkipRetry)
 		}
 		c := payload.ResourceChange
-		if c.Kind == database.ResourceChangeKindUntracked {
+		if c.Kind == "" {
 			return fmt.Errorf("%s: resource change has no kind: %w", t.Type(), asynq.SkipRetry)
 		}
 

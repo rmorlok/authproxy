@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"maps"
 	"time"
 
 	sq "github.com/Masterminds/squirrel"
@@ -94,10 +95,11 @@ func (c *Connector) Validate() error {
 // ensureConnectorForDefinition creates the logical connector row for cv, or
 // updates an existing one's labels and annotations from cv, inside tx. It fills
 // cv's logical fields (name, labels, annotations and timestamps) from the stored
-// row. When an update changes the connector's effective labels it records a
-// connector labels change through changes, because connections carry those
-// labels forward. A new connector records nothing: no connection can point at
-// it yet.
+// row. It records one connector change through changes: created and labels
+// for a new connector, or spec for an existing one, since a new definition is
+// being written, plus labels and annotations when the update changed them.
+// Connections carry the connector's labels forward, so a labels change is how
+// they learn of it.
 func (s *service) ensureConnectorForDefinition(
 	ctx context.Context,
 	tx *sql.Tx,
@@ -147,12 +149,18 @@ func (s *service) ensureConnectorForDefinition(
 		if err != nil {
 			return err
 		}
-		if err := changes.recordLabelsChange(
+		aspects := ResourceChangeAspectSpec
+		if !labelsEqual(existing.Labels, labels) {
+			aspects |= ResourceChangeAspectLabels
+		}
+		if !maps.Equal(existing.Annotations, annotations) {
+			aspects |= ResourceChangeAspectAnnotations
+		}
+		if err := changes.recordChange(
 			ResourceChangeKindConnector,
 			existing.Id,
 			existing.Namespace,
-			existing.Labels,
-			labels,
+			aspects,
 		); err != nil {
 			return err
 		}
@@ -204,6 +212,14 @@ func (s *service) ensureConnectorForDefinition(
 		ExecContext(ctx)
 	if err != nil {
 		return wrapDatabaseMutationError("failed to create connector", err)
+	}
+	if err := changes.recordChange(
+		ResourceChangeKindConnector,
+		connector.Id,
+		connector.Namespace,
+		ResourceChangeAspectCreated|ResourceChangeAspectLabels,
+	); err != nil {
+		return err
 	}
 	cv.Name = connector.Name
 	cv.Labels = connector.Labels
@@ -325,12 +341,13 @@ func (s *service) UpdateConnectorAnnotations(
 	}
 
 	var result *Connector
-	err := s.transaction(ctx, func(tx *sql.Tx) error {
+	err := s.transactionWithResourceChanges(ctx, func(tx *sql.Tx, changes *resourceChangeRecorder) error {
 		var connector Connector
 		err := s.sq.
 			Select(connector.cols()...).
 			From(ConnectorsTable).
 			Where(sq.Eq{"id": id, "deleted_at": nil}).
+			Suffix(s.rowWriteLock()).
 			RunWith(tx).
 			QueryRowContext(ctx).
 			Scan(connector.fields()...)
@@ -349,6 +366,10 @@ func (s *service) UpdateConnectorAnnotations(
 			annotations,
 		)
 		if err != nil {
+			return err
+		}
+
+		if err := changes.recordAnnotationsChange(ResourceChangeKindConnector, id, connector.Namespace, connector.Annotations, annotations); err != nil {
 			return err
 		}
 

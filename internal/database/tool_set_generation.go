@@ -160,34 +160,33 @@ func validateToolSetGenerationRevision(revision uint64) error {
 // parent before reading any generations. This serializes allocation, draft edits,
 // publication, and parent deletion on PostgreSQL and SQLite without a deferred
 // SQLite read transaction needing to upgrade its snapshot to a write lock.
-// The caller owns the transaction and must commit or roll it back.
+// The caller owns the transaction and must commit or roll it back. It returns
+// the ToolSet's namespace, so callers can record the ToolSet's change.
 func (s *service) lockToolSetForGenerationWrite(
 	ctx context.Context,
 	tx *sql.Tx,
 	id apid.ID,
-) error {
-	result, err := s.sq.
+) (string, error) {
+	var namespace string
+	err := s.sq.
 		Update(ToolSetsTable).
 		Set("id", id).
 		Where(sq.Eq{
 			"id":         id,
 			"deleted_at": nil,
 		}).
+		Suffix("RETURNING namespace").
 		RunWith(tx).
-		ExecContext(ctx)
+		QueryRowContext(ctx).
+		Scan(&namespace)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", ErrNotFound
+	}
 	if err != nil {
-		return err
+		return "", err
 	}
 
-	count, err := result.RowsAffected()
-	if err != nil {
-		return err
-	}
-	if count == 0 {
-		return ErrNotFound
-	}
-
-	return nil
+	return namespace, nil
 }
 
 // CreateToolSetGeneration creates a revision-one draft under a live ToolSet.
@@ -220,7 +219,9 @@ func (s *service) CreateToolSetGeneration(
 	}
 	defer tx.Rollback()
 
-	if err := s.lockToolSetForGenerationWrite(ctx, tx, id); err != nil {
+	changes := s.resourceChangeRecorderForTx(ctx, tx)
+	toolSetNamespace, err := s.lockToolSetForGenerationWrite(ctx, tx, id)
+	if err != nil {
 		return nil, err
 	}
 
@@ -250,9 +251,15 @@ func (s *service) CreateToolSetGeneration(
 		return nil, wrapDatabaseMutationError("failed to create toolset generation", err)
 	}
 
+	// A new draft generation is a change to the ToolSet's definition.
+	if err := changes.recordChange(ResourceChangeKindToolSet, id, toolSetNamespace, ResourceChangeAspectSpec); err != nil {
+		return nil, err
+	}
+
 	if err := tx.Commit(); err != nil {
 		return nil, wrapDatabaseMutationError("failed to commit toolset generation", err)
 	}
+	changes.committed()
 
 	return &result, nil
 }
@@ -349,7 +356,9 @@ func (s *service) UpdateToolSetGenerationDraft(
 	}
 	defer tx.Rollback()
 
-	if err := s.lockToolSetForGenerationWrite(ctx, tx, id); err != nil {
+	changes := s.resourceChangeRecorderForTx(ctx, tx)
+	toolSetNamespace, err := s.lockToolSetForGenerationWrite(ctx, tx, id)
+	if err != nil {
 		return nil, err
 	}
 	current, err := s.getToolSetGeneration(ctx, tx, sq.Eq{
@@ -392,9 +401,15 @@ func (s *service) UpdateToolSetGenerationDraft(
 		return nil, fmt.Errorf("failed to update toolset draft: %w", err)
 	}
 
+	// Every accepted draft edit is a change to the ToolSet's definition.
+	if err := changes.recordChange(ResourceChangeKindToolSet, id, toolSetNamespace, ResourceChangeAspectSpec); err != nil {
+		return nil, err
+	}
+
 	if err := tx.Commit(); err != nil {
 		return nil, fmt.Errorf("failed to commit toolset draft: %w", err)
 	}
+	changes.committed()
 
 	return &result, nil
 }
@@ -424,13 +439,15 @@ func (s *service) PublishToolSetGeneration(
 	}
 	defer tx.Rollback()
 
-	if err := s.lockToolSetForGenerationWrite(ctx, tx, id); err != nil {
+	changes := s.resourceChangeRecorderForTx(ctx, tx)
+	toolSetNamespace, err := s.lockToolSetForGenerationWrite(ctx, tx, id)
+	if err != nil {
 		return nil, err
 	}
 
 	current, err := s.getToolSetGeneration(ctx, tx, sq.Eq{
 		"g.tool_set_id": id,
-		"g.generation": generation,
+		"g.generation":  generation,
 	})
 	if err != nil {
 		return nil, err
@@ -479,9 +496,16 @@ func (s *service) PublishToolSetGeneration(
 	if err != nil {
 		return nil, fmt.Errorf("failed to publish toolset generation: %w", err)
 	}
-	
+
+	// Publishing changes which generation is primary, as a connector
+	// generation's state change does for its connector.
+	if err := changes.recordChange(ResourceChangeKindToolSet, id, toolSetNamespace, ResourceChangeAspectState); err != nil {
+		return nil, err
+	}
+
 	if err := tx.Commit(); err != nil {
 		return nil, fmt.Errorf("failed to commit toolset publication: %w", err)
 	}
+	changes.committed()
 	return &result, nil
 }

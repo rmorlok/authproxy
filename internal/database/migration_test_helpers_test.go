@@ -9,7 +9,27 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+// migrateDatabaseToVersion migrates service's database up or down to version.
 func migrateDatabaseToVersion(t *testing.T, service *service, version uint) {
+	t.Helper()
+	migrateDatabase(t, service, func(migrator *migrate.Migrate) error {
+		return migrator.Migrate(version)
+	})
+}
+
+// migrateDatabaseToLatest migrates service's database up to the newest
+// version. Migration tests that step through older versions call it before
+// writing through the service, because writes record resource changes in the
+// resource_changes outbox, which older versions don't have.
+func migrateDatabaseToLatest(t *testing.T, service *service) {
+	t.Helper()
+	migrateDatabase(t, service, func(migrator *migrate.Migrate) error {
+		return migrator.Up()
+	})
+}
+
+// migrateDatabase runs step with a migrator for service's database.
+func migrateDatabase(t *testing.T, service *service, step func(*migrate.Migrate) error) {
 	t.Helper()
 
 	source, err := iofs.New(
@@ -26,5 +46,5 @@ func migrateDatabaseToVersion(t *testing.T, service *service, version uint) {
 		require.NoError(t, databaseErr)
 	}()
 
-	require.NoError(t, migrator.Migrate(version))
+	require.NoError(t, step(migrator))
 }

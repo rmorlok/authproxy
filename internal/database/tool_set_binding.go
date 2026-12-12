@@ -425,6 +425,7 @@ func (s *service) DeleteToolSetBinding(
 		return err
 	}
 	defer tx.Rollback()
+	changes := s.resourceChangeRecorderForTx(ctx, tx)
 
 	revision, selected, live, err := s.lockToolSetBindingMembership(ctx, tx, identity.ToolSetId, identity.ConnectionId)
 	if err != nil {
@@ -473,13 +474,16 @@ func (s *service) DeleteToolSetBinding(
 		return ErrToolSetBindingEpochConflict
 	}
 
-	_, err = s.sq.
-		Update(ToolsTable).
-		Set("deleted_at", now).
-		Set("updated_at", now).
-		Where(sq.Eq{"binding_id": id, "deleted_at": nil}).
-		RunWith(tx).
-		ExecContext(ctx)
+	// Each retired Tool is a resource of its own, so each records its deletion.
+	_, err = changes.updateAndRecordEach(
+		s.sq.
+			Update(ToolsTable).
+			Set("deleted_at", now).
+			Set("updated_at", now).
+			Where(sq.Eq{"binding_id": id, "deleted_at": nil}),
+		ResourceChangeKindTool,
+		ResourceChangeAspectDeleted,
+	)
 	if err != nil {
 		return fmt.Errorf("failed to retire toolset binding inventory: %w", err)
 	}
@@ -487,6 +491,7 @@ func (s *service) DeleteToolSetBinding(
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("failed to commit toolset binding removal: %w", err)
 	}
+	changes.committed()
 
 	return nil
 }

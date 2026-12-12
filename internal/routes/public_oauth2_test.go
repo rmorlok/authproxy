@@ -2,6 +2,7 @@ package routes
 
 import (
 	"context"
+	"github.com/redis/go-redis/v9"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -60,6 +61,9 @@ func setupPublicOauth2Test(t *testing.T) (*gin.Engine, *auth2.AuthTestUtil, *stu
 	ctrl := gomock.NewController(t)
 	ac := asynqmock.NewMockClient(ctrl)
 	rs := rmock.NewMockClient(ctrl)
+	// Connection writes record resource changes, whose commits wake the relay.
+	rs.EXPECT().Publish(gomock.Any(), core.ResourceChangeWakeChannel, gomock.Any()).
+		Return(redis.NewIntResult(0, nil)).AnyTimes()
 	c := core.NewCoreService(cfg, db, e, rs, h, ac, test_utils.NewTestLogger())
 	require.NoError(t, c.Migrate(context.Background()))
 

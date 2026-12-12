@@ -319,6 +319,8 @@ func TestConnectorMigrationBackfillsDeterministically(t *testing.T) {
 	// A connector that was already soft-deleted before the table split must
 	// release its backfilled name after the upgrade. Reusing the name creates a
 	// new logical connector without reviving or rewriting the old generations.
+	// Writes record resource changes, so migrate up to the outbox first.
+	migrateDatabaseToLatest(t, service)
 	replacementID := apid.New(apid.PrefixConnector)
 	require.NoError(t, db.UpsertConnectorGeneration(
 		context.Background(),

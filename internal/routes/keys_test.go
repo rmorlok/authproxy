@@ -101,6 +101,9 @@ func TestKeys(t *testing.T) {
 
 		// Allow fire-and-forget calls from EnqueueForceSyncKeysToDatabase
 		rs.EXPECT().Del(gomock.Any(), gomock.Any()).Return(redis.NewIntCmd(context.Background())).AnyTimes()
+		// Key writes record resource changes, whose commits wake the relay.
+		rs.EXPECT().Publish(gomock.Any(), core.ResourceChangeWakeChannel, gomock.Any()).
+			Return(redis.NewIntResult(0, nil)).AnyTimes()
 		ac.EXPECT().EnqueueContext(gomock.Any(), gomock.Any()).Return(nil, nil).AnyTimes()
 
 		c := core.NewCoreService(cfg, db, e, rs, h, ac, test_utils.NewTestLogger())
@@ -110,13 +113,13 @@ func TestKeys(t *testing.T) {
 		ekr.Register(r)
 
 		return &TestSetup{
-				Gin:      r,
-				Cfg:      cfg,
-				AuthUtil: authUtil,
-				Db:       db,
-			}, func() {
-				ctrl.Finish()
-			}
+			Gin:      r,
+			Cfg:      cfg,
+			AuthUtil: authUtil,
+			Db:       db,
+		}, func() {
+			ctrl.Finish()
+		}
 	}
 
 	// Helper to create an key via the API and return its ID

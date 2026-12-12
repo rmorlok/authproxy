@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"maps"
 	"math"
 	"slices"
 	"strings"
@@ -351,6 +352,7 @@ func (s *service) commitExplicitToolSetInventory(
 		return nil, err
 	}
 	defer tx.Rollback()
+	changes := s.resourceChangeRecorderForTx(ctx, tx)
 
 	selectorRevision, selected, live, err := s.lockToolSetBindingMembership(
 		ctx,
@@ -479,6 +481,10 @@ func (s *service) commitExplicitToolSetInventory(
 		}
 	}
 
+	if err := recordToolSetInventoryChanges(changes, existing, tools); err != nil {
+		return nil, err
+	}
+
 	var result ToolSetBinding
 	err = s.sq.
 		Update(ToolSetBindingsTable).
@@ -508,6 +514,58 @@ func (s *service) commitExplicitToolSetInventory(
 	if err := tx.Commit(); err != nil {
 		return nil, wrapDatabaseMutationError("failed to commit toolset inventory", err)
 	}
+	changes.committed()
 
 	return &result, nil
+}
+
+// recordToolSetInventoryChanges records the net change to each Tool an
+// inventory replacement touched. existing is the binding's Tools before the
+// replacement, keyed by source key and including tombstones; installed is the
+// new complete inventory. The replacement retires every live Tool before
+// rewriting the inventory, but only the net effect is recorded: each installed
+// Tool is created, restored or updated (see toolChangeAspects), and each
+// previously live Tool absent from the new inventory is deleted.
+func recordToolSetInventoryChanges(
+	changes *resourceChangeRecorder,
+	existing map[string]Tool,
+	installed []Tool,
+) error {
+	kept := make(map[string]bool, len(installed))
+	for i := range installed {
+		tool := &installed[i]
+		kept[tool.SourceKey] = true
+
+		var previous *Tool
+		if prior, ok := existing[tool.SourceKey]; ok {
+			previous = &prior
+		}
+		if err := changes.recordChange(
+			ResourceChangeKindTool,
+			tool.Id,
+			tool.Namespace,
+			toolChangeAspects(previous, tool),
+		); err != nil {
+			return err
+		}
+	}
+
+	// Sort for a stable recording order, which keeps outbox ids predictable.
+	sourceKeys := slices.Sorted(maps.Keys(existing))
+	for _, sourceKey := range sourceKeys {
+		prior := existing[sourceKey]
+		if kept[sourceKey] || prior.DeletedAt != nil {
+			continue
+		}
+		if err := changes.recordChange(
+			ResourceChangeKindTool,
+			prior.Id,
+			prior.Namespace,
+			ResourceChangeAspectDeleted,
+		); err != nil {
+			return err
+		}
+	}
+
+	return nil
 }

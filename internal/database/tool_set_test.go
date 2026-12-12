@@ -402,7 +402,9 @@ func TestToolSetMigrationReversibility(t *testing.T) {
 	migrateDatabaseToVersion(t, db.(*service), 16)
 	_, err := db.GetNamespace(ctx, "root.preserved")
 	require.NoError(t, err)
-	migrateDatabaseToVersion(t, db.(*service), 17)
+	// Migrate past the outbox migrations so the write below can record its
+	// change.
+	migrateDatabaseToLatest(t, db.(*service))
 	_, err = db.GetToolSet(ctx, before.Id)
 	require.ErrorIs(t, err, ErrNotFound)
 	require.NoError(t, db.CreateToolSet(ctx, toolSetForDatabaseTest("root.preserved", "after")))

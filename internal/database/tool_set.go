@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"math"
 	"strings"
 	"time"
@@ -196,14 +197,29 @@ func (s *service) CreateToolSet(ctx context.Context, toolSet *ToolSet) error {
 		return err
 	}
 
-	tx, err := s.db.BeginTx(ctx, nil)
+	err := s.transactionWithResourceChanges(ctx, func(tx *sql.Tx, changes *resourceChangeRecorder) error {
+		return s.insertToolSet(ctx, tx, changes, &candidate)
+	})
 	if err != nil {
 		return err
 	}
-	defer tx.Rollback()
 
+	*toolSet = candidate
+
+	return nil
+}
+
+// insertToolSet materializes candidate's carried-forward and self labels,
+// inserts it inside tx and records its creation. candidate must already be
+// validated; its Labels are replaced with the stored effective labels.
+func (s *service) insertToolSet(
+	ctx context.Context,
+	tx *sql.Tx,
+	changes *resourceChangeRecorder,
+	candidate *ToolSet,
+) error {
 	var parentLabels Labels
-	err = s.sq.
+	err := s.sq.
 		Select("labels").
 		From(NamespacesTable).
 		Where(sq.Eq{
@@ -244,13 +260,13 @@ func (s *service) CreateToolSet(ctx context.Context, toolSet *ToolSet) error {
 		return wrapDatabaseMutationError("failed to create toolset", err)
 	}
 
-	if err := tx.Commit(); err != nil {
-		return wrapDatabaseMutationError("failed to commit toolset", err)
-	}
-
-	*toolSet = candidate
-
-	return nil
+	// A new resource is created with its first effective labels.
+	return changes.recordChange(
+		ResourceChangeKindToolSet,
+		candidate.Id,
+		candidate.Namespace,
+		ResourceChangeAspectCreated|ResourceChangeAspectLabels,
+	)
 }
 
 // getToolSet reads one live logical record through the supplied database runner.
@@ -337,20 +353,29 @@ func (s *service) UpdateToolSetConnectionSelector(
 	// The read above supplies immutable ownership for validation, not a lock.
 	// The conditional UPDATE provides the concurrency guarantee in both stores.
 	var result ToolSet
-	err = s.sq.
-		Update(ToolSetsTable).
-		Set("connection_selector", toolSetSelectorDB(selector)).
-		Set("selector_revision", sq.Expr("selector_revision + 1")).
-		Set("updated_at", apctx.GetClock(ctx).Now()).
-		Where(sq.Eq{
-			"id":                id,
-			"selector_revision": expectedRevision,
-			"deleted_at":        nil,
-		}).
-		Suffix("RETURNING " + strings.Join(result.cols(), ", ")).
-		RunWith(s.db).
-		QueryRowContext(ctx).
-		Scan(result.fields()...)
+	err = s.transactionWithResourceChanges(ctx, func(tx *sql.Tx, changes *resourceChangeRecorder) error {
+		err := s.sq.
+			Update(ToolSetsTable).
+			Set("connection_selector", toolSetSelectorDB(selector)).
+			Set("selector_revision", sq.Expr("selector_revision + 1")).
+			Set("updated_at", apctx.GetClock(ctx).Now()).
+			Where(sq.Eq{
+				"id":                id,
+				"selector_revision": expectedRevision,
+				"deleted_at":        nil,
+			}).
+			Suffix("RETURNING " + strings.Join(result.cols(), ", ")).
+			RunWith(tx).
+			QueryRowContext(ctx).
+			Scan(result.fields()...)
+		if err != nil {
+			return err
+		}
+
+		// Every accepted selector write is a spec change, matching the revision
+		// bump.
+		return changes.recordChange(ResourceChangeKindToolSet, result.Id, result.Namespace, ResourceChangeAspectSpec)
+	})
 	if errors.Is(err, sql.ErrNoRows) {
 		if _, readErr := s.GetToolSet(ctx, id); readErr != nil {
 			return nil, readErr
@@ -390,7 +415,7 @@ func (s *service) UpdateToolSetMetadata(
 	}
 
 	var result *ToolSet
-	err := s.transaction(ctx, func(tx *sql.Tx) error {
+	err := s.transactionWithResourceChanges(ctx, func(tx *sql.Tx, changes *resourceChangeRecorder) error {
 		// PostgreSQL locks the row so a concurrent system-label refresh between
 		// this read and the write cannot be lost; SQLite serializes writers.
 		query := s.sq.
@@ -436,6 +461,24 @@ func (s *service) UpdateToolSetMetadata(
 			return wrapDatabaseMutationError("failed to update toolset metadata", err)
 		}
 
+		// Record only what the write changed: a rename is a spec change (its
+		// labels change too, through the self-implicit name label).
+		var aspects ResourceChangeAspects
+		if updated.Name != current.Name {
+			aspects |= ResourceChangeAspectSpec
+		}
+		if !labelsEqual(current.Labels, updated.Labels) {
+			aspects |= ResourceChangeAspectLabels
+		}
+		if !maps.Equal(current.Annotations, updated.Annotations) {
+			aspects |= ResourceChangeAspectAnnotations
+		}
+		if aspects != 0 {
+			if err := changes.recordChange(ResourceChangeKindToolSet, id, current.Namespace, aspects); err != nil {
+				return err
+			}
+		}
+
 		result = &updated
 		return nil
 	})
@@ -455,25 +498,16 @@ func (s *service) DeleteToolSet(ctx context.Context, id apid.ID) error {
 	}
 
 	now := apctx.GetClock(ctx).Now()
-	result, err := s.sq.
-		Update(ToolSetsTable).
-		Set("deleted_at", now).
-		Set("updated_at", now).
-		Where(sq.Eq{"id": id, "deleted_at": nil}).
-		RunWith(s.db).
-		ExecContext(ctx)
-	if err != nil {
-		return err
-	}
-
-	affected, err := result.RowsAffected()
-	if err != nil {
-		return err
-	}
-
-	if affected == 0 {
-		return ErrNotFound
-	}
-
-	return nil
+	return s.updateLiveRowAndRecord(
+		ctx,
+		s.sq.Update(ToolSetsTable).
+			Set("deleted_at", now).
+			Set("updated_at", now).
+			Where(sq.Eq{"id": id, "deleted_at": nil}),
+		resourceChangeTarget{
+			Kind:       ResourceChangeKindToolSet,
+			ResourceId: id,
+			Aspects:    ResourceChangeAspectDeleted,
+		},
+	)
 }

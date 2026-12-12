@@ -8,6 +8,7 @@ This directory owns AuthProxy's public and internal data contracts. Keep schema 
 - `internal/schema/config` contains YAML/JSON config-file syntax. It may reference common primitives, auth permissions, and resource definitions used in config.
 - `internal/schema/auth` contains auth/JWT-specific schema such as permissions. Namespace path and matcher helpers live in `internal/schema/resources/namespace`; the auth package only re-exports namespace helpers for compatibility.
 - `internal/schema/resources/...` contains canonical serialized resource models and their resource-specific patches. Use this tree for system resources such as connectors, namespaces, and rate-limit definitions; do not put endpoint-only envelopes, pagination responses, or dry-run request/response bodies here.
+  A new resource stored in the database must also publish resource change events for every write; see "Resource Change Events" in `internal/database/AGENTS.md`.
 - `internal/schema/api` contains endpoint-specific request/response DTOs and shared API transports that are not themselves canonical resources. Route handlers should import these instead of defining local endpoint-only wire structs. Resource packages must not import it.
 - `internal/schema/api/openapi` contains documentation-only projections needed by the OpenAPI generator. It is downstream of the runtime contracts: packages outside `openapi` must not use these projections for request binding, response rendering, validation, or business logic.
 
