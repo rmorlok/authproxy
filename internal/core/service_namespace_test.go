@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"github.com/golang/mock/gomock"
-	"github.com/hibiken/asynq"
 	"github.com/rmorlok/authproxy/internal/apctx"
 	"github.com/rmorlok/authproxy/internal/aplog"
 	"github.com/rmorlok/authproxy/internal/database"
@@ -159,7 +158,11 @@ func TestEnsureNamespaceAncestorPath(t *testing.T) {
 	}
 }
 
-func TestNamespaceLabelEndpointsEnqueuePropagation(t *testing.T) {
+// TestNamespaceLabelEndpointsLeavePropagationToSubscribers checks the label
+// endpoints only write through the database. The database records the labels
+// change in the resource change outbox, and the namespace label subscriber
+// propagates it, so core queues nothing itself.
+func TestNamespaceLabelEndpointsLeavePropagationToSubscribers(t *testing.T) {
 	t.Parallel()
 
 	cases := []struct {
@@ -201,15 +204,9 @@ func TestNamespaceLabelEndpointsEnqueuePropagation(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			ctrl := gomock.NewController(t)
-			svc, mockDB, _, _, ac, _ := FullMockService(t, ctrl)
+			svc, mockDB, _, _, _, _ := FullMockService(t, ctrl)
 
-			ac.EXPECT().
-				EnqueueContext(gomock.Any(), gomock.Any()).
-				DoAndReturn(func(_ context.Context, task *asynq.Task, _ ...asynq.Option) (*asynq.TaskInfo, error) {
-					assert.Equal(t, "database:propagate_namespace_labels", task.Type())
-					return nil, nil
-				})
-
+			// The queue mock has no expectations, so a direct enqueue fails.
 			tc.call(svc, context.Background(), mockDB)
 		})
 	}

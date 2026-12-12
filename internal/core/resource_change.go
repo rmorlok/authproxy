@@ -300,5 +300,7 @@ func (r *changeRegistry) sweepHandler(
 func (s *service) changeSubscribers() []ChangeSubscriber {
 	return []ChangeSubscriber{
 		&toolSetChangeSubscriber{s: s},
+		&namespaceLabelsChangeSubscriber{s: s},
+		&connectorLabelsChangeSubscriber{s: s},
 	}
 }

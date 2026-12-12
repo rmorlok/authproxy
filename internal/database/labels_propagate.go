@@ -21,16 +21,21 @@ import (
 // helpers that do that work.
 //
 // All public entry points (RefreshNamespaceLabelsCarryForward,
-// RefreshConnectionsForConnector) drive the walk WITHOUT holding a
+// RefreshNamespaceLabelsCarryForwardLevel, RefreshConnectionsForConnector)
+// drive the walk WITHOUT holding a
 // long-running transaction — each row's update runs in its own short
 // transaction so concurrent reads are not blocked. Some intermediate state
 // drift between rows during a propagation pass is acceptable; the daily
 // consistency checker (see issue #198) is the safety net.
 //
-// These methods are intended to be invoked from background asynq tasks
-// rather than from synchronous API calls — a label change on a deeply
-// nested namespace can fan out to a large number of descendants and a
-// foreground propagation would block the originating request for too long.
+// These methods are intended to be invoked from background work rather than
+// from synchronous API calls — a label change on a deeply nested namespace can
+// fan out to a large number of descendants and a foreground propagation would
+// block the originating request for too long. In production the namespace and
+// connector label subscribers in core call them for changes the relay reads
+// from the resource change outbox. Every recompute that corrects a connection,
+// connector or namespace records a labels change of its own, which is how the
+// propagation reaches resources further down.
 
 // RefreshNamespaceLabelsCarryForward re-derives the materialized apxy/
 // portion of every resource that inherits from nsPath, then walks each
@@ -39,42 +44,76 @@ import (
 //
 // nsPath itself is NOT touched — the caller is responsible for having
 // already written the new user labels on that row.
+//
+// The subscribers use RefreshNamespaceLabelsCarryForwardLevel instead; this
+// full walk serves callers that need the whole subtree refreshed at once. The
+// changes it records still reach the subscribers, which then find little left
+// to correct.
 func (s *service) RefreshNamespaceLabelsCarryForward(ctx context.Context, nsPath string) error {
-	if err := s.refreshConnectionsInNamespace(ctx, nsPath); err != nil {
-		return err
-	}
-	if err := s.refreshActorsInNamespace(ctx, nsPath); err != nil {
-		return err
-	}
-	if err := s.refreshEncryptionKeysInNamespace(ctx, nsPath); err != nil {
-		return err
-	}
-	if err := s.refreshConnectorsInNamespace(ctx, nsPath); err != nil {
-		return err
-	}
-	if err := s.refreshRateLimitsInNamespace(ctx, nsPath); err != nil {
-		return err
-	}
-	if err := s.refreshToolSetsInNamespace(ctx, nsPath); err != nil {
-		return err
-	}
-	if err := s.refreshToolsInNamespace(ctx, nsPath); err != nil {
-		return err
-	}
-
-	childPaths, err := s.directChildNamespacePaths(ctx, nsPath)
+	childPaths, err := s.refreshNamespaceLevel(ctx, nsPath)
 	if err != nil {
 		return err
 	}
 	for _, childPath := range childPaths {
-		if _, err := s.recomputeNamespaceLabelsTx(ctx, childPath); err != nil {
-			return err
-		}
 		if err := s.RefreshNamespaceLabelsCarryForward(ctx, childPath); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// RefreshNamespaceLabelsCarryForwardLevel re-derives the materialized apxy/
+// portion of every resource directly in nsPath and recomputes each direct child
+// namespace's labels, without descending further. Each row's update runs in its
+// own short transaction.
+//
+// A child namespace whose labels change records a namespace labels change, and
+// the namespace label subscriber handles that change by calling this method for
+// the child. The walk therefore continues one level per subscriber task, and a
+// level that fails is retried without repeating the levels above it. A child
+// whose labels were already correct records nothing, so its subtree is left to
+// the daily consistency check.
+func (s *service) RefreshNamespaceLabelsCarryForwardLevel(ctx context.Context, nsPath string) error {
+	_, err := s.refreshNamespaceLevel(ctx, nsPath)
+	return err
+}
+
+// refreshNamespaceLevel refreshes every resource directly in nsPath, then
+// recomputes each direct child namespace's labels. It returns the child paths
+// so a caller can continue the walk.
+func (s *service) refreshNamespaceLevel(ctx context.Context, nsPath string) ([]string, error) {
+	if err := s.refreshConnectionsInNamespace(ctx, nsPath); err != nil {
+		return nil, err
+	}
+	if err := s.refreshActorsInNamespace(ctx, nsPath); err != nil {
+		return nil, err
+	}
+	if err := s.refreshEncryptionKeysInNamespace(ctx, nsPath); err != nil {
+		return nil, err
+	}
+	if err := s.refreshConnectorsInNamespace(ctx, nsPath); err != nil {
+		return nil, err
+	}
+	if err := s.refreshRateLimitsInNamespace(ctx, nsPath); err != nil {
+		return nil, err
+	}
+	if err := s.refreshToolSetsInNamespace(ctx, nsPath); err != nil {
+		return nil, err
+	}
+	if err := s.refreshToolsInNamespace(ctx, nsPath); err != nil {
+		return nil, err
+	}
+
+	childPaths, err := s.directChildNamespacePaths(ctx, nsPath)
+	if err != nil {
+		return nil, err
+	}
+	for _, childPath := range childPaths {
+		if _, err := s.recomputeNamespaceLabelsTx(ctx, childPath); err != nil {
+			return nil, err
+		}
+	}
+	return childPaths, nil
 }
 
 // RefreshConnectionsForConnector re-derives the materialized apxy/
@@ -502,12 +541,15 @@ func (s *service) recomputeRateLimitLabelsTx(ctx context.Context, id apid.ID) (b
 // user labels. Returns true if drift was detected and corrected.
 func (s *service) recomputeConnectorLabelsTx(ctx context.Context, id apid.ID) (bool, error) {
 	var corrected bool
-	err := s.transaction(ctx, func(tx *sql.Tx) error {
+	err := s.transactionWithResourceChanges(ctx, func(tx *sql.Tx, changes *resourceChangeRecorder) error {
 		var connector Connector
 		err := s.sq.
 			Select(connector.cols()...).
 			From(ConnectorsTable).
 			Where(sq.Eq{"id": id, "deleted_at": nil}).
+			// Lock the row so a concurrent label write can't change it between
+			// this read and the comparison that decides whether to record.
+			Suffix(s.rowWriteLock()).
 			RunWith(tx).
 			QueryRow().
 			Scan(connector.fields()...)
@@ -542,7 +584,13 @@ func (s *service) recomputeConnectorLabelsTx(ctx context.Context, id apid.ID) (b
 			connector.Labels,
 			newLabels,
 		)
-		return werr
+		if werr != nil || !corrected {
+			return werr
+		}
+		// Connections carry the connector's labels forward, so a namespace
+		// relabel or the daily reconciler correcting a connector must reach
+		// them through the connector label subscriber.
+		return changes.recordChange(ResourceChangeKindConnector, connector.Id, connector.Namespace, ResourceChangeAspectLabels)
 	})
 	return corrected, err
 }
@@ -655,15 +703,19 @@ func (s *service) recomputeToolLabelsTx(
 
 // recomputeNamespaceLabelsTx opens a short transaction and re-derives a
 // namespace's full labels from its immediate parent and its own user labels.
-// Returns true if drift was detected and corrected.
+// Returns true if drift was detected and corrected, in which case a namespace
+// labels change is recorded in the same transaction.
 func (s *service) recomputeNamespaceLabelsTx(ctx context.Context, path string) (bool, error) {
 	var corrected bool
-	err := s.transaction(ctx, func(tx *sql.Tx) error {
+	err := s.transactionWithResourceChanges(ctx, func(tx *sql.Tx, changes *resourceChangeRecorder) error {
 		var ns Namespace
 		err := s.sq.
 			Select(ns.cols()...).
 			From(NamespacesTable).
 			Where(sq.Eq{"path": path, "deleted_at": nil}).
+			// Lock the row so a concurrent label write can't change it between
+			// this read and the comparison that decides whether to record.
+			Suffix(s.rowWriteLock()).
 			RunWith(tx).
 			QueryRow().
 			Scan(ns.fields()...)
@@ -696,7 +748,12 @@ func (s *service) recomputeNamespaceLabelsTx(ctx context.Context, path string) (
 
 		var werr error
 		corrected, werr = s.writeRecomputedLabels(ctx, tx, NamespacesTable, sq.Eq{"path": path, "deleted_at": nil}, ns.Labels, newLabels)
-		return werr
+		if werr != nil || !corrected {
+			return werr
+		}
+		// The namespace's own descendants inherit the corrected labels, so the
+		// change continues the propagation one level further down.
+		return changes.recordChange(ResourceChangeKindNamespace, apid.Nil, ns.Path, ResourceChangeAspectLabels)
 	})
 	return corrected, err
 }

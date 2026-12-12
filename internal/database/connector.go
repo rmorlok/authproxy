@@ -91,9 +91,17 @@ func (c *Connector) Validate() error {
 	return nil
 }
 
+// ensureConnectorForDefinition creates the logical connector row for cv, or
+// updates an existing one's labels and annotations from cv, inside tx. It fills
+// cv's logical fields (name, labels, annotations and timestamps) from the stored
+// row. When an update changes the connector's effective labels it records a
+// connector labels change through changes, because connections carry those
+// labels forward. A new connector records nothing: no connection can point at
+// it yet.
 func (s *service) ensureConnectorForDefinition(
 	ctx context.Context,
 	tx *sql.Tx,
+	changes *resourceChangeRecorder,
 	cv *ConnectorWithDefinition,
 ) error {
 	sqb := s.sq.RunWith(tx)
@@ -102,6 +110,9 @@ func (s *service) ensureConnectorForDefinition(
 		Select(existing.cols()...).
 		From(ConnectorsTable).
 		Where(sq.Eq{"id": cv.Id, "deleted_at": nil}).
+		// Lock the row so a concurrent label write can't change it between this
+		// read and the comparison that decides whether to record.
+		Suffix(s.rowWriteLock()).
 		QueryRowContext(ctx).
 		Scan(existing.fields()...)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
@@ -134,6 +145,15 @@ func (s *service) ensureConnectorForDefinition(
 			Where(sq.Eq{"id": existing.Id, "deleted_at": nil}).
 			ExecContext(ctx)
 		if err != nil {
+			return err
+		}
+		if err := changes.recordLabelsChange(
+			ResourceChangeKindConnector,
+			existing.Id,
+			existing.Namespace,
+			existing.Labels,
+			labels,
+		); err != nil {
 			return err
 		}
 
@@ -195,6 +215,8 @@ func (s *service) ensureConnectorForDefinition(
 
 // UpdateConnectorName renames one live logical connector without changing any
 // immutable connector-generation definition rows.
+// The name is carried in an implicit label that connections inherit, so a real
+// rename records a connector labels change in the resource change outbox.
 func (s *service) UpdateConnectorName(ctx context.Context, id apid.ID, name scommon.ResourceName) error {
 	if id.IsNil() {
 		return errors.New("connector id is required")
@@ -211,12 +233,15 @@ func (s *service) UpdateConnectorName(ctx context.Context, id apid.ID, name scom
 		ConnectorsTable,
 		id,
 		name,
-		ResourceChangeKindUntracked,
+		ResourceChangeKindConnector,
 	)
 }
 
 // UpdateConnectorLabels replaces all user-owned labels on a logical connector
 // while preserving its system-managed labels.
+// Connections carry the connector's labels forward, so a change to its
+// effective labels is recorded in the resource change outbox in the same
+// transaction.
 func (s *service) UpdateConnectorLabels(
 	ctx context.Context,
 	id apid.ID,
@@ -232,7 +257,7 @@ func (s *service) UpdateConnectorLabels(
 	}
 
 	var result *Connector
-	err := s.transaction(ctx, func(tx *sql.Tx) error {
+	err := s.transactionWithResourceChanges(ctx, func(tx *sql.Tx, changes *resourceChangeRecorder) error {
 		var connector Connector
 		err := s.sq.
 			Select(connector.cols()...).
@@ -258,6 +283,16 @@ func (s *service) UpdateConnectorLabels(
 			labels,
 		)
 		if err != nil {
+			return err
+		}
+
+		if err := changes.recordLabelsChange(
+			ResourceChangeKindConnector,
+			connector.Id,
+			connector.Namespace,
+			connector.Labels,
+			merged,
+		); err != nil {
 			return err
 		}
 

@@ -16,6 +16,7 @@ import (
 	wflib "github.com/cschleiden/go-workflows/workflow"
 	"github.com/gin-gonic/gin"
 	"github.com/golang/mock/gomock"
+	"github.com/redis/go-redis/v9"
 	asynqmock "github.com/rmorlok/authproxy/internal/apasynq/mock"
 	auth2 "github.com/rmorlok/authproxy/internal/apauth/service"
 	"github.com/rmorlok/authproxy/internal/apgin"
@@ -287,14 +288,14 @@ func TestConnectors(t *testing.T) {
 
 		ctrl := gomock.NewController(t)
 		ac := asynqmock.NewMockClient(ctrl)
-		// Connector-generation label changes enqueue a propagation task. The
-		// route-level tests are not interested in the asynq side; allow any
-		// number of enqueue calls and let them succeed silently.
-		ac.EXPECT().EnqueueContext(gomock.Any(), gomock.Any()).AnyTimes().Return(nil, nil)
 		cfg, db := database.MustApplyBlankTestDbConfig(t, cfg)
 		cfg, e := encrypt.NewTestEncryptService(cfg, db)
 		cfg, auth, authUtil := auth2.TestAuthServiceWithDb(sconfig.ServiceIdApi, cfg, db)
 		rs := mock.NewMockClient(ctrl)
+		// Connector label changes record outbox changes, and each commit wakes
+		// the relay over Redis pub/sub. No relay runs in these tests.
+		rs.EXPECT().Publish(gomock.Any(), core.ResourceChangeWakeChannel, gomock.Any()).
+			Return(redis.NewIntResult(0, nil)).AnyTimes()
 		h := httpf2.CreateFactory(cfg, rs, nil, aplog.NewNoopLogger())
 		c := core.NewCoreService(cfg, db, e, rs, h, ac, test_utils.NewTestLogger())
 		require.NoError(t, c.Migrate(context.Background()))

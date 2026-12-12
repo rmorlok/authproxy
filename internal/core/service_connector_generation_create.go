@@ -97,7 +97,6 @@ func (s *service) UpdateConnectorName(
 		}
 		return err
 	}
-	s.enqueueConnectorLabelPropagation(ctx, id)
 	return nil
 }
 

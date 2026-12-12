@@ -266,6 +266,10 @@ func (s *service) GetConnectorGenerations(
 	return generationMap, nil
 }
 
+// UpsertConnectorGeneration creates or replaces a draft or primary generation of
+// a connector, creating the logical connector row on first use. Labels and
+// annotations on cv update the logical connector, and a change to its effective
+// labels is recorded in the resource change outbox in the same transaction.
 func (s *service) UpsertConnectorGeneration(ctx context.Context, cv *ConnectorWithDefinition) error {
 	if cv == nil {
 		return errors.New("connector generation is nil")
@@ -285,11 +289,11 @@ func (s *service) UpsertConnectorGeneration(ctx context.Context, cv *ConnectorWi
 		return errors.New("can only upsert connector generation as draft or primary")
 	}
 
-	return s.transaction(ctx, func(tx *sql.Tx) error {
+	return s.transactionWithResourceChanges(ctx, func(tx *sql.Tx, changes *resourceChangeRecorder) error {
 		sqb := s.sq.RunWith(tx)
 		now := apctx.GetClock(ctx).Now()
 
-		if err := s.ensureConnectorForDefinition(ctx, tx, cv); err != nil {
+		if err := s.ensureConnectorForDefinition(ctx, tx, changes, cv); err != nil {
 			return err
 		}
 

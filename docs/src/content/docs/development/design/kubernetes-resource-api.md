@@ -400,8 +400,8 @@ is required, but versioned names prevent ambiguity in new persisted work.
 | `oauth2:refresh_oauth_token` | connection ID | use stable Connection reference terminology; #840, #843 |
 | `database:purge_soft_deleted` | none | unchanged internal task |
 | `database:cleanup_stale_connections` | none | unchanged internal task |
-| `database:propagate_namespace_labels` | namespace path | update for canonical Namespace reference/path semantics; #834, #843 |
-| `database:propagate_connector_labels` | connector ID | update for Connector reference/generation rules; #839, #843 |
+| `core:resource_change:namespace_labels` | namespace change (path) | replaced `database:propagate_namespace_labels`; #1162 |
+| `core:resource_change:connector_labels` | connector change (connector ID) | replaced `database:propagate_connector_labels`; #1162 |
 | `database:reconcile_carry_forward_labels` | none | consume common metadata helpers; #831, #843 |
 | `core:migrate_connections_between_connector_generations` | none | use generation terminology in behavior and monitoring; #839, #843 |
 | `core:probe` | connection ID and probe ID | internal task with Connection reference terminology; #840, #843 |

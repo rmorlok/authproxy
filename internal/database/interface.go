@@ -438,11 +438,18 @@ type DB interface {
 	// nested namespace can fan out to many descendants.
 	RefreshNamespaceLabelsCarryForward(ctx context.Context, nsPath string) error
 
+	// RefreshNamespaceLabelsCarryForwardLevel refreshes every resource
+	// directly in nsPath and recomputes each direct child namespace's labels,
+	// without descending further. A child whose labels change records a
+	// namespace labels change, so the namespace label subscriber continues the
+	// walk one level per task.
+	RefreshNamespaceLabelsCarryForwardLevel(ctx context.Context, nsPath string) error
+
 	// RefreshConnectionsForConnector re-derives the materialized
 	// apxy/ portion of every connection pointing at the given logical
 	// connector. Each connection's update runs in its own short
-	// transaction. Intended to be invoked from a background asynq task
-	// after a connector's user labels change.
+	// transaction. Invoked by the connector label subscriber after a
+	// connector's effective labels change.
 	RefreshConnectionsForConnector(ctx context.Context, id apid.ID) error
 
 	// ReconcileCarryForwardLabels walks every labelled resource in batches

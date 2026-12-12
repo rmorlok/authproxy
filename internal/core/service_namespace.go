@@ -8,31 +8,11 @@ import (
 	"github.com/rmorlok/authproxy/internal/apid"
 	"github.com/rmorlok/authproxy/internal/core/iface"
 	"github.com/rmorlok/authproxy/internal/database"
-	dbtasks "github.com/rmorlok/authproxy/internal/database/tasks"
 	"github.com/rmorlok/authproxy/internal/schema/common"
 	"github.com/rmorlok/authproxy/internal/schema/resources/meta"
 	"github.com/rmorlok/authproxy/internal/schema/resources/namespace"
 	"github.com/rmorlok/authproxy/internal/util/pagination"
 )
-
-// enqueueNamespaceLabelPropagation enqueues an asynq task that walks every
-// resource and child namespace under nsPath and re-derives the materialized
-// apxy/ns/* portion. Failures to enqueue are logged but do not fail the
-// originating user request — the daily consistency checker (#198) will
-// catch any drift if the task is dropped.
-func (s *service) enqueueNamespaceLabelPropagation(
-	ctx context.Context,
-	nsPath string,
-) {
-	task, err := dbtasks.NewPropagateNamespaceLabelsTask(nsPath)
-	if err != nil {
-		s.logger.Error("failed to build namespace label propagation task", "namespace_path", nsPath, "error", err)
-		return
-	}
-	if _, err := s.ac.EnqueueContext(ctx, task); err != nil {
-		s.logger.Error("failed to enqueue namespace label propagation task", "namespace_path", nsPath, "error", err)
-	}
-}
 
 func (s *service) EnsureNamespaceAncestorPath(
 	ctx context.Context,
@@ -103,7 +83,6 @@ func (s *service) UpdateNamespaceLabels(
 		return nil, err
 	}
 
-	s.enqueueNamespaceLabelPropagation(ctx, path)
 	return wrapNamespace(*ns, s), nil
 }
 
@@ -121,12 +100,12 @@ func (s *service) PutNamespaceLabels(
 		return nil, err
 	}
 
-	s.enqueueNamespaceLabelPropagation(ctx, path)
 	return wrapNamespace(*ns, s), nil
 }
 
-// DeleteNamespaceLabels deletes one or more labels from a namespace, enqueues
-// namespace label propagation, an returns the final namespace.
+// DeleteNamespaceLabels deletes one or more labels from a namespace and returns
+// the final namespace. The database records the labels change in the resource
+// change outbox, and the namespace label subscriber propagates it.
 func (s *service) DeleteNamespaceLabels(
 	ctx context.Context,
 	path string,
@@ -141,7 +120,6 @@ func (s *service) DeleteNamespaceLabels(
 		return nil, err
 	}
 
-	s.enqueueNamespaceLabelPropagation(ctx, path)
 	return wrapNamespace(*ns, s), nil
 }
 

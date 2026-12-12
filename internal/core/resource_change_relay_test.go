@@ -91,10 +91,13 @@ func TestRelayDeliversConnectionChangesToToolSets(t *testing.T) {
 		_, err = r.db.GetToolSetBindingForConnection(r.ctx, created.GetId(), connection.Id)
 		require.ErrorIs(t, err, database.ErrNotFound)
 
-		// Relabel the namespace and run the propagation its task would run.
-		_, err = r.db.UpdateNamespaceLabels(r.ctx, "root.team_a", map[string]string{"tier": "pro"})
+		// Relabel the namespace. Its change reaches the namespace label
+		// subscriber, which refreshes the connection's inherited labels.
+		_, err = r.service.UpdateNamespaceLabels(r.ctx, "root.team_a", map[string]string{"tier": "pro"})
 		require.NoError(t, err)
-		require.NoError(t, r.db.RefreshNamespaceLabelsCarryForward(r.ctx, "root.team_a"))
+		require.Contains(t, r.relayChanges(t), ResourceChange{
+			Kind: ResourceKindNamespace, Namespace: "root.team_a", Aspects: AspectLabels,
+		})
 
 		// The connection's inherited-label change reaches the ToolSet subscriber,
 		// which installs the binding.
