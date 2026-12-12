@@ -45,19 +45,48 @@ func (f *fakeSweeper) Sweep(context.Context) error {
 	return nil
 }
 
-// queuedTasks records the tasks a mock asynq client is asked to queue, failing
-// those whose type is in fail.
-func queuedTasks(t *testing.T, fail map[string]error) (*mockAsynq.MockClient, *[]*asynq.Task) {
+// fakeQueue stands in for asynq: it records queued tasks, fails task types
+// listed in fail, and rejects a task id it has already seen with
+// asynq.ErrTaskIDConflict, as asynq does while the earlier task is retained.
+type fakeQueue struct {
+	t      *testing.T
+	fail   map[string]error
+	queued []*asynq.Task
+	ids    map[string]bool
+}
+
+// newFakeQueue returns a mock asynq client backed by a fakeQueue.
+func newFakeQueue(t *testing.T) (*mockAsynq.MockClient, *fakeQueue) {
+	q := &fakeQueue{t: t, fail: map[string]error{}, ids: map[string]bool{}}
 	ac := mockAsynq.NewMockClient(gomock.NewController(t))
-	queued := &[]*asynq.Task{}
 	ac.EXPECT().EnqueueContext(gomock.Any(), gomock.Any(), gomock.Any()).
-		DoAndReturn(func(ctx context.Context, task *asynq.Task, _ ...asynq.Option) (*asynq.TaskInfo, error) {
-			// Delivery must not depend on the producer's request staying live.
-			require.NoError(t, ctx.Err())
-			*queued = append(*queued, task)
-			return nil, fail[task.Type()]
-		}).AnyTimes()
-	return ac, queued
+		DoAndReturn(q.enqueue).AnyTimes()
+	return ac, q
+}
+
+// enqueue implements EnqueueContext for the fake.
+func (q *fakeQueue) enqueue(_ context.Context, task *asynq.Task, opts ...asynq.Option) (*asynq.TaskInfo, error) {
+	if err := q.fail[task.Type()]; err != nil {
+		return nil, err
+	}
+	for _, opt := range opts {
+		if opt.Type() == asynq.TaskIDOpt {
+			id := opt.Value().(string)
+			if q.ids[id] {
+				return nil, asynq.ErrTaskIDConflict
+			}
+			q.ids[id] = true
+		}
+	}
+	q.queued = append(q.queued, task)
+	return &asynq.TaskInfo{}, nil
+}
+
+// take returns the tasks queued since the last take and forgets them.
+func (q *fakeQueue) take() []*asynq.Task {
+	tasks := q.queued
+	q.queued = nil
+	return tasks
 }
 
 // testConnectionChange builds a state change for a new connection.
@@ -88,46 +117,52 @@ func TestNewChangeRegistry(t *testing.T) {
 	require.NoError(t, err)
 }
 
-func TestChangeRegistryPublish(t *testing.T) {
+func TestChangeRegistryDispatch(t *testing.T) {
 	t.Run("only interested subscribers get a task", func(t *testing.T) {
-		ac, queued := queuedTasks(t, nil)
+		ac, queue := newFakeQueue(t)
 		connections := &fakeSubscriber{name: "connections", kind: ResourceKindConnection}
 		namespaces := &fakeSubscriber{name: "namespaces", kind: ResourceKindNamespace}
 		registry, err := newChangeRegistry(ac, aplog.NewNoopLogger(), connections, namespaces)
 		require.NoError(t, err)
 
-		// A connection change on a cancelled request queues one task, for the
-		// connection subscriber only.
-		ctx, cancel := context.WithCancel(context.Background())
-		cancel()
+		// A connection change queues one task, for the connection subscriber only.
 		change := testConnectionChange()
-		registry.publish(ctx, change)
-		require.Len(t, *queued, 1)
-		require.Equal(t, "core:resource_change:connections", (*queued)[0].Type())
+		require.NoError(t, registry.dispatch(context.Background(), change, "7"))
+		queued := queue.take()
+		require.Len(t, queued, 1)
+		require.Equal(t, "core:resource_change:connections", queued[0].Type())
 
 		// The payload is the change itself.
 		var payload ResourceChange
-		require.NoError(t, json.Unmarshal((*queued)[0].Payload(), &payload))
+		require.NoError(t, json.Unmarshal(queued[0].Payload(), &payload))
 		require.Equal(t, change, payload)
+
+		// Dispatching the same change again is deduplicated by task id and
+		// counts as success.
+		require.NoError(t, registry.dispatch(context.Background(), change, "7"))
+		require.Empty(t, queue.take())
 	})
 
 	t.Run("a failed queue doesn't stop other subscribers", func(t *testing.T) {
-		ac, queued := queuedTasks(t, map[string]error{"core:resource_change:first": errors.New("redis down")})
+		ac, queue := newFakeQueue(t)
+		queue.fail["core:resource_change:first"] = errors.New("redis down")
 		registry, err := newChangeRegistry(ac, aplog.NewNoopLogger(),
 			&fakeSubscriber{name: "first", kind: ResourceKindConnection},
 			&fakeSubscriber{name: "second", kind: ResourceKindConnection},
 		)
 		require.NoError(t, err)
 
-		// The first subscriber's task fails to queue; the second is still queued.
-		registry.publish(context.Background(), testConnectionChange())
-		require.Len(t, *queued, 2)
-		require.Equal(t, "core:resource_change:second", (*queued)[1].Type())
+		// The first subscriber's failure is returned; the second is still queued.
+		err = registry.dispatch(context.Background(), testConnectionChange(), "7")
+		require.ErrorContains(t, err, "subscriber first: redis down")
+		queued := queue.take()
+		require.Len(t, queued, 1)
+		require.Equal(t, "core:resource_change:second", queued[0].Type())
 	})
 }
 
 func TestChangeRegistryTasks(t *testing.T) {
-	ac, queued := queuedTasks(t, nil)
+	ac, queue := newFakeQueue(t)
 	failing := &fakeSubscriber{name: "failing", kind: ResourceKindConnection, err: errors.New("try again")}
 	working := &fakeSweeper{fakeSubscriber: fakeSubscriber{name: "working", kind: ResourceKindConnection, cronspec: "@daily"}}
 	registry, err := newChangeRegistry(ac, aplog.NewNoopLogger(), failing, working)
@@ -138,10 +173,11 @@ func TestChangeRegistryTasks(t *testing.T) {
 	// A change reaches each subscriber through its own task, so a failing
 	// subscriber returns its error for asynq to retry without touching the other.
 	change := testConnectionChange()
-	registry.publish(context.Background(), change)
-	require.Len(t, *queued, 2)
-	require.EqualError(t, mux.ProcessTask(context.Background(), (*queued)[0]), "try again")
-	require.NoError(t, mux.ProcessTask(context.Background(), (*queued)[1]))
+	require.NoError(t, registry.dispatch(context.Background(), change, "1"))
+	queued := queue.take()
+	require.Len(t, queued, 2)
+	require.EqualError(t, mux.ProcessTask(context.Background(), queued[0]), "try again")
+	require.NoError(t, mux.ProcessTask(context.Background(), queued[1]))
 	require.Equal(t, []ResourceChange{change}, failing.handled)
 	require.Equal(t, []ResourceChange{change}, working.handled)
 

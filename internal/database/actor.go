@@ -918,6 +918,7 @@ func (s *service) PutActorLabels(ctx context.Context, id apid.ID, labels map[str
 			Select(actor.cols()...).
 			From(ActorTable).
 			Where(sq.Eq{"id": id, "deleted_at": nil}).
+			Suffix(s.rowWriteLock()).
 			RunWith(tx).
 			QueryRow().
 			Scan(actor.fields()...)
@@ -928,7 +929,17 @@ func (s *service) PutActorLabels(ctx context.Context, id apid.ID, labels map[str
 			return err
 		}
 
-		mergedLabels, now, err := s.putLabelsInTableTx(ctx, tx, ActorTable, sq.Eq{"id": id, "deleted_at": nil}, labels)
+		mergedLabels, now, err := s.putLabelsInTableTx(
+			ctx,
+			tx,
+			ActorTable,
+			sq.Eq{
+				"id":         id,
+				"deleted_at": nil,
+			},
+			actor.Labels,
+			labels,
+		)
 		if err != nil {
 			return err
 		}
@@ -1116,6 +1127,7 @@ func (s *service) DeleteActorLabels(ctx context.Context, id apid.ID, keys []stri
 			Select(actor.cols()...).
 			From(ActorTable).
 			Where(sq.Eq{"id": id, "deleted_at": nil}).
+			Suffix(s.rowWriteLock()).
 			RunWith(tx).
 			QueryRow().
 			Scan(actor.fields()...)
@@ -1126,7 +1138,17 @@ func (s *service) DeleteActorLabels(ctx context.Context, id apid.ID, keys []stri
 			return err
 		}
 
-		remainingLabels, now, err := s.deleteLabelsInTableTx(ctx, tx, ActorTable, sq.Eq{"id": id, "deleted_at": nil}, keys)
+		remainingLabels, now, err := s.deleteLabelsInTableTx(
+			ctx,
+			tx,
+			ActorTable,
+			sq.Eq{
+				"id":         id,
+				"deleted_at": nil,
+			},
+			actor.Labels,
+			keys,
+		)
 		if err != nil {
 			return err
 		}

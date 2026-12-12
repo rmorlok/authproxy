@@ -42,8 +42,6 @@ func TestWorkflowDisconnectConnection(t *testing.T) {
 		encrypt := mockEncrypt.NewMockE(ctrl)
 		logger, _ := mockLog.NewTestLogger(t)
 
-		// Marking the connection disconnected publishes a state change, which is
-		// recorded rather than queued.
 		svc := &service{
 			cfg:                 nil,
 			db:                  db,
@@ -52,7 +50,6 @@ func TestWorkflowDisconnectConnection(t *testing.T) {
 			logger:              logger,
 			authMethodFactories: map[cschema.AuthType]auth_methods.Factory{},
 		}
-		recordPublishedChanges(svc)
 		return svc, db, encrypt, ctrl
 	}
 

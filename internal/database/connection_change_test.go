@@ -11,6 +11,7 @@ import (
 	"github.com/rmorlok/authproxy/internal/apctx"
 	"github.com/rmorlok/authproxy/internal/apid"
 	"github.com/rmorlok/authproxy/internal/encfield"
+	"github.com/rmorlok/authproxy/internal/schema/config"
 	"github.com/stretchr/testify/require"
 )
 
@@ -315,4 +316,64 @@ func TestUpdateOneAndRecordRejectsMultipleRows(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, ConnectionStateSetup, conn.State)
 	}
+}
+
+// TestConcurrentLabelRestoreRecordsChange covers a label write that restores
+// the labels a concurrent, still-uncommitted write is replacing. The restoring
+// write must read the labels under a row lock, so it sees the other write's
+// labels and records its own change; reading before the lock would compare two
+// identical label sets and record nothing, leaving subscribers stale.
+func TestConcurrentLabelRestoreRecordsChange(t *testing.T) {
+	f := newConnectionChangeFixture(t)
+	if f.s.cfg.GetProvider() != config.DatabaseProviderPostgres {
+		t.Skip("SQLite fails a stale writer instead of letting it overwrite; this checks PostgreSQL row locking")
+	}
+	// The relabel, the restore, and the lock-wait probe each need a connection.
+	f.s.db.SetMaxOpenConns(3)
+	ctx, cancel := context.WithTimeout(f.ctx, 10*time.Second)
+	defer cancel()
+
+	// Another writer relabels env=prod to env=staging and holds its row lock
+	// without committing.
+	current, err := f.s.GetConnection(ctx, f.conn)
+	require.NoError(t, err)
+	staging := current.Labels.Copy()
+	staging["env"] = "staging"
+	relabelTx, err := f.s.db.BeginTx(ctx, nil)
+	require.NoError(t, err)
+	defer relabelTx.Rollback()
+	_, err = f.s.sq.Update(ConnectionsTable).
+		Set("labels", staging).
+		Where(sq.Eq{"id": f.conn}).
+		RunWith(relabelTx).
+		ExecContext(ctx)
+	require.NoError(t, err)
+
+	// A request restores env=prod while the relabel is still open.
+	restored := make(chan error, 1)
+	go func() {
+		_, err := f.s.UpdateConnectionLabels(ctx, f.conn, map[string]string{"env": "prod"})
+		restored <- err
+	}()
+
+	// Wait until the restore is blocked on the relabel's row lock, then commit
+	// the relabel so the restore proceeds against env=staging.
+	require.Eventually(t, func() bool {
+		var waiting int
+		err := f.s.db.QueryRowContext(ctx,
+			"select count(*) from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock'",
+		).Scan(&waiting)
+		return err == nil && waiting > 0
+	}, 5*time.Second, 10*time.Millisecond, "restore should wait for the relabel's row lock")
+	require.NoError(t, relabelTx.Commit())
+	require.NoError(t, <-restored)
+
+	// The restore wins, and because it replaced env=staging it recorded a
+	// labels change for the subscribers.
+	stored, err := f.s.GetConnection(ctx, f.conn)
+	require.NoError(t, err)
+	require.Equal(t, "prod", stored.Labels["env"])
+	require.Equal(t, []ResourceChangeRecord{
+		connectionRecord(f.conn, "root.team", ResourceChangeAspectLabels),
+	}, f.drain(t))
 }

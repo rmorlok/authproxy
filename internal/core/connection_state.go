@@ -7,9 +7,9 @@ import (
 )
 
 // SetState persists a new lifecycle state for the connection and updates the
-// in-memory copy on success. A successful change publishes a state change for
-// the connection, so subscribers such as ToolSets, whose bindings install only
-// once setup completes, can react.
+// in-memory copy on success. The database records the state change in the
+// resource change outbox, from which the relay delivers it to subscribers such
+// as ToolSets, whose bindings install only once setup completes.
 func (c *connection) SetState(ctx context.Context, state database.ConnectionState) error {
 	c.logger.Debug(
 		"setting connection state",
@@ -21,12 +21,6 @@ func (c *connection) SetState(ctx context.Context, state database.ConnectionStat
 	if err == nil {
 		c.Connection.State = state
 
-		c.s.publishChange(ctx, ResourceChange{
-			Kind:       ResourceKindConnection,
-			ResourceId: c.Connection.Id,
-			Namespace:  c.Connection.Namespace,
-			Aspects:    AspectState,
-		})
 	}
 
 	return err

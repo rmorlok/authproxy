@@ -386,6 +386,29 @@ With the outbox in place:
 - The ToolSet sweep only guards against bugs, so its cadence can drop from
   hourly to daily.
 
+### As built
+
+The relay and cutover landed in #1161:
+
+- **Relay.** `changeRelay` lives in `internal/core/resource_change_relay.go`,
+  and the worker runs it through `RunResourceChangeRelay` on the core
+  interface. The lock and lifecycle are in
+  `internal/service/worker/relay.go`. The worker health response reports
+  `isResourceChangeRelay`.
+- **Merging and actors.** Claimed rows are merged by kind, id and namespace.
+  The merged change carries the newest row's actor, or the most recent earlier
+  actor when the newest row has none.
+- **Wake-ups.** The core service installs the committed hook in every
+  process. It publishes in the background with a one-second timeout, and
+  skips a wake-up while one is already in flight, so a burst of commits sends
+  one message.
+- **Cutover.** `publishChange` was removed rather than kept, because no
+  producer needs it: every change is now a database write that records
+  itself. A change that isn't a database write can bring it back.
+- **Purge.** The daily `database:purge_published_resource_changes` task
+  deletes rows published more than 24 hours ago.
+- **Metrics and tracing** follow in a separate pull request.
+
 ## Failure behavior
 
 | Failure | Result |

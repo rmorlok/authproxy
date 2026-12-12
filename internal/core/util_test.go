@@ -43,12 +43,10 @@ func FullMockService(tb testing.TB, ctrl *gomock.Controller) (*service, *mockDb.
 	s.authMethodFactories = s.buildAuthMethodFactories()
 
 	// Wire the production subscribers so task and cron registration match a
-	// real service, but record published changes rather than queueing
-	// subscriber tasks on the mock asynq client.
+	// real service.
 	registry, err := newChangeRegistry(ac, logger, s.changeSubscribers()...)
 	require.NoError(tb, err)
 	s.registry = registry
-	recordPublishedChanges(s)
 
 	return s, db, r, h, ac, encrypt
 }

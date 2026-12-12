@@ -789,4 +789,10 @@ type C interface {
 	RegisterTasks(mux *asynq.ServeMux)
 	RegisterWorkflows(worker *apworkflows.Worker) error
 	GetCronTasks() []*asynq.PeriodicTaskConfig
+
+	// RunResourceChangeRelay delivers changes from the resource change outbox
+	// to their subscribers until ctx is done, then returns nil. Only one relay
+	// may run at a time across the deployment; the caller is responsible for
+	// that, as the worker is with a Redis lock that cancels ctx when lost.
+	RunResourceChangeRelay(ctx context.Context) error
 }

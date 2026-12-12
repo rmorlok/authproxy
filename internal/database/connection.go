@@ -691,11 +691,14 @@ func (s *service) UpdateConnectionForGenerationMigration(ctx context.Context, up
 
 	var result *Connection
 	err := s.transactionWithResourceChanges(ctx, func(tx *sql.Tx, changes *resourceChangeRecorder) error {
+		// Lock the row so the labels compared below for the outbox are the
+		// ones this update replaces.
 		var existing Connection
 		err := s.sq.
 			Select(existing.cols()...).
 			From(ConnectionsTable).
 			Where(sq.Eq{"id": update.Id, "deleted_at": nil}).
+			Suffix(s.rowWriteLock()).
 			RunWith(tx).
 			QueryRow().
 			Scan(existing.fields()...)
@@ -1104,6 +1107,7 @@ func (s *service) UpdateConnectionLabels(ctx context.Context, id apid.ID, labels
 			Select(conn.cols()...).
 			From(ConnectionsTable).
 			Where(sq.Eq{"id": id, "deleted_at": nil}).
+			Suffix(s.rowWriteLock()).
 			RunWith(tx).
 			QueryRow().
 			Scan(conn.fields()...)
@@ -1114,12 +1118,29 @@ func (s *service) UpdateConnectionLabels(ctx context.Context, id apid.ID, labels
 			return err
 		}
 
-		merged, now, err := s.replaceUserLabelsInTableTx(ctx, tx, ConnectionsTable, sq.Eq{"id": id, "deleted_at": nil}, Labels(labels))
+		merged, now, err := s.replaceUserLabelsInTableTx(
+			ctx,
+			tx,
+			ConnectionsTable,
+			sq.Eq{
+				"id":         id,
+				"deleted_at": nil,
+			},
+			conn.Labels,
+			Labels(labels),
+		)
 		if err != nil {
 			return err
 		}
+
 		// conn.Labels still holds the labels read before this write.
-		if err := changes.recordLabelsChange(ResourceChangeKindConnection, conn.Id, conn.Namespace, conn.Labels, merged); err != nil {
+		if err := changes.recordLabelsChange(
+			ResourceChangeKindConnection,
+			conn.Id,
+			conn.Namespace,
+			conn.Labels,
+			merged,
+		); err != nil {
 			return err
 		}
 
@@ -1160,6 +1181,7 @@ func (s *service) PutConnectionLabels(ctx context.Context, id apid.ID, labels ma
 			Select(conn.cols()...).
 			From(ConnectionsTable).
 			Where(sq.Eq{"id": id, "deleted_at": nil}).
+			Suffix(s.rowWriteLock()).
 			RunWith(tx).
 			QueryRow().
 			Scan(conn.fields()...)
@@ -1170,12 +1192,29 @@ func (s *service) PutConnectionLabels(ctx context.Context, id apid.ID, labels ma
 			return err
 		}
 
-		mergedLabels, now, err := s.putLabelsInTableTx(ctx, tx, ConnectionsTable, sq.Eq{"id": id, "deleted_at": nil}, labels)
+		mergedLabels, now, err := s.putLabelsInTableTx(
+			ctx,
+			tx,
+			ConnectionsTable,
+			sq.Eq{
+				"id":         id,
+				"deleted_at": nil,
+			},
+			conn.Labels,
+			labels,
+		)
 		if err != nil {
 			return err
 		}
+
 		// conn.Labels still holds the labels read before this write.
-		if err := changes.recordLabelsChange(ResourceChangeKindConnection, conn.Id, conn.Namespace, conn.Labels, mergedLabels); err != nil {
+		if err := changes.recordLabelsChange(
+			ResourceChangeKindConnection,
+			conn.Id,
+			conn.Namespace,
+			conn.Labels,
+			mergedLabels,
+		); err != nil {
 			return err
 		}
 
@@ -1193,7 +1232,11 @@ func (s *service) PutConnectionLabels(ctx context.Context, id apid.ID, labels ma
 }
 
 // UpdateConnectionAnnotations replaces all annotations on a connection within a single transaction.
-func (s *service) UpdateConnectionAnnotations(ctx context.Context, id apid.ID, annotations map[string]string) (*Connection, error) {
+func (s *service) UpdateConnectionAnnotations(
+	ctx context.Context,
+	id apid.ID,
+	annotations map[string]string,
+) (*Connection, error) {
 	if id == apid.Nil {
 		return nil, errors.New("connection id is required")
 	}
@@ -1222,7 +1265,16 @@ func (s *service) UpdateConnectionAnnotations(ctx context.Context, id apid.ID, a
 			return err
 		}
 
-		now, err := s.updateAnnotationsInTableTx(ctx, tx, ConnectionsTable, sq.Eq{"id": id, "deleted_at": nil}, Annotations(annotations))
+		now, err := s.updateAnnotationsInTableTx(
+			ctx,
+			tx,
+			ConnectionsTable,
+			sq.Eq{
+				"id":         id,
+				"deleted_at": nil,
+			},
+			Annotations(annotations),
+		)
 		if err != nil {
 			return err
 		}
@@ -1272,7 +1324,16 @@ func (s *service) PutConnectionAnnotations(ctx context.Context, id apid.ID, anno
 			return err
 		}
 
-		mergedAnnotations, now, err := s.putAnnotationsInTableTx(ctx, tx, ConnectionsTable, sq.Eq{"id": id, "deleted_at": nil}, annotations)
+		mergedAnnotations, now, err := s.putAnnotationsInTableTx(
+			ctx,
+			tx,
+			ConnectionsTable,
+			sq.Eq{
+				"id":         id,
+				"deleted_at": nil,
+			},
+			annotations,
+		)
 		if err != nil {
 			return err
 		}
@@ -1290,8 +1351,13 @@ func (s *service) PutConnectionAnnotations(ctx context.Context, id apid.ID, anno
 	return result, nil
 }
 
-// DeleteConnectionAnnotations removes the specified annotation keys from a connection within a single transaction.
-func (s *service) DeleteConnectionAnnotations(ctx context.Context, id apid.ID, keys []string) (*Connection, error) {
+// DeleteConnectionAnnotations removes the specified annotation keys from a
+// connection within a single transaction.
+func (s *service) DeleteConnectionAnnotations(
+	ctx context.Context,
+	id apid.ID,
+	keys []string,
+) (*Connection, error) {
 	if id == apid.Nil {
 		return nil, errors.New("connection id is required")
 	}
@@ -1318,7 +1384,16 @@ func (s *service) DeleteConnectionAnnotations(ctx context.Context, id apid.ID, k
 			return err
 		}
 
-		remainingAnnotations, now, err := s.deleteAnnotationsInTableTx(ctx, tx, ConnectionsTable, sq.Eq{"id": id, "deleted_at": nil}, keys)
+		remainingAnnotations, now, err := s.deleteAnnotationsInTableTx(
+			ctx,
+			tx,
+			ConnectionsTable,
+			sq.Eq{
+				"id":         id,
+				"deleted_at": nil,
+			},
+			keys,
+		)
 		if err != nil {
 			return err
 		}
@@ -1338,7 +1413,11 @@ func (s *service) DeleteConnectionAnnotations(ctx context.Context, id apid.ID, k
 
 // DeleteConnectionLabels removes the specified label keys from a connection within a single transaction.
 // Keys that don't exist are ignored.
-func (s *service) DeleteConnectionLabels(ctx context.Context, id apid.ID, keys []string) (*Connection, error) {
+func (s *service) DeleteConnectionLabels(
+	ctx context.Context,
+	id apid.ID,
+	keys []string,
+) (*Connection, error) {
 	if id == apid.Nil {
 		return nil, errors.New("connection id is required")
 	}
@@ -1360,6 +1439,7 @@ func (s *service) DeleteConnectionLabels(ctx context.Context, id apid.ID, keys [
 			Select(conn.cols()...).
 			From(ConnectionsTable).
 			Where(sq.Eq{"id": id, "deleted_at": nil}).
+			Suffix(s.rowWriteLock()).
 			RunWith(tx).
 			QueryRow().
 			Scan(conn.fields()...)
@@ -1370,7 +1450,17 @@ func (s *service) DeleteConnectionLabels(ctx context.Context, id apid.ID, keys [
 			return err
 		}
 
-		remainingLabels, now, err := s.deleteLabelsInTableTx(ctx, tx, ConnectionsTable, sq.Eq{"id": id, "deleted_at": nil}, keys)
+		remainingLabels, now, err := s.deleteLabelsInTableTx(
+			ctx,
+			tx,
+			ConnectionsTable,
+			sq.Eq{
+				"id":         id,
+				"deleted_at": nil,
+			},
+			conn.Labels,
+			keys,
+		)
 		if err != nil {
 			return err
 		}

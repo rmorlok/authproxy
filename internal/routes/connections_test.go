@@ -142,11 +142,15 @@ func TestConnections(t *testing.T) {
 		cfg, e := encrypt.NewTestEncryptService(cfg, db)
 		ctrl := gomock.NewController(t)
 		ac := asynqmock.NewMockClient(ctrl)
-		// Connection writes publish changes that queue subscriber tasks, such as
-		// ToolSet membership passes, which these route tests do not run.
+		// Connection writes may queue background tasks, which these route tests
+		// do not run.
 		ac.EXPECT().EnqueueContext(gomock.Any(), gomock.Any(), gomock.Any()).Return(nil, nil).AnyTimes()
 		rs := mock.NewMockClient(ctrl)
 		rs.EXPECT().Incr(gomock.Any(), gomock.Any()).Return(redis.NewIntCmd(context.Background())).AnyTimes()
+		// Connection writes record outbox changes, and each commit wakes the
+		// relay over Redis pub/sub. No relay runs in these tests.
+		rs.EXPECT().Publish(gomock.Any(), core.ResourceChangeWakeChannel, gomock.Any()).
+			Return(redis.NewIntResult(0, nil)).AnyTimes()
 		c := core.NewCoreService(cfg, db, e, rs, h, ac, test_utils.NewTestLogger())
 		assert.NoError(t, c.Migrate(context.Background()))
 		connectorfixture.Seed(t, db, e, resources...)

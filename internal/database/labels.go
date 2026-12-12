@@ -92,6 +92,23 @@ func (l Labels) Has(key string) bool {
 	return ok
 }
 
+// rowWriteLock returns the clause that locks the rows a SELECT reads until the
+// transaction ends, for a read-modify-write such as a label merge. Without it,
+// on PostgreSQL's read committed isolation, two writers can read the same
+// labels and the later commit overwrites the earlier one; a writer that then
+// compares the labels it read with the ones it wrote can also miss a change
+// and skip recording it in the resource change outbox. FOR NO KEY UPDATE
+// blocks other writers of the row but not inserts of rows that reference it.
+// SQLite needs no clause: a transaction that read before another committed
+// fails when it tries to write, rather than overwriting. Pass the result to
+// Suffix; an empty suffix adds nothing.
+func (s *service) rowWriteLock() string {
+	if s.cfg.GetProvider() == sconfig.DatabaseProviderPostgres {
+		return "FOR NO KEY UPDATE"
+	}
+	return ""
+}
+
 // Copy returns a deep copy of the labels.
 func (l Labels) Copy() Labels {
 	if l == nil {
@@ -104,25 +121,21 @@ func (l Labels) Copy() Labels {
 	return copy
 }
 
-// putLabelsInTableTx merges labels into an existing row's labels within a transaction.
-// Reads current labels, merges new ones, writes back with updated timestamp.
-// Returns the merged labels and the new updated_at time.
-func (s *service) putLabelsInTableTx(ctx context.Context, tx *sql.Tx, table string, where sq.Eq, newLabels map[string]string) (Labels, time.Time, error) {
-	var currentLabels Labels
-	err := s.sq.
-		Select("labels").
-		From(table).
-		Where(where).
-		RunWith(tx).
-		QueryRow().
-		Scan(&currentLabels)
-	if err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return nil, time.Time{}, ErrNotFound
-		}
-		return nil, time.Time{}, err
-	}
-
+// putLabelsInTableTx merges newLabels into current, the row's labels as the
+// caller read them, and writes the result with a new updated_at, within tx.
+// The caller must have read current with rowWriteLock, so no concurrent write
+// lands between that read and this write; the caller can then compare current
+// with the result to decide whether the labels changed. Returns the merged
+// labels and the new updated_at time. current is not modified.
+func (s *service) putLabelsInTableTx(
+	ctx context.Context,
+	tx *sql.Tx,
+	table string,
+	where sq.Eq,
+	current Labels,
+	newLabels map[string]string,
+) (Labels, time.Time, error) {
+	currentLabels := current.Copy()
 	if currentLabels == nil {
 		currentLabels = make(Labels)
 	}
@@ -154,25 +167,20 @@ func (s *service) putLabelsInTableTx(ctx context.Context, tx *sql.Tx, table stri
 	return currentLabels, now, nil
 }
 
-// deleteLabelsInTableTx removes label keys from an existing row's labels within a transaction.
-// Reads current labels, deletes specified keys, writes back with updated timestamp.
-// Returns the remaining labels and the new updated_at time.
-func (s *service) deleteLabelsInTableTx(ctx context.Context, tx *sql.Tx, table string, where sq.Eq, keys []string) (Labels, time.Time, error) {
-	var currentLabels Labels
-	err := s.sq.
-		Select("labels").
-		From(table).
-		Where(where).
-		RunWith(tx).
-		QueryRow().
-		Scan(&currentLabels)
-	if err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return nil, time.Time{}, ErrNotFound
-		}
-		return nil, time.Time{}, err
-	}
-
+// deleteLabelsInTableTx removes keys from current, the row's labels as the
+// caller read them, and writes the result with a new updated_at, within tx.
+// The caller must have read current with rowWriteLock, as for
+// putLabelsInTableTx. Returns the remaining labels and the new updated_at
+// time. current is not modified.
+func (s *service) deleteLabelsInTableTx(
+	ctx context.Context,
+	tx *sql.Tx,
+	table string,
+	where sq.Eq,
+	current Labels,
+	keys []string,
+) (Labels, time.Time, error) {
+	currentLabels := current.Copy()
 	if currentLabels != nil {
 		for _, k := range keys {
 			delete(currentLabels, k)
@@ -203,29 +211,23 @@ func (s *service) deleteLabelsInTableTx(ctx context.Context, tx *sql.Tx, table s
 	return currentLabels, now, nil
 }
 
-// replaceUserLabelsInTableTx replaces only the user-portion of an existing
-// row's labels, preserving any apxy/-prefixed system labels. Used by
-// UpdateXLabels endpoints (which expose a full-replace semantic to users
-// over the user-managed portion only — system labels are untouchable from
-// user input).
+// replaceUserLabelsInTableTx replaces only the user-portion of a row's labels,
+// preserving any apxy/-prefixed system labels from current, the row's labels
+// as the caller read them. Used by UpdateXLabels endpoints (which expose a
+// full-replace semantic to users over the user-managed portion only — system
+// labels are untouchable from user input). The caller must have read current
+// with rowWriteLock, as for putLabelsInTableTx.
 //
 // Returns the merged final label set written and the new updated_at time.
-func (s *service) replaceUserLabelsInTableTx(ctx context.Context, tx *sql.Tx, table string, where sq.Eq, newUserLabels Labels) (Labels, time.Time, error) {
-	var currentLabels Labels
-	err := s.sq.
-		Select("labels").
-		From(table).
-		Where(where).
-		RunWith(tx).
-		QueryRow().
-		Scan(&currentLabels)
-	if err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return nil, time.Time{}, ErrNotFound
-		}
-		return nil, time.Time{}, err
-	}
-
+func (s *service) replaceUserLabelsInTableTx(
+	ctx context.Context,
+	tx *sql.Tx,
+	table string,
+	where sq.Eq,
+	current Labels,
+	newUserLabels Labels,
+) (Labels, time.Time, error) {
+	currentLabels := current
 	_, apxy := SplitUserAndApxyLabels(currentLabels)
 	merged := MergeApxyAndUserLabels(newUserLabels, apxy)
 
@@ -581,7 +583,12 @@ func BuildCarriedLabels(parentRt string, parentLabels Labels) Labels {
 // expected for carry-forward materialization but are not strictly required —
 // a missing parent simply yields no carry-forward and the daily consistency
 // checker can reconcile later if the parent appears.
-func (s *service) fetchLabelsForCarryForward(ctx context.Context, runner sq.BaseRunner, table string, where sq.Eq) (Labels, error) {
+func (s *service) fetchLabelsForCarryForward(
+	ctx context.Context,
+	runner sq.BaseRunner,
+	table string,
+	where sq.Eq,
+) (Labels, error) {
 	var labels Labels
 	err := s.sq.
 		Select("labels").

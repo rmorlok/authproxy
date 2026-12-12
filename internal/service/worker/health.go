@@ -26,6 +26,13 @@ type workerHealth struct {
 	// asyncIsScheduler is true while this worker holds the scheduler lock.
 	asyncIsScheduler atomic.Bool
 
+	// isResourceChangeRelay is true while this worker holds the relay lock and
+	// runs the resource change relay.
+	isResourceChangeRelay atomic.Bool
+	// relayErr is true when the relay last stopped with an error other than
+	// losing its lock.
+	relayErr atomic.Bool
+
 	// workflowRunning is true while the workflow worker is running.
 	workflowRunning atomic.Bool
 	// workflowFailed latches when the workflow worker exits with an error.
@@ -44,6 +51,14 @@ func (h *workerHealth) onAsyncHealthCheck(err error) {
 func (h *workerHealth) onSchedulerHealthCheck(isScheduler bool, err error) {
 	h.schedulerErr.Store(err != nil)
 	h.asyncIsScheduler.Store(isScheduler)
+}
+
+// onRelayHealthCheck records whether this worker is running the resource
+// change relay and whether it last stopped with an error. Neither affects
+// readiness: only one worker relays, and a stopped relay is retried.
+func (h *workerHealth) onRelayHealthCheck(isRelay bool, err error) {
+	h.relayErr.Store(err != nil)
+	h.isResourceChangeRelay.Store(isRelay)
 }
 
 // asyncHealthy reports whether the Asynq server is running and its most recent

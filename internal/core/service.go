@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"sync/atomic"
 
 	"github.com/cschleiden/go-workflows/client"
 	wflib "github.com/cschleiden/go-workflows/workflow"
@@ -55,9 +56,9 @@ type service struct {
 	// Built once at NewCoreService from changeSubscribers.
 	registry *changeRegistry
 
-	// changes receives committed changes from producers. It is the registry in
-	// production; tests replace it with a recorder.
-	changes changePublisher
+	// relayWakeInFlight is set while a relay wake-up publish is running, so a
+	// burst of commits sends one wake-up rather than one each.
+	relayWakeInFlight atomic.Bool
 }
 
 // Option configures optional dependencies on the core service. The
@@ -134,8 +135,11 @@ func NewCoreService(
 		panic(fmt.Sprintf("invalid resource change subscribers: %v", err))
 	}
 	s.registry = registry
-	if s.changes == nil {
-		s.changes = registry
+
+	// Every process that writes through core wakes the relay after a commit
+	// that recorded a change, wherever the relay is running.
+	if s.db != nil {
+		s.db.SetResourceChangesCommittedHook(s.wakeResourceChangeRelay)
 	}
 
 	return s

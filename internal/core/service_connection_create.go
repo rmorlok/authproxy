@@ -64,15 +64,6 @@ func (s *service) CreateConnection(
 
 	connector := c.(*Connector)
 
-	// Subscribers may already depend on the new connection; ToolSets, for
-	// example, record a pending binding until setup completes.
-	s.publishChange(ctx, ResourceChange{
-		Kind:       ResourceKindConnection,
-		ResourceId: id,
-		Namespace:  namespace,
-		Aspects:    AspectCreated | AspectLabels,
-	})
-
 	logger.Info("created new connection",
 		"namespace", namespace,
 		"connector_id", c.GetId(),
@@ -137,15 +128,6 @@ func (s *service) UpdateConnection(
 		); err != nil {
 			return nil, err
 		}
-
-		// Labels decide selection, such as by ToolSets. The write has committed,
-		// so the change is published even if a later step of this update fails.
-		s.publishChange(ctx, ResourceChange{
-			Kind:       ResourceKindConnection,
-			ResourceId: id,
-			Namespace:  current.GetNamespace(),
-			Aspects:    AspectLabels,
-		})
 	}
 	if patch.Metadata.Annotations != nil {
 		if _, err := s.db.UpdateConnectionAnnotations(

@@ -7,12 +7,9 @@ import (
 	"github.com/hibiken/asynq"
 	"github.com/rmorlok/authproxy/internal/apid"
 	"github.com/rmorlok/authproxy/internal/database"
-	scommon "github.com/rmorlok/authproxy/internal/schema/common"
 	connectionschema "github.com/rmorlok/authproxy/internal/schema/resources/connection"
-	cschema "github.com/rmorlok/authproxy/internal/schema/resources/connectors"
 	"github.com/rmorlok/authproxy/internal/schema/resources/meta"
 	toolsetschema "github.com/rmorlok/authproxy/internal/schema/resources/toolsets"
-	"github.com/rmorlok/authproxy/internal/test_utils/connectorfixture"
 	"github.com/stretchr/testify/require"
 )
 
@@ -157,58 +154,6 @@ func connectionPatch(metadata meta.ObjectMetaPatch) *connectionschema.Connection
 		Metadata: &metadata,
 		Spec:     &connectionschema.ConnectionSpecPatch{},
 	}
-}
-
-// TestConnectionChangesPublishChanges checks which connection writes publish a
-// change, and that each names only the connection and what changed.
-func TestConnectionChangesPublishChanges(t *testing.T) {
-	r := newToolSetReconcileTest(t)
-	published := recordPublishedChanges(r.service)
-
-	// Core connection writes load the connection's connector, so seed a real one.
-	connectorId := apid.New(apid.PrefixConnector)
-	connectorfixture.Seed(t, r.db, r.encrypt, cschema.Connector{
-		TypeMeta: meta.NewTypeMeta(cschema.ConnectorKind),
-		Metadata: meta.ObjectMeta{ID: connectorId.String(), Namespace: "root", Generation: 1},
-		Spec: cschema.ConnectorSpec{Definition: cschema.ConnectorDefinition{
-			DisplayName: "Calendar",
-			Auth:        &cschema.Auth{InnerVal: &cschema.AuthApiKey{Type: cschema.AuthTypeAPIKey}},
-		}},
-	})
-	connectionId := apid.New(apid.PrefixConnection)
-	require.NoError(t, r.db.CreateConnection(r.ctx, &database.Connection{
-		Id:                  connectionId,
-		Namespace:           "root.team_a",
-		Name:                "owner",
-		State:               database.ConnectionStateSetup,
-		ConnectorId:         connectorId,
-		ConnectorGeneration: 1,
-	}))
-	connection, err := r.service.getConnection(r.ctx, connectionId)
-	require.NoError(t, err)
-	change := func(aspects ChangeAspects) ResourceChange {
-		return ResourceChange{Kind: ResourceKindConnection, ResourceId: connectionId, Namespace: "root.team_a", Aspects: aspects}
-	}
-
-	// Completing setup publishes a state change naming the connection.
-	require.NoError(t, connection.SetState(r.ctx, database.ConnectionStateConfigured))
-	require.Equal(t, []ResourceChange{change(AspectState)}, published.take())
-
-	// Name and annotation changes publish nothing.
-	name := scommon.ResourceName("renamed")
-	annotations := map[string]string{"note": "changed"}
-	_, err = r.service.UpdateConnection(r.ctx, connectionId, connectionPatch(meta.ObjectMetaPatch{Name: &name, Annotations: &annotations}))
-	require.NoError(t, err)
-	require.Empty(t, published.take())
-
-	// A label change publishes a labels change.
-	labels := map[string]string{"provider": "calendar"}
-	_, err = r.service.UpdateConnection(r.ctx, connectionId, connectionPatch(meta.ObjectMetaPatch{Labels: &labels}))
-	require.NoError(t, err)
-	require.Equal(t, []ResourceChange{change(AspectLabels)}, published.take())
-
-	// Publishing queued no subscriber task, because the recorder replaced delivery.
-	require.Empty(t, *r.enqueued)
 }
 
 // TestToolSetChangeSubscriber covers the ToolSet subscriber's filter and handler.
