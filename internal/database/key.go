@@ -899,7 +899,7 @@ func (s *service) DeleteKeyAnnotations(
 		ek.Annotations = remainingAnnotations
 		ek.UpdatedAt = now
 		result = &ek
-		
+
 		return nil
 	})
 
