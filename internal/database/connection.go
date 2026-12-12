@@ -324,7 +324,11 @@ func (s *service) CreateConnection(ctx context.Context, c *Connection) error {
 
 		// A new connection is created with its first effective labels, so
 		// label-based subscribers see it as a labels change too.
-		return changes.recordConnection(cpy.Id, cpy.Namespace, ResourceChangeAspectCreated|ResourceChangeAspectLabels)
+		return changes.recordConnection(
+			cpy.Id,
+			cpy.Namespace,
+			ResourceChangeAspectCreated|ResourceChangeAspectLabels,
+		)
 	})
 }
 
@@ -360,7 +364,13 @@ func (s *service) UpdateConnectionName(ctx context.Context, id apid.ID, name sco
 		return nil, fmt.Errorf("invalid connection name: %w", err)
 	}
 
-	if err := s.updateResourceNameAndSelfLabels(ctx, ConnectionsTable, id, name, ResourceChangeKindConnection); err != nil {
+	if err := s.updateResourceNameAndSelfLabels(
+		ctx,
+		ConnectionsTable,
+		id,
+		name,
+		ResourceChangeKindConnection,
+	); err != nil {
 		return nil, err
 	}
 	return s.GetConnection(ctx, id)
@@ -386,6 +396,7 @@ func (s *service) DeleteConnection(ctx context.Context, id apid.ID) error {
 		if err != nil {
 			return fmt.Errorf("failed to soft delete connection: %w", err)
 		}
+
 		if deleted {
 			return changes.recordConnection(id, namespace, ResourceChangeAspectDeleted)
 		}
@@ -402,6 +413,7 @@ func (s *service) DeleteConnection(ctx context.Context, id apid.ID) error {
 		if err != nil {
 			return fmt.Errorf("failed to soft delete connection: %w", err)
 		}
+
 		affected, err := dbResult.RowsAffected()
 		if err != nil {
 			return fmt.Errorf("failed to soft delete connection: %w", err)
@@ -412,6 +424,7 @@ func (s *service) DeleteConnection(ctx context.Context, id apid.ID) error {
 		if affected > 1 {
 			return errors.New("multiple connections were soft deleted")
 		}
+
 		return nil
 	})
 }
@@ -420,7 +433,11 @@ func (s *service) DeleteConnection(ctx context.Context, id apid.ID) error {
 // state change only when the state actually changed. Setting the current state
 // again still refreshes updated_at, as before, but records nothing. It returns
 // ErrNotFound when no live connection has id.
-func (s *service) SetConnectionState(ctx context.Context, id apid.ID, state ConnectionState) error {
+func (s *service) SetConnectionState(
+	ctx context.Context,
+	id apid.ID,
+	state ConnectionState,
+) error {
 	if id == apid.Nil {
 		return errors.New("connection id is required")
 	}
@@ -459,6 +476,7 @@ func (s *service) SetConnectionState(ctx context.Context, id apid.ID, state Conn
 		if err != nil {
 			return fmt.Errorf("failed to set connection state: %w", err)
 		}
+
 		affected, err := dbResult.RowsAffected()
 		if err != nil {
 			return fmt.Errorf("failed to set connection state: %w", err)
@@ -469,6 +487,7 @@ func (s *service) SetConnectionState(ctx context.Context, id apid.ID, state Conn
 		if affected > 1 {
 			return fmt.Errorf("multiple connections had state updated: %w", ErrViolation)
 		}
+
 		return nil
 	})
 }
@@ -476,7 +495,11 @@ func (s *service) SetConnectionState(ctx context.Context, id apid.ID, state Conn
 // updateConnectionReturningNamespace runs update against at most one
 // connection and returns that connection's namespace and whether a row was
 // updated. Callers use the namespace to record the change without another read.
-func (s *service) updateConnectionReturningNamespace(ctx context.Context, tx *sql.Tx, update sq.UpdateBuilder) (string, bool, error) {
+func (s *service) updateConnectionReturningNamespace(
+	ctx context.Context,
+	tx *sql.Tx,
+	update sq.UpdateBuilder,
+) (string, bool, error) {
 	rows, err := update.
 		Suffix("RETURNING namespace").
 		RunWith(tx).
@@ -494,12 +517,14 @@ func (s *service) updateConnectionReturningNamespace(ctx context.Context, tx *sq
 		}
 		updated++
 	}
+
 	if err := rows.Err(); err != nil {
 		return "", false, err
 	}
 	if updated > 1 {
 		return "", false, fmt.Errorf("multiple connections updated: %w", ErrViolation)
 	}
+
 	return namespace, updated == 1, nil
 }
 
