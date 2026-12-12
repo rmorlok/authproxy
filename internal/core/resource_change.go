@@ -137,7 +137,11 @@ func sweeperTaskType(sub ChangeSubscriber) string {
 // change again while the earlier task is still queued or retained is rejected
 // by asynq and counted as success. It returns the subscribers' errors joined,
 // after trying every interested subscriber.
-func (r *changeRegistry) dispatch(ctx context.Context, c ResourceChange, dedupeKey string) error {
+func (r *changeRegistry) dispatch(
+	ctx context.Context,
+	c ResourceChange,
+	dedupeKey string,
+) error {
 	var errs []error
 	for _, sub := range r.subscribers {
 		if !sub.Interested(c) {
@@ -160,12 +164,22 @@ func (r *changeRegistry) dispatch(ctx context.Context, c ResourceChange, dedupeK
 }
 
 // enqueue queues c as sub's change task with opts.
-func (r *changeRegistry) enqueue(ctx context.Context, sub ChangeSubscriber, c ResourceChange, opts ...asynq.Option) error {
+func (r *changeRegistry) enqueue(
+	ctx context.Context,
+	sub ChangeSubscriber,
+	c ResourceChange,
+	opts ...asynq.Option,
+) error {
 	payload, err := json.Marshal(c)
 	if err != nil {
 		return fmt.Errorf("encode resource change: %w", err)
 	}
-	_, err = r.ac.EnqueueContext(ctx, asynq.NewTask(subscriberTaskType(sub), payload), opts...)
+
+	_, err = r.ac.EnqueueContext(
+		ctx,
+		asynq.NewTask(subscriberTaskType(sub), payload),
+		opts...,
+	)
 	return err
 }
 
