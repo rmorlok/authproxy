@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 
 	"github.com/hibiken/asynq"
 	"github.com/rmorlok/authproxy/internal/apid"
@@ -58,6 +59,7 @@ func (t *toolSetChangeSubscriber) Handle(ctx context.Context, c ResourceChange) 
 	if c.ResourceId.IsNil() {
 		return fmt.Errorf("toolset change subscriber: connection id not specified: %w", asynq.SkipRetry)
 	}
+
 	return t.s.reconcileConnectionToolSets(ctx, c.ResourceId)
 }
 
@@ -83,7 +85,10 @@ func (t *toolSetChangeSubscriber) Sweep(ctx context.Context) error {
 //
 // One ToolSet's failure does not stop the others. Failures are returned together
 // so asynq retries the pass, which repeats only reads for finished work.
-func (s *service) reconcileConnectionToolSets(ctx context.Context, connectionId apid.ID) error {
+func (s *service) reconcileConnectionToolSets(
+	ctx context.Context,
+	connectionId apid.ID,
+) error {
 	connection, err := s.db.GetConnection(ctx, connectionId)
 	if errors.Is(err, database.ErrNotFound) {
 		return nil
@@ -101,13 +106,19 @@ func (s *service) reconcileConnectionToolSets(ctx context.Context, connectionId 
 			func(page pagination.PageResult[database.ToolSet]) (pagination.KeepGoing, error) {
 				for i := range page.Results {
 					logical := &page.Results[i]
-					if err := s.reconcileConnectionForToolSet(ctx, logical, connection); err != nil {
+					if err := s.reconcileConnectionForToolSet(
+						ctx,
+						logical,
+						connection,
+					); err != nil {
 						failures.record(s, logical.Id, connection.Id, err)
 					}
 				}
+
 				return pagination.Continue, ctx.Err()
 			},
 		)
+
 	if err != nil {
 		return err
 	}
@@ -133,7 +144,12 @@ func (s *service) reconcileConnectionForToolSet(
 ) error {
 	membership, err := s.loadToolSetMembership(ctx, logical)
 	if errors.Is(err, asynq.SkipRetry) {
-		s.logger.Warn("skipping toolset that cannot be reconciled", "toolset_id", logical.Id, "connection_id", connection.Id, "error", err)
+		s.logger.Warn(
+			"skipping toolset that cannot be reconciled",
+			"toolset_id", logical.Id,
+			"connection_id", connection.Id,
+			"error", err,
+		)
 		return nil
 	}
 	if err != nil {
@@ -160,12 +176,7 @@ func (s *service) reconcileConnectionForToolSet(
 // isToolSetBindableConnectionState reports whether a connection in state may gain
 // a binding. See toolSetBindableConnectionStates.
 func isToolSetBindableConnectionState(state database.ConnectionState) bool {
-	for _, bindable := range toolSetBindableConnectionStates {
-		if state == bindable {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(toolSetBindableConnectionStates, state)
 }
 
 // sweepToolSets requests a membership pass for every live ToolSet. It only fans
@@ -189,13 +200,18 @@ func (s *service) sweepToolSets(ctx context.Context) error {
 						_, err = s.ac.EnqueueContext(ctx, task)
 					}
 					if err != nil {
-						s.logger.Error("failed to enqueue toolset reconcile from sweep", "toolset_id", page.Results[i].Id, "error", err)
+						s.logger.Error(
+							"failed to enqueue toolset reconcile from sweep",
+							"toolset_id", page.Results[i].Id,
+							"error", err,
+						)
 						failed++
 						if first == nil {
 							first = err
 						}
 					}
 				}
+
 				return pagination.Continue, ctx.Err()
 			},
 		)
