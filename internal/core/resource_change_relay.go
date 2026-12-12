@@ -102,7 +102,11 @@ func (r *changeRelay) Run(ctx context.Context) error {
 			wait = backoff
 			// A wake-up during a backoff would retry a failing dependency early.
 			wakeable = nil
-			r.logger.Error("resource change relay drain failed", "error", err, "retry_in", backoff)
+			r.logger.Error(
+				"resource change relay drain failed",
+				"error", err,
+				"retry_in", backoff,
+			)
 		} else {
 			backoff = 0
 		}
