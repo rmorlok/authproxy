@@ -31,9 +31,10 @@ each of these sites. Deletion cleanup for ToolSets, which is still open under
 #953, would add more. Connection code would then change whenever any other
 resource's needs change.
 
-The same pattern already exists for label propagation:
+The same pattern existed for label propagation:
 `enqueueNamespaceLabelPropagation` and `enqueueConnectorLabelPropagation`
-queue `database/tasks` work from core whenever a parent's labels change.
+queued `database/tasks` work from core whenever a parent's labels changed.
+They were replaced by subscribers in #1162; see "As built" below.
 
 Test setup pays for it too. In #1092, 4 of 12 files only teach strict asynq
 mocks to accept the new task type, because every test that creates or changes
@@ -420,6 +421,27 @@ The relay and cutover landed in #1161:
     context travels in the task payload's `traceContext` field. The
     subscriber task opens a delivery span that is a child of the drain and
     links to asynq's own task span.
+
+Label propagation moved onto subscribers in #1162:
+
+- **Recording.** Namespace and connector label writes, renames, connector
+  generation upserts, and the label recomputes that propagation and the daily
+  consistency check run, record a labels change when the effective labels
+  change. Namespace changes have an empty resource id and carry their own
+  path as the namespace.
+- **Subscribers.** `namespace_labels` and `connector_labels` live in
+  `internal/core/resource_change_labels.go`. `enqueueNamespaceLabelPropagation`,
+  `enqueueConnectorLabelPropagation` and the
+  `database:propagate_namespace_labels` and
+  `database:propagate_connector_labels` tasks were removed.
+- **One level per task.** The namespace subscriber calls
+  `RefreshNamespaceLabelsCarryForwardLevel`, which refreshes the namespace's
+  own resources and recomputes its direct children. Each child that changes
+  records its own change, so the walk continues through the outbox and a
+  failure retries only its level. A recursive walk would also have been
+  repeated by every child's change.
+- **No sweeps.** Neither subscriber implements `ChangeSweeper`; the existing
+  daily `database:reconcile_carry_forward_labels` task is the backstop.
 
 ## Failure behavior
 

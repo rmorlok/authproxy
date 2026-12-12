@@ -39,6 +39,10 @@ type toolSetReconcileTest struct {
 	// onEnqueue, when set, runs as each task is enqueued. It stands in for a
 	// worker that picks a task up immediately, before the caller continues.
 	onEnqueue func(ctx context.Context, task *asynq.Task)
+
+	// enqueueErr, when set, is returned for every enqueue and nothing is
+	// queued, as when Redis is unavailable.
+	enqueueErr error
 }
 
 // newToolSetReconcileTest creates the namespaces the scenarios select across.
@@ -56,6 +60,9 @@ func newToolSetReconcileTest(t *testing.T) *toolSetReconcileTest {
 	ac := mock.NewMockClient(gomock.NewController(t))
 	ac.EXPECT().EnqueueContext(gomock.Any(), gomock.Any(), gomock.Any()).
 		DoAndReturn(func(ctx context.Context, task *asynq.Task, _ ...asynq.Option) (*asynq.TaskInfo, error) {
+			if r.enqueueErr != nil {
+				return nil, r.enqueueErr
+			}
 			*r.enqueued = append(*r.enqueued, task)
 			if r.onEnqueue != nil {
 				r.onEnqueue(ctx, task)

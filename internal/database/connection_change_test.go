@@ -179,14 +179,6 @@ func TestConnectionWritesRecordChanges(t *testing.T) {
 		require.Empty(t, f.drain(t))
 	})
 
-	t.Run("renaming an untracked resource records nothing", func(t *testing.T) {
-		f := newConnectionChangeFixture(t)
-
-		// Connectors share the rename helper but are untracked, so a real rename
-		// of one records no change of its own.
-		require.NoError(t, f.s.UpdateConnectorName(f.ctx, f.connectorId, "renamed-connector"))
-		require.Empty(t, f.drain(t))
-	})
 
 	t.Run("generation migration records labels only when they change", func(t *testing.T) {
 		f := newConnectionChangeFixture(t)
@@ -245,9 +237,12 @@ func TestParentRelabelsRecordConnectionChanges(t *testing.T) {
 		require.NoError(t, f.s.RefreshNamespaceLabelsCarryForward(f.ctx, "root.team"))
 
 		// Both connections in root.team changed; the one in root.other did not.
+		// The connector in root.team inherits the labels too, so it records a
+		// change for the connector label subscriber.
 		require.ElementsMatch(t, []ResourceChangeRecord{
 			connectionRecord(f.conn, "root.team", ResourceChangeAspectLabels),
 			connectionRecord(f.peer, "root.team", ResourceChangeAspectLabels),
+			connectorRecord(f.connectorId, "root.team"),
 		}, f.drain(t))
 
 		// Running the propagation again finds nothing to correct.

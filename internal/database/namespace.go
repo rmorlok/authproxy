@@ -801,6 +801,8 @@ func (l *listNamespacesFilters) Enumerate(ctx context.Context, callback paginati
 
 // UpdateNamespaceLabels replaces all labels on a namespace within a single transaction.
 // Unlike PutNamespaceLabels, this does a full replacement rather than a merge.
+// A change to the namespace's effective labels is recorded in the resource
+// change outbox in the same transaction, which drives carry-forward propagation.
 func (s *service) UpdateNamespaceLabels(ctx context.Context, path string, labels map[string]string) (*Namespace, error) {
 	if path == "" {
 		return nil, errors.New("namespace path is required")
@@ -814,7 +816,7 @@ func (s *service) UpdateNamespaceLabels(ctx context.Context, path string, labels
 
 	var result *Namespace
 
-	err := s.transaction(ctx, func(tx *sql.Tx) error {
+	err := s.transactionWithResourceChanges(ctx, func(tx *sql.Tx, changes *resourceChangeRecorder) error {
 		ns, err := s.getNamespaceByPathForWrite(ctx, tx, path)
 		if err != nil {
 			return err
@@ -835,6 +837,12 @@ func (s *service) UpdateNamespaceLabels(ctx context.Context, path string, labels
 			return err
 		}
 
+		// Descendants carry this namespace's labels forward, so record the
+		// change for the label propagation subscriber.
+		if err := changes.recordLabelsChange(ResourceChangeKindNamespace, apid.Nil, path, ns.Labels, merged); err != nil {
+			return err
+		}
+
 		ns.Labels = merged
 		ns.UpdatedAt = now
 		result = ns
@@ -850,6 +858,8 @@ func (s *service) UpdateNamespaceLabels(ctx context.Context, path string, labels
 
 // PutNamespaceLabels adds or updates the specified labels on a namespace within a single transaction.
 // Existing labels not in the provided map are preserved.
+// A change to the namespace's effective labels is recorded in the resource
+// change outbox in the same transaction, which drives carry-forward propagation.
 func (s *service) PutNamespaceLabels(ctx context.Context, path string, labels map[string]string) (*Namespace, error) {
 	if path == "" {
 		return nil, errors.New("namespace path is required")
@@ -865,7 +875,7 @@ func (s *service) PutNamespaceLabels(ctx context.Context, path string, labels ma
 
 	var result *Namespace
 
-	err := s.transaction(ctx, func(tx *sql.Tx) error {
+	err := s.transactionWithResourceChanges(ctx, func(tx *sql.Tx, changes *resourceChangeRecorder) error {
 		ns, err := s.getNamespaceByPathForWrite(ctx, tx, path)
 		if err != nil {
 			return err
@@ -886,6 +896,12 @@ func (s *service) PutNamespaceLabels(ctx context.Context, path string, labels ma
 			return err
 		}
 
+		// Descendants carry this namespace's labels forward, so record the
+		// change for the label propagation subscriber.
+		if err := changes.recordLabelsChange(ResourceChangeKindNamespace, apid.Nil, path, ns.Labels, mergedLabels); err != nil {
+			return err
+		}
+
 		ns.Labels = mergedLabels
 		ns.UpdatedAt = now
 		result = ns
@@ -901,6 +917,8 @@ func (s *service) PutNamespaceLabels(ctx context.Context, path string, labels ma
 
 // DeleteNamespaceLabels removes the specified label keys from a namespace within a single transaction.
 // Keys that don't exist are ignored.
+// A change to the namespace's effective labels is recorded in the resource
+// change outbox in the same transaction, which drives carry-forward propagation.
 func (s *service) DeleteNamespaceLabels(ctx context.Context, path string, keys []string) (*Namespace, error) {
 	if path == "" {
 		return nil, errors.New("namespace path is required")
@@ -916,7 +934,7 @@ func (s *service) DeleteNamespaceLabels(ctx context.Context, path string, keys [
 
 	var result *Namespace
 
-	err := s.transaction(ctx, func(tx *sql.Tx) error {
+	err := s.transactionWithResourceChanges(ctx, func(tx *sql.Tx, changes *resourceChangeRecorder) error {
 		ns, err := s.getNamespaceByPathForWrite(ctx, tx, path)
 		if err != nil {
 			return err
@@ -934,6 +952,12 @@ func (s *service) DeleteNamespaceLabels(ctx context.Context, path string, keys [
 			keys,
 		)
 		if err != nil {
+			return err
+		}
+
+		// Descendants carry this namespace's labels forward, so record the
+		// change for the label propagation subscriber.
+		if err := changes.recordLabelsChange(ResourceChangeKindNamespace, apid.Nil, path, ns.Labels, remainingLabels); err != nil {
 			return err
 		}
 

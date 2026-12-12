@@ -165,18 +165,19 @@ func TestCreateConnectorValidationErrors(t *testing.T) {
 }
 
 func TestUpdateConnectorName(t *testing.T) {
-	t.Run("enqueues connection label propagation", func(t *testing.T) {
+	t.Run("renames without queueing propagation directly", func(t *testing.T) {
 		ctrl := gomock.NewController(t)
-		s, db, _, _, ac, _ := FullMockService(t, ctrl)
+		// The queue mock has no expectations, so any direct enqueue fails the
+		// test: the database records the change and a subscriber propagates it.
+		s, db, _, _, _, _ := FullMockService(t, ctrl)
 		id := apid.MustParse("cxr_testrename000001")
 
 		db.EXPECT().UpdateConnectorName(gomock.Any(), id, scommon.ResourceName("renamed")).Return(nil)
-		ac.EXPECT().EnqueueContext(gomock.Any(), gomock.Any()).Return(nil, nil)
 
 		require.NoError(t, s.UpdateConnectorName(context.Background(), id, "renamed"))
 	})
 
-	t.Run("does not enqueue after database failure", func(t *testing.T) {
+	t.Run("maps a missing connector to not found", func(t *testing.T) {
 		ctrl := gomock.NewController(t)
 		s, db, _, _, _, _ := FullMockService(t, ctrl)
 		id := apid.MustParse("cxr_testrename000002")

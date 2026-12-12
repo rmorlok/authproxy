@@ -14,6 +14,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/golang/mock/gomock"
+	"github.com/redis/go-redis/v9"
 	asynqmock "github.com/rmorlok/authproxy/internal/apasynq/mock"
 	auth2 "github.com/rmorlok/authproxy/internal/apauth/service"
 	"github.com/rmorlok/authproxy/internal/apctx"
@@ -76,11 +77,11 @@ func TestNamespaces(t *testing.T) {
 		cfg, e := encrypt.NewTestEncryptService(cfg, db)
 		ctrl := gomock.NewController(t)
 		ac := asynqmock.NewMockClient(ctrl)
-		// Namespace label changes enqueue a propagation task. The route-level
-		// tests are not interested in the asynq side; allow any number of
-		// enqueue calls and let them succeed silently.
-		ac.EXPECT().EnqueueContext(gomock.Any(), gomock.Any()).AnyTimes().Return(nil, nil)
 		rs := mock.NewMockClient(ctrl)
+		// Namespace label changes record outbox changes, and each commit wakes
+		// the relay over Redis pub/sub. No relay runs in these tests.
+		rs.EXPECT().Publish(gomock.Any(), core.ResourceChangeWakeChannel, gomock.Any()).
+			Return(redis.NewIntResult(0, nil)).AnyTimes()
 		c := core.NewCoreService(cfg, db, e, rs, h, ac, test_utils.NewTestLogger())
 		assert.NoError(t, c.Migrate(ctx))
 		nr := NewNamespacesRoutes(cfg, auth, c)
@@ -88,13 +89,13 @@ func TestNamespaces(t *testing.T) {
 		nr.Register(r)
 
 		return &TestSetup{
-				Gin:      r,
-				Cfg:      cfg,
-				AuthUtil: authUtil,
-				Db:       db,
-			}, func() {
-				ctrl.Finish()
-			}
+			Gin:      r,
+			Cfg:      cfg,
+			AuthUtil: authUtil,
+			Db:       db,
+		}, func() {
+			ctrl.Finish()
+		}
 	}
 
 	t.Run("get namespace", func(t *testing.T) {

@@ -2195,6 +2195,20 @@ func (mr *MockDBMockRecorder) RefreshNamespaceLabelsCarryForward(ctx, nsPath int
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "RefreshNamespaceLabelsCarryForward", reflect.TypeOf((*MockDB)(nil).RefreshNamespaceLabelsCarryForward), ctx, nsPath)
 }
 
+// RefreshNamespaceLabelsCarryForwardLevel mocks base method.
+func (m *MockDB) RefreshNamespaceLabelsCarryForwardLevel(ctx context.Context, nsPath string) error {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "RefreshNamespaceLabelsCarryForwardLevel", ctx, nsPath)
+	ret0, _ := ret[0].(error)
+	return ret0
+}
+
+// RefreshNamespaceLabelsCarryForwardLevel indicates an expected call of RefreshNamespaceLabelsCarryForwardLevel.
+func (mr *MockDBMockRecorder) RefreshNamespaceLabelsCarryForwardLevel(ctx, nsPath interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "RefreshNamespaceLabelsCarryForwardLevel", reflect.TypeOf((*MockDB)(nil).RefreshNamespaceLabelsCarryForwardLevel), ctx, nsPath)
+}
+
 // ReplaceExplicitToolSetInventory mocks base method.
 func (m *MockDB) ReplaceExplicitToolSetInventory(ctx context.Context, install database.ToolSetInventoryInstall, expectedGeneration uint64) (*database.ToolSetBinding, error) {
 	m.ctrl.T.Helper()

@@ -9,30 +9,9 @@ import (
 	"github.com/rmorlok/authproxy/internal/apid"
 	"github.com/rmorlok/authproxy/internal/core/iface"
 	"github.com/rmorlok/authproxy/internal/database"
-	dbtasks "github.com/rmorlok/authproxy/internal/database/tasks"
 	scommon "github.com/rmorlok/authproxy/internal/schema/common"
 	cschema "github.com/rmorlok/authproxy/internal/schema/resources/connectors"
 )
-
-// enqueueConnectorLabelPropagation enqueues an asynq task that
-// refreshes the materialized apxy/cxr/* portion of every connection
-// pointing at the logical connector. Failures to enqueue are logged but do not
-// fail the originating request — the daily consistency checker (#198)
-// covers any drift if the task is dropped.
-func (s *service) enqueueConnectorLabelPropagation(
-	ctx context.Context,
-	id apid.ID,
-) {
-	task, err := dbtasks.NewPropagateConnectorLabelsTask(id)
-	if err != nil {
-		s.logger.Error("failed to build connector label propagation task", "id", id, "error", err)
-		return
-	}
-
-	if _, err := s.ac.EnqueueContext(ctx, task); err != nil {
-		s.logger.Error("failed to enqueue connector label propagation task", "id", id, "error", err)
-	}
-}
 
 func (s *service) UpdateDraftConnectorGeneration(
 	ctx context.Context,
@@ -105,7 +84,6 @@ func (s *service) updateDraftConnectorGeneration(
 		return nil, fmt.Errorf("failed to upsert connector generation: %w", err)
 	}
 
-	s.enqueueConnectorLabelPropagation(ctx, id)
 	return s.getConnectorGeneration(ctx, id, generation)
 }
 
@@ -163,7 +141,6 @@ func (s *service) UpdateConnector(
 		if _, err := s.db.UpdateConnectorLabels(ctx, id, desired.Metadata.Labels); err != nil {
 			return nil, mapDatabaseError(err)
 		}
-		s.enqueueConnectorLabelPropagation(ctx, id)
 	}
 
 	if !maps.Equal(current.GetAnnotations(), desired.Metadata.Annotations) {
