@@ -519,7 +519,7 @@ func (s *service) PublishToolSetGeneration(
 	if err := tx.Commit(); err != nil {
 		return nil, fmt.Errorf("failed to commit toolset publication: %w", err)
 	}
-	
+
 	changes.committed()
 
 	return &result, nil
