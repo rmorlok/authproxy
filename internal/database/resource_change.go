@@ -11,6 +11,7 @@ import (
 
 	sq "github.com/Masterminds/squirrel"
 	"github.com/google/uuid"
+	apauthcore "github.com/rmorlok/authproxy/internal/apauth/core"
 	"github.com/rmorlok/authproxy/internal/apctx"
 	"github.com/rmorlok/authproxy/internal/apid"
 )
@@ -90,6 +91,14 @@ type ResourceChangeRecord struct {
 
 	// Aspects says what changed. At least one defined aspect is required.
 	Aspects ResourceChangeAspects
+
+	// ActorId is the actor whose request made the change, or empty when no
+	// actor was on the write's context, such as for background label
+	// propagation. A recorder fills it from its transaction's context when the
+	// caller leaves it empty. It is for logging, telemetry and audit only:
+	// subscribers read current state and must not behave differently based on
+	// who made the change.
+	ActorId apid.ID
 }
 
 // validate reports ErrInvalidResourceChange when r cannot be recorded.
@@ -133,6 +142,7 @@ func (c *ResourceChange) cols() []string {
 		"resource_id",
 		"namespace",
 		"aspects",
+		"actor_id",
 		"created_at",
 	}
 }
@@ -145,6 +155,7 @@ func (c *ResourceChange) fields() []any {
 		&c.ResourceId,
 		&c.Namespace,
 		&c.Aspects,
+		&c.ActorId,
 		&c.CreatedAt,
 	}
 }
@@ -214,6 +225,7 @@ func (s *service) recordResourceChange(
 			"resource_id",
 			"namespace",
 			"aspects",
+			"actor_id",
 			"created_at",
 		).
 		// The id is bound as a plain string because apid.ID stores an empty id as
@@ -223,6 +235,8 @@ func (s *service) recordResourceChange(
 			string(change.ResourceId),
 			change.Namespace,
 			change.Aspects,
+			// An empty actor id is stored as NULL.
+			change.ActorId,
 			apctx.GetNowUtcMicrosecond(ctx),
 		).
 		RunWith(tx).
@@ -242,10 +256,20 @@ type resourceChangeRecorder struct {
 	ctx      context.Context
 	tx       *sql.Tx
 	recorded bool
+
+	// actorId is the actor on the transaction's context when it began, or
+	// empty when there was none. Record stamps it on changes that don't name
+	// an actor of their own.
+	actorId apid.ID
 }
 
-// Record appends change to the outbox inside the recorder's transaction.
+// Record appends change to the outbox inside the recorder's transaction. A
+// change that doesn't name an actor is attributed to the actor on the
+// transaction's context, if any.
 func (r *resourceChangeRecorder) Record(change ResourceChangeRecord) error {
+	if change.ActorId.IsNil() {
+		change.ActorId = r.actorId
+	}
 	if err := r.s.recordResourceChange(r.ctx, r.tx, change); err != nil {
 		return err
 	}
@@ -389,7 +413,7 @@ func (s *service) transactionWithResourceChanges(
 	ctx context.Context,
 	fn func(tx *sql.Tx, changes *resourceChangeRecorder) error,
 ) error {
-	recorder := &resourceChangeRecorder{s: s, ctx: ctx}
+	recorder := &resourceChangeRecorder{s: s, ctx: ctx, actorId: actorIdFromContext(ctx)}
 	err := s.transaction(ctx, func(tx *sql.Tx) error {
 		recorder.tx = tx
 		return fn(tx, recorder)
@@ -402,6 +426,17 @@ func (s *service) transactionWithResourceChanges(
 		s.notifyResourceChangesCommitted()
 	}
 	return nil
+}
+
+// actorIdFromContext returns the id of the authenticated actor on ctx, or an
+// empty id when the context carries no authenticated request, as in background
+// tasks.
+func actorIdFromContext(ctx context.Context) apid.ID {
+	actor := apauthcore.ActorFromContext(ctx)
+	if actor == nil {
+		return apid.Nil
+	}
+	return actor.GetId()
 }
 
 // ClaimResourceChanges leases up to limit unpublished changes, in id order, to

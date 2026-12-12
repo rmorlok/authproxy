@@ -221,6 +221,7 @@ create table resource_changes (
   resource_id   text not null default '',
   namespace     text not null,
   aspects       integer not null,
+  actor_id      text,
   created_at    timestamp not null,
   claimed_until timestamp,
   claim_token   text,
@@ -233,6 +234,11 @@ create index idx_resource_changes_published_at
   on resource_changes (published_at);
 ```
 
+- `actor_id` is the actor whose request made the change, read from the
+  write's context, or NULL for background writes such as label propagation.
+  It was added in a later migration (#1177). It is for logging, telemetry
+  and audit only: subscribers still read current state and never decide
+  anything based on who made the change.
 - `id` gives a rough order for claiming but is never used as a high-water
   mark. On PostgreSQL a lower id can commit after a higher one, so the relay
   selects by `published_at is null` and never by "ids after N".
