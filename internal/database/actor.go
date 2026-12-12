@@ -1138,7 +1138,17 @@ func (s *service) DeleteActorLabels(ctx context.Context, id apid.ID, keys []stri
 			return err
 		}
 
-		remainingLabels, now, err := s.deleteLabelsInTableTx(ctx, tx, ActorTable, sq.Eq{"id": id, "deleted_at": nil}, actor.Labels, keys)
+		remainingLabels, now, err := s.deleteLabelsInTableTx(
+			ctx,
+			tx,
+			ActorTable,
+			sq.Eq{
+				"id":         id,
+				"deleted_at": nil,
+			},
+			actor.Labels,
+			keys,
+		)
 		if err != nil {
 			return err
 		}
