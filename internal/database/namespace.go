@@ -225,20 +225,33 @@ func advanceNamespaceState(cur NamespaceState, next NamespaceState) NamespaceSta
 	return next
 }
 
-func (s *service) getNamespaceByPath(ctx context.Context, tx sq.BaseRunner, path string) (*Namespace, error) {
+func (s *service) getNamespaceByPath(
+	ctx context.Context,
+	tx sq.BaseRunner,
+	path string,
+) (*Namespace, error) {
 	return s.readNamespaceByPath(ctx, tx, path, "")
 }
 
 // getNamespaceByPathForWrite reads a namespace like getNamespaceByPath, locking
 // its row with rowWriteLock until tx ends, for a read-modify-write of the row.
-func (s *service) getNamespaceByPathForWrite(ctx context.Context, tx sq.BaseRunner, path string) (*Namespace, error) {
+func (s *service) getNamespaceByPathForWrite(
+	ctx context.Context,
+	tx sq.BaseRunner,
+	path string,
+) (*Namespace, error) {
 	return s.readNamespaceByPath(ctx, tx, path, s.rowWriteLock())
 }
 
 // readNamespaceByPath reads the live namespace at path through tx, appending
 // lock, which may be empty, to the query. It returns ErrNotFound when there is
 // no such namespace.
-func (s *service) readNamespaceByPath(ctx context.Context, tx sq.BaseRunner, path string, lock string) (*Namespace, error) {
+func (s *service) readNamespaceByPath(
+	ctx context.Context,
+	tx sq.BaseRunner,
+	path string,
+	lock string,
+) (*Namespace, error) {
 	var result Namespace
 	err := s.sq.
 		Select(result.cols()...).
@@ -807,7 +820,17 @@ func (s *service) UpdateNamespaceLabels(ctx context.Context, path string, labels
 			return err
 		}
 
-		merged, now, err := s.replaceUserLabelsInTableTx(ctx, tx, NamespacesTable, sq.Eq{"path": path, "deleted_at": nil}, ns.Labels, Labels(labels))
+		merged, now, err := s.replaceUserLabelsInTableTx(
+			ctx,
+			tx,
+			NamespacesTable,
+			sq.Eq{
+				"path":       path,
+				"deleted_at": nil,
+			},
+			ns.Labels,
+			Labels(labels),
+		)
 		if err != nil {
 			return err
 		}
@@ -848,7 +871,17 @@ func (s *service) PutNamespaceLabels(ctx context.Context, path string, labels ma
 			return err
 		}
 
-		mergedLabels, now, err := s.putLabelsInTableTx(ctx, tx, NamespacesTable, sq.Eq{"path": path, "deleted_at": nil}, ns.Labels, labels)
+		mergedLabels, now, err := s.putLabelsInTableTx(
+			ctx,
+			tx,
+			NamespacesTable,
+			sq.Eq{
+				"path":       path,
+				"deleted_at": nil,
+			},
+			ns.Labels,
+			labels,
+		)
 		if err != nil {
 			return err
 		}
@@ -889,7 +922,17 @@ func (s *service) DeleteNamespaceLabels(ctx context.Context, path string, keys [
 			return err
 		}
 
-		remainingLabels, now, err := s.deleteLabelsInTableTx(ctx, tx, NamespacesTable, sq.Eq{"path": path, "deleted_at": nil}, ns.Labels, keys)
+		remainingLabels, now, err := s.deleteLabelsInTableTx(
+			ctx,
+			tx,
+			NamespacesTable,
+			sq.Eq{
+				"path":       path,
+				"deleted_at": nil,
+			},
+			ns.Labels,
+			keys,
+		)
 		if err != nil {
 			return err
 		}
