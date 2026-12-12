@@ -330,7 +330,11 @@ func (s *service) UpdateKey(ctx context.Context, id apid.ID, updates map[string]
 
 // UpdateKeyName renames one live key and refreshes its self-implicit name
 // label without changing its immutable ID.
-func (s *service) UpdateKeyName(ctx context.Context, id apid.ID, name scommon.ResourceName) (*Key, error) {
+func (s *service) UpdateKeyName(
+	ctx context.Context,
+	id apid.ID,
+	name scommon.ResourceName,
+) (*Key, error) {
 	if id.IsNil() {
 		return nil, errors.New("key id is required")
 	}
@@ -434,7 +438,11 @@ func (s *service) SetKeyState(ctx context.Context, id apid.ID, state KeyState) e
 }
 
 // UpdateKeyLabels replaces all labels on an encryption key within a single transaction.
-func (s *service) UpdateKeyLabels(ctx context.Context, id apid.ID, labels map[string]string) (*Key, error) {
+func (s *service) UpdateKeyLabels(
+	ctx context.Context,
+	id apid.ID,
+	labels map[string]string,
+) (*Key, error) {
 	if id.IsNil() {
 		return nil, errors.New("encryption key id is required")
 	}
@@ -464,7 +472,17 @@ func (s *service) UpdateKeyLabels(ctx context.Context, id apid.ID, labels map[st
 			return err
 		}
 
-		merged, now, err := s.replaceUserLabelsInTableTx(ctx, tx, KeysTable, sq.Eq{"id": id, "deleted_at": nil}, ek.Labels, Labels(labels))
+		merged, now, err := s.replaceUserLabelsInTableTx(
+			ctx,
+			tx,
+			KeysTable,
+			sq.Eq{
+				"id":         id,
+				"deleted_at": nil,
+			},
+			ek.Labels,
+			Labels(labels),
+		)
 		if err != nil {
 			return err
 		}
@@ -514,7 +532,17 @@ func (s *service) PutKeyLabels(ctx context.Context, id apid.ID, labels map[strin
 			return err
 		}
 
-		mergedLabels, now, err := s.putLabelsInTableTx(ctx, tx, KeysTable, sq.Eq{"id": id, "deleted_at": nil}, ek.Labels, labels)
+		mergedLabels, now, err := s.putLabelsInTableTx(
+			ctx,
+			tx,
+			KeysTable,
+			sq.Eq{
+				"id":         id,
+				"deleted_at": nil,
+			},
+			ek.Labels,
+			labels,
+		)
 		if err != nil {
 			return err
 		}
@@ -564,7 +592,17 @@ func (s *service) DeleteKeyLabels(ctx context.Context, id apid.ID, keys []string
 			return err
 		}
 
-		remainingLabels, now, err := s.deleteLabelsInTableTx(ctx, tx, KeysTable, sq.Eq{"id": id, "deleted_at": nil}, ek.Labels, keys)
+		remainingLabels, now, err := s.deleteLabelsInTableTx(
+			ctx,
+			tx,
+			KeysTable,
+			sq.Eq{
+				"id":         id,
+				"deleted_at": nil,
+			},
+			ek.Labels,
+			keys,
+		)
 		if err != nil {
 			return err
 		}
@@ -660,7 +698,16 @@ func (s *service) PutKeyAnnotations(ctx context.Context, id apid.ID, annotations
 			return err
 		}
 
-		mergedAnnotations, now, err := s.putAnnotationsInTableTx(ctx, tx, KeysTable, sq.Eq{"id": id, "deleted_at": nil}, annotations)
+		mergedAnnotations, now, err := s.putAnnotationsInTableTx(
+			ctx,
+			tx,
+			KeysTable,
+			sq.Eq{
+				"id":         id,
+				"deleted_at": nil,
+			},
+			annotations,
+		)
 		if err != nil {
 			return err
 		}
@@ -705,7 +752,16 @@ func (s *service) DeleteKeyAnnotations(ctx context.Context, id apid.ID, keys []s
 			return err
 		}
 
-		remainingAnnotations, now, err := s.deleteAnnotationsInTableTx(ctx, tx, KeysTable, sq.Eq{"id": id, "deleted_at": nil}, keys)
+		remainingAnnotations, now, err := s.deleteAnnotationsInTableTx(
+			ctx,
+			tx,
+			KeysTable,
+			sq.Eq{
+				"id":         id,
+				"deleted_at": nil,
+			},
+			keys,
+		)
 		if err != nil {
 			return err
 		}
