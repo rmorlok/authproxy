@@ -213,6 +213,7 @@ func (s *service) ensureConnectorForDefinition(
 	if err != nil {
 		return wrapDatabaseMutationError("failed to create connector", err)
 	}
+
 	if err := changes.recordChange(
 		ResourceChangeKindConnector,
 		connector.Id,
@@ -221,11 +222,13 @@ func (s *service) ensureConnectorForDefinition(
 	); err != nil {
 		return err
 	}
+
 	cv.Name = connector.Name
 	cv.Labels = connector.Labels
 	cv.Annotations = connector.Annotations
 	cv.CreatedAt = connector.CreatedAt
 	cv.UpdatedAt = connector.UpdatedAt
+
 	return nil
 }
 
@@ -369,7 +372,13 @@ func (s *service) UpdateConnectorAnnotations(
 			return err
 		}
 
-		if err := changes.recordAnnotationsChange(ResourceChangeKindConnector, id, connector.Namespace, connector.Annotations, annotations); err != nil {
+		if err := changes.recordAnnotationsChange(
+			ResourceChangeKindConnector,
+			id,
+			connector.Namespace,
+			connector.Annotations,
+			annotations,
+		); err != nil {
 			return err
 		}
 
