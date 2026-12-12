@@ -132,7 +132,7 @@ func TestChangeRegistryDispatch(t *testing.T) {
 		require.Len(t, queued, 1)
 		require.Equal(t, "core:resource_change:connections", queued[0].Type())
 
-		// The payload is the change itself.
+		// The payload carries the change at its top level.
 		var payload ResourceChange
 		require.NoError(t, json.Unmarshal(queued[0].Payload(), &payload))
 		require.Equal(t, change, payload)

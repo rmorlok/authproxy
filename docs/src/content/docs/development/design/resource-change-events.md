@@ -407,7 +407,19 @@ The relay and cutover landed in #1161:
   itself. A change that isn't a database write can bring it back.
 - **Purge.** The daily `database:purge_published_resource_changes` task
   deletes rows published more than 24 hours ago.
-- **Metrics and tracing** follow in a separate pull request.
+- **Metrics and tracing** are in `internal/core/resource_change_telemetry.go`.
+  - **Backlog gauges.** Only the process running the relay reports them,
+    registering a callback when the relay starts and removing it when it
+    stops, so the gauges aren't repeated by every worker.
+  - **Dispatch counter.** Besides the subscriber, it carries the change's kind
+    and a result of `queued`, `deduplicated` or `failed`. Both are bounded
+    sets.
+  - **Drain spans.** A drain's span starts at its first non-empty claim, so
+    idle polls emit no spans.
+  - **Trace context.** Asynq tasks have no headers, so the drain's trace
+    context travels in the task payload's `traceContext` field. The
+    subscriber task opens a delivery span that is a child of the drain and
+    links to asynq's own task span.
 
 ## Failure behavior
 

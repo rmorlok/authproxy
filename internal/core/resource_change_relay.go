@@ -8,6 +8,8 @@ import (
 	"strconv"
 	"time"
 
+	"go.opentelemetry.io/otel/trace"
+
 	"github.com/rmorlok/authproxy/internal/apid"
 	"github.com/rmorlok/authproxy/internal/apredis"
 	"github.com/rmorlok/authproxy/internal/database"
@@ -86,6 +88,15 @@ func (s *service) RunResourceChangeRelay(ctx context.Context) error {
 // backs off exponentially up to relayMaxBackoff, ignoring wake-ups, and tries
 // again. Run returns nil when ctx ends.
 func (r *changeRelay) Run(ctx context.Context) error {
+	// Only the relay's process reports the backlog gauges, so they aren't
+	// repeated by every worker.
+	stopBacklog, err := r.registry.tel.observeBacklog(r.db)
+	if err != nil {
+		r.logger.Warn("failed to observe resource change backlog", "error", err)
+	} else {
+		defer stopBacklog()
+	}
+
 	wake := r.subscribeWake(ctx)
 	backoff := time.Duration(0)
 
@@ -164,34 +175,60 @@ func (r *changeRelay) subscribeWake(ctx context.Context) <-chan struct{} {
 	return wake
 }
 
+// drainStats totals one drain's batches, for its span.
+type drainStats struct {
+	batches int
+	claimed int
+	merged  int
+	marked  int64
+}
+
 // drain claims and delivers batches until a claim comes back empty. A drain
-// that finds nothing logs nothing.
-func (r *changeRelay) drain(ctx context.Context) error {
-	for {
-		claimed, err := r.relayBatch(ctx)
-		if err != nil {
-			return err
+// that finds nothing logs nothing and opens no span, so idle polls stay quiet.
+// A drain that finds changes opens a span at its first non-empty claim and
+// runs the rest of the drain under it, so dispatched tasks carry its trace
+// context to subscribers.
+func (r *changeRelay) drain(ctx context.Context) (err error) {
+	var stats drainStats
+	var span trace.Span
+	defer func() {
+		if span != nil {
+			endDrain(span, stats, err)
 		}
-		if claimed == 0 {
+	}()
+
+	for {
+		claim, err := r.db.ClaimResourceChanges(ctx, r.batchSize, r.rowLease)
+		if err != nil {
+			return fmt.Errorf("claim resource changes: %w", err)
+		}
+		if len(claim.Changes) == 0 {
 			return nil
+		}
+		if span == nil {
+			ctx, span = r.registry.tel.startDrain(ctx)
+		}
+
+		stats.batches++
+		stats.claimed += len(claim.Changes)
+		if err := r.deliver(ctx, claim, &stats); err != nil {
+			return err
 		}
 	}
 }
 
-// relayBatch claims one batch, dispatches it and marks it published, returning
-// how many rows it claimed. If any dispatch fails, the batch is left unmarked:
-// its row lease expires and it is claimed again, and the subscribers that did
-// receive it are deduplicated by task id.
-func (r *changeRelay) relayBatch(ctx context.Context) (int, error) {
-	claim, err := r.db.ClaimResourceChanges(ctx, r.batchSize, r.rowLease)
-	if err != nil {
-		return 0, fmt.Errorf("claim resource changes: %w", err)
-	}
-	if len(claim.Changes) == 0 {
-		return 0, nil
-	}
-
+// deliver dispatches one claimed batch and marks it published, adding to
+// stats. If any dispatch fails, the batch is left unmarked: its row lease
+// expires and it is claimed again, and the subscribers that did receive it
+// are deduplicated by task id.
+func (r *changeRelay) deliver(
+	ctx context.Context,
+	claim *database.ResourceChangeClaim,
+	stats *drainStats,
+) error {
 	merged := mergeResourceChanges(claim.Changes)
+	stats.merged += len(merged)
+
 	var errs []error
 	for _, m := range merged {
 		if err := r.registry.dispatch(
@@ -203,13 +240,14 @@ func (r *changeRelay) relayBatch(ctx context.Context) (int, error) {
 		}
 	}
 	if len(errs) > 0 {
-		return len(claim.Changes), errors.Join(errs...)
+		return errors.Join(errs...)
 	}
 
 	marked, err := r.db.MarkResourceChangesPublished(ctx, claim)
 	if err != nil {
-		return len(claim.Changes), fmt.Errorf("mark resource changes published: %w", err)
+		return fmt.Errorf("mark resource changes published: %w", err)
 	}
+	stats.marked += marked
 	if marked < int64(len(claim.Changes)) {
 		// The lease lapsed and another claim took some rows; that claim delivers
 		// them, and task ids deduplicate what this one already dispatched.
@@ -227,7 +265,7 @@ func (r *changeRelay) relayBatch(ctx context.Context) (int, error) {
 		"marked", marked,
 	)
 
-	return len(claim.Changes), nil
+	return nil
 }
 
 // mergedResourceChange is one resource's changes within a batch, combined.
