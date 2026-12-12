@@ -252,7 +252,12 @@ func (s *service) CreateToolSetGeneration(
 	}
 
 	// A new draft generation is a change to the ToolSet's definition.
-	if err := changes.recordChange(ResourceChangeKindToolSet, id, toolSetNamespace, ResourceChangeAspectSpec); err != nil {
+	if err := changes.recordChange(
+		ResourceChangeKindToolSet,
+		id,
+		toolSetNamespace,
+		ResourceChangeAspectSpec,
+	); err != nil {
 		return nil, err
 	}
 
@@ -440,6 +445,7 @@ func (s *service) PublishToolSetGeneration(
 	defer tx.Rollback()
 
 	changes := s.resourceChangeRecorderForTx(ctx, tx)
+
 	toolSetNamespace, err := s.lockToolSetForGenerationWrite(ctx, tx, id)
 	if err != nil {
 		return nil, err
@@ -452,7 +458,9 @@ func (s *service) PublishToolSetGeneration(
 	if err != nil {
 		return nil, err
 	}
-	if current.State != toolsetschema.ToolSetReleaseStateDraft || current.Revision != expectedRevision {
+
+	if current.State != toolsetschema.ToolSetReleaseStateDraft ||
+		current.Revision != expectedRevision {
 		return nil, ErrToolSetGenerationRevisionConflict
 	}
 
@@ -499,13 +507,20 @@ func (s *service) PublishToolSetGeneration(
 
 	// Publishing changes which generation is primary, as a connector
 	// generation's state change does for its connector.
-	if err := changes.recordChange(ResourceChangeKindToolSet, id, toolSetNamespace, ResourceChangeAspectState); err != nil {
+	if err := changes.recordChange(
+		ResourceChangeKindToolSet,
+		id,
+		toolSetNamespace,
+		ResourceChangeAspectState,
+	); err != nil {
 		return nil, err
 	}
 
 	if err := tx.Commit(); err != nil {
 		return nil, fmt.Errorf("failed to commit toolset publication: %w", err)
 	}
+	
 	changes.committed()
+
 	return &result, nil
 }
