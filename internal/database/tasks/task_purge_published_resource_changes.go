@@ -22,7 +22,10 @@ const publishedResourceChangeRetention = 24 * time.Hour
 func (th *taskHandler) purgePublishedResourceChanges(ctx context.Context, _ *asynq.Task) error {
 	th.logger.Info("running purge published resource changes task")
 
-	before := apctx.GetClock(ctx).Now().Add(-publishedResourceChangeRetention)
+	before := apctx.
+		GetClock(ctx).
+		Now().
+		Add(-publishedResourceChangeRetention)
 	deleted, err := th.db.PurgePublishedResourceChanges(ctx, before)
 	if err != nil {
 		th.logger.Error("failed to purge published resource changes", "error", err)
