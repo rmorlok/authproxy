@@ -102,7 +102,11 @@ type changeRegistry struct {
 // newChangeRegistry builds a registry for subscribers. It returns an error for
 // an empty name, or a name that two subscribers share, because each name is a
 // task type and asynq can route a type to only one handler.
-func newChangeRegistry(ac apasynq.Client, logger *slog.Logger, subscribers ...ChangeSubscriber) (*changeRegistry, error) {
+func newChangeRegistry(
+	ac apasynq.Client,
+	logger *slog.Logger,
+	subscribers ...ChangeSubscriber,
+) (*changeRegistry, error) {
 	seen := make(map[string]bool, len(subscribers))
 	for _, sub := range subscribers {
 		name := sub.Name()
@@ -143,7 +147,12 @@ func sweeperTaskType(sub ChangeSubscriber) string {
 func (r *changeRegistry) publish(ctx context.Context, c ResourceChange) {
 	payload, err := json.Marshal(c)
 	if err != nil {
-		r.logger.Error("failed to encode resource change", "kind", c.Kind, "resource_id", c.ResourceId, "error", err)
+		r.logger.Error(
+			"failed to encode resource change",
+			"kind", c.Kind,
+			"resource_id", c.ResourceId,
+			"error", err,
+		)
 		return
 	}
 
@@ -155,7 +164,8 @@ func (r *changeRegistry) publish(ctx context.Context, c ResourceChange) {
 
 		task := asynq.NewTask(subscriberTaskType(sub), payload)
 		if _, err := r.ac.EnqueueContext(ctx, task); err != nil {
-			r.logger.Error("failed to queue resource change for subscriber",
+			r.logger.Error(
+				"failed to queue resource change for subscriber",
 				"subscriber", sub.Name(),
 				"kind", c.Kind,
 				"resource_id", c.ResourceId,
@@ -204,29 +214,41 @@ func (r *changeRegistry) changeHandler(sub ChangeSubscriber) asynq.HandlerFunc {
 			return fmt.Errorf("%s: resource change has no kind: %w", t.Type(), asynq.SkipRetry)
 		}
 
-		logger := aplog.NewBuilder(r.logger).
+		logger := aplog.
+			NewBuilder(r.logger).
 			WithTask(t).
 			WithCtx(ctx).
 			Build()
-		logger.Debug("handling resource change",
+		logger.Debug(
+			"handling resource change",
 			"subscriber", sub.Name(),
 			"kind", c.Kind,
 			"resource_id", c.ResourceId,
 			"aspects", uint32(c.Aspects),
 		)
+
 		return sub.Handle(ctx, c)
 	}
 }
 
 // sweepHandler runs sweeper's repair pass for sub.
-func (r *changeRegistry) sweepHandler(sub ChangeSubscriber, sweeper ChangeSweeper) asynq.HandlerFunc {
+func (r *changeRegistry) sweepHandler(
+	sub ChangeSubscriber,
+	sweeper ChangeSweeper,
+) asynq.HandlerFunc {
 	return func(ctx context.Context, t *asynq.Task) error {
 		logger := aplog.NewBuilder(r.logger).
 			WithTask(t).
 			WithCtx(ctx).
 			Build()
-		logger.Info("resource change sweep started", "subscriber", sub.Name())
-		defer logger.Info("resource change sweep completed", "subscriber", sub.Name())
+		logger.Info(
+			"resource change sweep started",
+			"subscriber", sub.Name(),
+		)
+		defer logger.Info(
+			"resource change sweep completed",
+			"subscriber", sub.Name(),
+		)
 
 		return sweeper.Sweep(ctx)
 	}

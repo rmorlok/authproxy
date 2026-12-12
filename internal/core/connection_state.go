@@ -11,10 +11,16 @@ import (
 // the connection, so subscribers such as ToolSets, whose bindings install only
 // once setup completes, can react.
 func (c *connection) SetState(ctx context.Context, state database.ConnectionState) error {
-	c.logger.Debug("setting connection state", "current_memory_state", c.Connection.State, "to_state", state)
+	c.logger.Debug(
+		"setting connection state",
+		"current_memory_state", c.Connection.State,
+		"to_state", state,
+	)
+
 	err := c.s.db.SetConnectionState(ctx, c.Connection.Id, state)
 	if err == nil {
 		c.Connection.State = state
+
 		c.s.publishChange(ctx, ResourceChange{
 			Kind:       ResourceKindConnection,
 			ResourceId: c.Connection.Id,
