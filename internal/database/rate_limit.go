@@ -308,9 +308,11 @@ func (s *service) DeleteRateLimit(ctx context.Context, id apid.ID) error {
 		if err != nil {
 			return fmt.Errorf("failed to soft delete rate limit: %w", err)
 		}
+
 		if !deleted {
 			return ErrNotFound
 		}
+
 		return nil
 	})
 }
@@ -359,7 +361,13 @@ func (s *service) UpdateRateLimitLabels(ctx context.Context, id apid.ID, labels 
 			return err
 		}
 
-		if err := changes.recordLabelsChange(ResourceChangeKindRateLimit, id, rl.Namespace, rl.Labels, merged); err != nil {
+		if err := changes.recordLabelsChange(
+			ResourceChangeKindRateLimit,
+			id,
+			rl.Namespace,
+			rl.Labels,
+			merged,
+		); err != nil {
 			return err
 		}
 
@@ -375,7 +383,11 @@ func (s *service) UpdateRateLimitLabels(ctx context.Context, id apid.ID, labels 
 }
 
 // PutRateLimitLabels merges the supplied labels into the existing set.
-func (s *service) PutRateLimitLabels(ctx context.Context, id apid.ID, labels map[string]string) (*RateLimit, error) {
+func (s *service) PutRateLimitLabels(
+	ctx context.Context,
+	id apid.ID,
+	labels map[string]string,
+) (*RateLimit, error) {
 	if id.IsNil() {
 		return nil, errors.New("rate limit id is required")
 	}
@@ -420,7 +432,13 @@ func (s *service) PutRateLimitLabels(ctx context.Context, id apid.ID, labels map
 			return err
 		}
 
-		if err := changes.recordLabelsChange(ResourceChangeKindRateLimit, id, rl.Namespace, rl.Labels, mergedLabels); err != nil {
+		if err := changes.recordLabelsChange(
+			ResourceChangeKindRateLimit,
+			id,
+			rl.Namespace,
+			rl.Labels,
+			mergedLabels,
+		); err != nil {
 			return err
 		}
 
@@ -436,7 +454,11 @@ func (s *service) PutRateLimitLabels(ctx context.Context, id apid.ID, labels map
 }
 
 // DeleteRateLimitLabels removes the specified user-label keys.
-func (s *service) DeleteRateLimitLabels(ctx context.Context, id apid.ID, keys []string) (*RateLimit, error) {
+func (s *service) DeleteRateLimitLabels(
+	ctx context.Context,
+	id apid.ID,
+	keys []string,
+) (*RateLimit, error) {
 	if id.IsNil() {
 		return nil, errors.New("rate limit id is required")
 	}
@@ -481,7 +503,13 @@ func (s *service) DeleteRateLimitLabels(ctx context.Context, id apid.ID, keys []
 			return err
 		}
 
-		if err := changes.recordLabelsChange(ResourceChangeKindRateLimit, id, rl.Namespace, rl.Labels, remainingLabels); err != nil {
+		if err := changes.recordLabelsChange(
+			ResourceChangeKindRateLimit,
+			id,
+			rl.Namespace,
+			rl.Labels,
+			remainingLabels,
+		); err != nil {
 			return err
 		}
 
@@ -493,11 +521,16 @@ func (s *service) DeleteRateLimitLabels(ctx context.Context, id apid.ID, keys []
 	if err != nil {
 		return nil, err
 	}
+
 	return result, nil
 }
 
 // UpdateRateLimitAnnotations replaces all annotations on a rate limit.
-func (s *service) UpdateRateLimitAnnotations(ctx context.Context, id apid.ID, annotations map[string]string) (*RateLimit, error) {
+func (s *service) UpdateRateLimitAnnotations(
+	ctx context.Context,
+	id apid.ID,
+	annotations map[string]string,
+) (*RateLimit, error) {
 	if id.IsNil() {
 		return nil, errors.New("rate limit id is required")
 	}
@@ -525,12 +558,27 @@ func (s *service) UpdateRateLimitAnnotations(ctx context.Context, id apid.ID, an
 			return err
 		}
 
-		now, err := s.updateAnnotationsInTableTx(ctx, tx, RateLimitsTable, sq.Eq{"id": id, "deleted_at": nil}, Annotations(annotations))
+		now, err := s.updateAnnotationsInTableTx(
+			ctx,
+			tx,
+			RateLimitsTable,
+			sq.Eq{
+				"id":         id,
+				"deleted_at": nil,
+			},
+			Annotations(annotations),
+		)
 		if err != nil {
 			return err
 		}
 
-		if err := changes.recordAnnotationsChange(ResourceChangeKindRateLimit, id, rl.Namespace, rl.Annotations, annotations); err != nil {
+		if err := changes.recordAnnotationsChange(
+			ResourceChangeKindRateLimit,
+			id,
+			rl.Namespace,
+			rl.Annotations,
+			annotations,
+		); err != nil {
 			return err
 		}
 
@@ -546,7 +594,11 @@ func (s *service) UpdateRateLimitAnnotations(ctx context.Context, id apid.ID, an
 }
 
 // PutRateLimitAnnotations merges the supplied annotations into the existing set.
-func (s *service) PutRateLimitAnnotations(ctx context.Context, id apid.ID, annotations map[string]string) (*RateLimit, error) {
+func (s *service) PutRateLimitAnnotations(
+	ctx context.Context,
+	id apid.ID,
+	annotations map[string]string,
+) (*RateLimit, error) {
 	if id.IsNil() {
 		return nil, errors.New("rate limit id is required")
 	}
@@ -576,12 +628,27 @@ func (s *service) PutRateLimitAnnotations(ctx context.Context, id apid.ID, annot
 			return err
 		}
 
-		mergedAnnotations, now, err := s.putAnnotationsInTableTx(ctx, tx, RateLimitsTable, sq.Eq{"id": id, "deleted_at": nil}, annotations)
+		mergedAnnotations, now, err := s.putAnnotationsInTableTx(
+			ctx,
+			tx,
+			RateLimitsTable,
+			sq.Eq{
+				"id":         id,
+				"deleted_at": nil,
+			},
+			annotations,
+		)
 		if err != nil {
 			return err
 		}
 
-		if err := changes.recordAnnotationsChange(ResourceChangeKindRateLimit, id, rl.Namespace, rl.Annotations, mergedAnnotations); err != nil {
+		if err := changes.recordAnnotationsChange(
+			ResourceChangeKindRateLimit,
+			id,
+			rl.Namespace,
+			rl.Annotations,
+			mergedAnnotations,
+		); err != nil {
 			return err
 		}
 
@@ -597,7 +664,11 @@ func (s *service) PutRateLimitAnnotations(ctx context.Context, id apid.ID, annot
 }
 
 // DeleteRateLimitAnnotations removes the specified annotation keys.
-func (s *service) DeleteRateLimitAnnotations(ctx context.Context, id apid.ID, keys []string) (*RateLimit, error) {
+func (s *service) DeleteRateLimitAnnotations(
+	ctx context.Context,
+	id apid.ID,
+	keys []string,
+) (*RateLimit, error) {
 	if id.IsNil() {
 		return nil, errors.New("rate limit id is required")
 	}
@@ -623,12 +694,27 @@ func (s *service) DeleteRateLimitAnnotations(ctx context.Context, id apid.ID, ke
 			return err
 		}
 
-		remainingAnnotations, now, err := s.deleteAnnotationsInTableTx(ctx, tx, RateLimitsTable, sq.Eq{"id": id, "deleted_at": nil}, keys)
+		remainingAnnotations, now, err := s.deleteAnnotationsInTableTx(
+			ctx,
+			tx,
+			RateLimitsTable,
+			sq.Eq{
+				"id":         id,
+				"deleted_at": nil,
+			},
+			keys,
+		)
 		if err != nil {
 			return err
 		}
 
-		if err := changes.recordAnnotationsChange(ResourceChangeKindRateLimit, id, rl.Namespace, rl.Annotations, remainingAnnotations); err != nil {
+		if err := changes.recordAnnotationsChange(
+			ResourceChangeKindRateLimit,
+			id,
+			rl.Namespace,
+			rl.Annotations,
+			remainingAnnotations,
+		); err != nil {
 			return err
 		}
 
