@@ -19,11 +19,6 @@ func (s *service) RegisterTasks(mux *asynq.ServeMux) {
 	if s.registry != nil {
 		s.registry.registerTasks(mux)
 	}
-
-	// Task types from before the change registry, kept so tasks queued by an
-	// older release still run. Remove them in a later release.
-	mux.HandleFunc(legacyTaskTypeReconcileConnectionToolSets, s.legacyReconcileConnectionToolSetsTask)
-	mux.HandleFunc(legacyTaskTypeSweepToolSets, s.legacySweepToolSetsTask)
 }
 
 func (s *service) GetCronTasks() []*asynq.PeriodicTaskConfig {

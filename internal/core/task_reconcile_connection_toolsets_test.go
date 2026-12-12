@@ -272,28 +272,3 @@ func TestSweepToolSets(t *testing.T) {
 	require.NoError(t, (&toolSetChangeSubscriber{s: r.service}).Sweep(r.ctx))
 	require.Len(t, r.enqueuedOfType(taskTypeReconcileToolSet), 2)
 }
-
-// TestLegacyToolSetTasks covers the handlers kept for tasks queued before the
-// change registry.
-func TestLegacyToolSetTasks(t *testing.T) {
-	r := newToolSetReconcileTest(t)
-
-	// Undecodable or empty payloads can never succeed, so they skip retries.
-	err := r.service.legacyReconcileConnectionToolSetsTask(r.ctx, asynq.NewTask(legacyTaskTypeReconcileConnectionToolSets, []byte("{")))
-	require.True(t, errors.Is(err, asynq.SkipRetry))
-	err = r.service.legacyReconcileConnectionToolSetsTask(r.ctx, asynq.NewTask(legacyTaskTypeReconcileConnectionToolSets, []byte(`{}`)))
-	require.True(t, errors.Is(err, asynq.SkipRetry))
-
-	// An old per-connection payload still runs the pass.
-	id := r.toolSet(t, "calendar-tools", toolsetschema.ToolSetReleaseStatePrimary, toolTemplate("list"))
-	connection := r.connection(t, "root.team_a", "owner", database.ConnectionStateConfigured, map[string]string{"provider": "calendar"})
-	payload := []byte(`{"connectionId":"` + connection.Id.String() + `"}`)
-	require.NoError(t, r.service.legacyReconcileConnectionToolSetsTask(r.ctx, asynq.NewTask(legacyTaskTypeReconcileConnectionToolSets, payload)))
-	_, err = r.db.GetToolSetBindingForConnection(r.ctx, id, connection.Id)
-	require.NoError(t, err)
-
-	// An old sweep task still fans out one pass per live ToolSet.
-	*r.enqueued = nil
-	require.NoError(t, r.service.legacySweepToolSetsTask(r.ctx, asynq.NewTask(legacyTaskTypeSweepToolSets, nil)))
-	require.Len(t, r.enqueuedOfType(taskTypeReconcileToolSet), 1)
-}

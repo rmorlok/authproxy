@@ -201,10 +201,11 @@ become `publishChange` calls that name only the connection.
 
 As built (#1158), the subscriber is named `toolsets`, so its change tasks are
 `core:resource_change:toolsets` and its sweep is
-`core:resource_change_sweep:toolsets`. The handlers for the #1092 task types,
-`core:reconcile_connection_toolsets` and `core:sweep_toolsets`, stay
-registered for one release so tasks queued before an upgrade still run. In
-core, `ResourceChange` is the same type the database records in the outbox,
+`core:resource_change_sweep:toolsets`. The #1092 task types,
+`core:reconcile_connection_toolsets` and `core:sweep_toolsets`, are removed
+rather than kept for queued tasks; a task of either type left in the queue
+at upgrade fails as unhandled, and the next sweep repairs what it would have
+done. In core, `ResourceChange` is the same type the database records in the outbox,
 so the relay can hand claimed rows to subscribers unchanged.
 
 Test setup gets simpler. Tests stop mocking each subscriber's task type and

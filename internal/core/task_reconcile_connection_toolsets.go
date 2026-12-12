@@ -2,7 +2,6 @@ package core
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 
@@ -24,12 +23,6 @@ const (
 	// that are not published yet, such as labels a connection inherits from its
 	// namespace or connector, also wait for this sweep.
 	toolSetSweepCronspec = "@hourly"
-
-	// legacyTaskTypeReconcileConnectionToolSets and legacyTaskTypeSweepToolSets
-	// are the task types used before the change registry. Their handlers stay
-	// registered for a release so already-queued tasks still run.
-	legacyTaskTypeReconcileConnectionToolSets = "core:reconcile_connection_toolsets"
-	legacyTaskTypeSweepToolSets               = "core:sweep_toolsets"
 )
 
 // toolSetChangeAspects are the connection changes that can alter which ToolSets
@@ -76,32 +69,6 @@ func (t *toolSetChangeSubscriber) SweepCronspec() string {
 // Sweep requests a membership pass for every live ToolSet.
 func (t *toolSetChangeSubscriber) Sweep(ctx context.Context) error {
 	return t.s.sweepToolSets(ctx)
-}
-
-// legacyReconcileConnectionToolSetsTaskPayload is the payload of the
-// pre-registry per-connection task.
-type legacyReconcileConnectionToolSetsTaskPayload struct {
-	ConnectionId apid.ID `json:"connectionId"`
-}
-
-// legacyReconcileConnectionToolSetsTask runs a per-connection task queued
-// before the change registry. Remove it with its task type.
-func (s *service) legacyReconcileConnectionToolSetsTask(ctx context.Context, t *asynq.Task) error {
-	var p legacyReconcileConnectionToolSetsTaskPayload
-	if err := json.Unmarshal(t.Payload(), &p); err != nil {
-		return fmt.Errorf("%s json.Unmarshal failed: %v: %w", legacyTaskTypeReconcileConnectionToolSets, err, asynq.SkipRetry)
-	}
-	if p.ConnectionId.IsNil() {
-		return fmt.Errorf("%s connection id not specified: %w", legacyTaskTypeReconcileConnectionToolSets, asynq.SkipRetry)
-	}
-
-	return s.reconcileConnectionToolSets(ctx, p.ConnectionId)
-}
-
-// legacySweepToolSetsTask runs a sweep queued before the change registry.
-// Remove it with its task type.
-func (s *service) legacySweepToolSetsTask(ctx context.Context, _ *asynq.Task) error {
-	return s.sweepToolSets(ctx)
 }
 
 // reconcileConnectionToolSets brings one connection's bindings in line with every
