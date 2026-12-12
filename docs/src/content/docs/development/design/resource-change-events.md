@@ -109,7 +109,7 @@ deliberately doesn't carry the new values.
 // ResourceChange says that one resource changed. It identifies the resource
 // and the aspects that changed; subscribers read current state themselves.
 type ResourceChange struct {
-    Kind      ResourceKind  // connection, toolset, namespace, connector, ...
+    Kind      ResourceKind  // actor, connection, connector, key, namespace, rate_limit, tool, toolset
     Id        apid.ID       // zero for kinds keyed by path, such as namespaces
     Namespace string        // the resource's namespace, or its path for a namespace
     Aspects   ChangeAspects // bitmask of what changed
@@ -119,10 +119,11 @@ type ChangeAspects uint32
 
 const (
     AspectCreated ChangeAspects = 1 << iota
-    AspectState                 // lifecycle state changed
+    AspectState                 // lifecycle or status changed
     AspectLabels                // effective labels changed, including inherited ones
-    AspectSpec                  // user-editable spec changed
+    AspectSpec                  // user-editable definition changed, including the name
     AspectDeleted               // soft-deleted
+    AspectAnnotations           // annotations changed
 )
 ```
 
@@ -442,6 +443,30 @@ Label propagation moved onto subscribers in #1162:
   repeated by every child's change.
 - **No sweeps.** Neither subscriber implements `ChangeSweeper`; the existing
   daily `database:reconcile_carry_forward_labels` task is the backstop.
+
+Every resource records its changes, subscribed or not:
+
+- **All kinds.** Actors, keys, rate limits and Tools got kinds of their own,
+  joining connections, connectors, namespaces and ToolSets. Every write to any
+  of them records a change, so a future subscriber doesn't have to retrofit
+  recording first. `ResourceChangeKindUntracked` was removed.
+- **One vocabulary.** Every kind records the same aspects for the same kinds
+  of write: created and labels on create, state for lifecycle and status
+  changes, spec for definition changes and renames, labels, the new
+  annotations aspect, and deleted. Writes that change nothing record nothing,
+  and storage bookkeeping such as re-encryption isn't a change.
+- **Supporting rows.** Generations, bindings and other rows that only support
+  a resource aren't resources. A connector or ToolSet generation's state change
+  is recorded as its parent's state change, a draft edit as its parent's spec
+  change, and installing or retiring a binding's inventory records each Tool's
+  change.
+- **Shared helpers.** `writeRecomputedLabels` now records for every
+  carry-forward refresh. `setStateAndRecord`, `updateLiveRowAndRecord`,
+  `updateAndRecordEach` and `resourceChangeRecorderForTx` cover the remaining
+  write shapes.
+- **Enforcement.** `internal/database/AGENTS.md` states the rule for new
+  resources, and `TestEveryResourceKindRecordsChanges` covers every kind's
+  writes on both providers.
 
 ## Failure behavior
 

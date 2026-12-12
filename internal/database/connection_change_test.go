@@ -163,14 +163,14 @@ func TestConnectionWritesRecordChanges(t *testing.T) {
 		require.Empty(t, f.drain(t))
 	})
 
-	t.Run("rename records labels because the name is a label", func(t *testing.T) {
+	t.Run("rename records spec and labels because the name is a label", func(t *testing.T) {
 		f := newConnectionChangeFixture(t)
 
-		// A new name changes the implicit name label.
+		// A new name changes the spec and the implicit name label.
 		_, err := f.s.UpdateConnectionName(f.ctx, f.conn, "renamed")
 		require.NoError(t, err)
 		require.Equal(t, []ResourceChangeRecord{
-			connectionRecord(f.conn, "root.team", labels),
+			connectionRecord(f.conn, "root.team", ResourceChangeAspectSpec|labels),
 		}, f.drain(t))
 
 		// Renaming to the current name changes nothing.
@@ -178,7 +178,6 @@ func TestConnectionWritesRecordChanges(t *testing.T) {
 		require.NoError(t, err)
 		require.Empty(t, f.drain(t))
 	})
-
 
 	t.Run("generation migration records labels only when they change", func(t *testing.T) {
 		f := newConnectionChangeFixture(t)
@@ -193,15 +192,21 @@ func TestConnectionWritesRecordChanges(t *testing.T) {
 			require.NoError(t, err)
 		}
 
+		// Every migration rewrites the connection's generation, configuration
+		// and setup state, so it records spec and state.
+		rewritten := ResourceChangeAspectSpec | ResourceChangeAspectState
+
 		// Migration hooks that change user labels change the effective labels.
 		migrate(map[string]string{"env": "migrated"})
 		require.Equal(t, []ResourceChangeRecord{
-			connectionRecord(f.conn, "root.team", labels),
+			connectionRecord(f.conn, "root.team", rewritten|labels),
 		}, f.drain(t))
 
-		// A migration that keeps the labels records nothing.
+		// A migration that keeps the labels records only the rewrite.
 		migrate(map[string]string{"env": "migrated"})
-		require.Empty(t, f.drain(t))
+		require.Equal(t, []ResourceChangeRecord{
+			connectionRecord(f.conn, "root.team", rewritten),
+		}, f.drain(t))
 	})
 
 	t.Run("delete records deleted once", func(t *testing.T) {

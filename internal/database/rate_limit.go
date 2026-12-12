@@ -172,7 +172,7 @@ func (s *service) CreateRateLimit(ctx context.Context, rl *RateLimit) error {
 		return err
 	}
 
-	return s.transaction(ctx, func(tx *sql.Tx) error {
+	return s.transactionWithResourceChanges(ctx, func(tx *sql.Tx, changes *resourceChangeRecorder) error {
 		nsLabels, err := s.fetchLabelsForCarryForward(ctx, tx, NamespacesTable, sq.Eq{
 			"path":       rl.Namespace,
 			"deleted_at": nil,
@@ -210,7 +210,13 @@ func (s *service) CreateRateLimit(ctx context.Context, rl *RateLimit) error {
 			return errors.New("failed to create rate limit; no rows inserted")
 		}
 
-		return nil
+		// A new resource is created with its first effective labels.
+		return changes.recordChange(
+			ResourceChangeKindRateLimit,
+			rl.Id,
+			rl.Namespace,
+			ResourceChangeAspectCreated|ResourceChangeAspectLabels,
+		)
 	})
 }
 
@@ -230,24 +236,30 @@ func (s *service) UpdateRateLimitDefinition(ctx context.Context, id apid.ID, def
 		return nil, fmt.Errorf("invalid definition: %w", err)
 	}
 
-	now := apctx.GetClock(ctx).Now()
-	dbResult, err := s.sq.
-		Update(RateLimitsTable).
-		Set("definition", rateLimitDefDB(def)).
-		Set("updated_at", now).
-		Where(sq.Eq{"id": id, "deleted_at": nil}).
-		RunWith(s.db).
-		Exec()
+	err = s.transactionWithResourceChanges(ctx, func(tx *sql.Tx, changes *resourceChangeRecorder) error {
+		// Every definition write is recorded as a spec change; subscribers read
+		// the current definition, so an unchanged rewrite is harmless.
+		updated, err := changes.updateOneAndRecord(
+			s.sq.Update(RateLimitsTable).
+				Set("definition", rateLimitDefDB(def)).
+				Set("updated_at", apctx.GetClock(ctx).Now()).
+				Where(sq.Eq{"id": id, "deleted_at": nil}),
+			resourceChangeTarget{
+				Kind:       ResourceChangeKindRateLimit,
+				ResourceId: id,
+				Aspects:    ResourceChangeAspectSpec,
+			},
+		)
+		if err != nil {
+			return fmt.Errorf("failed to update rate limit definition: %w", err)
+		}
+		if !updated {
+			return ErrNotFound
+		}
+		return nil
+	})
 	if err != nil {
-		return nil, fmt.Errorf("failed to update rate limit definition: %w", err)
-	}
-
-	affected, err := dbResult.RowsAffected()
-	if err != nil {
-		return nil, fmt.Errorf("failed to update rate limit definition: %w", err)
-	}
-	if affected == 0 {
-		return nil, ErrNotFound
+		return nil, err
 	}
 
 	return s.GetRateLimit(ctx, id)
@@ -270,34 +282,39 @@ func (s *service) UpdateRateLimitName(ctx context.Context, id apid.ID, name scom
 		RateLimitsTable,
 		id,
 		name,
-		ResourceChangeKindUntracked,
+		ResourceChangeKindRateLimit,
 	); err != nil {
 		return nil, err
 	}
 	return s.GetRateLimit(ctx, id)
 }
 
+// DeleteRateLimit soft-deletes a live rate limit and records its deletion. It
+// returns ErrNotFound when no live rate limit has id.
 func (s *service) DeleteRateLimit(ctx context.Context, id apid.ID) error {
-	now := apctx.GetClock(ctx).Now()
-	dbResult, err := s.sq.
-		Update(RateLimitsTable).
-		Set("updated_at", now).
-		Set("deleted_at", now).
-		Where(sq.Eq{"id": id, "deleted_at": nil}).
-		RunWith(s.db).
-		Exec()
-	if err != nil {
-		return fmt.Errorf("failed to soft delete rate limit: %w", err)
-	}
+	return s.transactionWithResourceChanges(ctx, func(tx *sql.Tx, changes *resourceChangeRecorder) error {
+		now := apctx.GetClock(ctx).Now()
+		deleted, err := changes.updateOneAndRecord(
+			s.sq.Update(RateLimitsTable).
+				Set("updated_at", now).
+				Set("deleted_at", now).
+				Where(sq.Eq{"id": id, "deleted_at": nil}),
+			resourceChangeTarget{
+				Kind:       ResourceChangeKindRateLimit,
+				ResourceId: id,
+				Aspects:    ResourceChangeAspectDeleted,
+			},
+		)
+		if err != nil {
+			return fmt.Errorf("failed to soft delete rate limit: %w", err)
+		}
 
-	affected, err := dbResult.RowsAffected()
-	if err != nil {
-		return fmt.Errorf("failed to soft delete rate limit: %w", err)
-	}
-	if affected == 0 {
-		return ErrNotFound
-	}
-	return nil
+		if !deleted {
+			return ErrNotFound
+		}
+
+		return nil
+	})
 }
 
 // UpdateRateLimitLabels replaces all user labels on a rate limit.
@@ -313,7 +330,7 @@ func (s *service) UpdateRateLimitLabels(ctx context.Context, id apid.ID, labels 
 	}
 
 	var result *RateLimit
-	err := s.transaction(ctx, func(tx *sql.Tx) error {
+	err := s.transactionWithResourceChanges(ctx, func(tx *sql.Tx, changes *resourceChangeRecorder) error {
 		var rl RateLimit
 		err := s.sq.
 			Select(rl.cols()...).
@@ -344,6 +361,16 @@ func (s *service) UpdateRateLimitLabels(ctx context.Context, id apid.ID, labels 
 			return err
 		}
 
+		if err := changes.recordLabelsChange(
+			ResourceChangeKindRateLimit,
+			id,
+			rl.Namespace,
+			rl.Labels,
+			merged,
+		); err != nil {
+			return err
+		}
+
 		rl.Labels = merged
 		rl.UpdatedAt = now
 		result = &rl
@@ -356,7 +383,11 @@ func (s *service) UpdateRateLimitLabels(ctx context.Context, id apid.ID, labels 
 }
 
 // PutRateLimitLabels merges the supplied labels into the existing set.
-func (s *service) PutRateLimitLabels(ctx context.Context, id apid.ID, labels map[string]string) (*RateLimit, error) {
+func (s *service) PutRateLimitLabels(
+	ctx context.Context,
+	id apid.ID,
+	labels map[string]string,
+) (*RateLimit, error) {
 	if id.IsNil() {
 		return nil, errors.New("rate limit id is required")
 	}
@@ -370,7 +401,7 @@ func (s *service) PutRateLimitLabels(ctx context.Context, id apid.ID, labels map
 	}
 
 	var result *RateLimit
-	err := s.transaction(ctx, func(tx *sql.Tx) error {
+	err := s.transactionWithResourceChanges(ctx, func(tx *sql.Tx, changes *resourceChangeRecorder) error {
 		var rl RateLimit
 		err := s.sq.
 			Select(rl.cols()...).
@@ -401,6 +432,16 @@ func (s *service) PutRateLimitLabels(ctx context.Context, id apid.ID, labels map
 			return err
 		}
 
+		if err := changes.recordLabelsChange(
+			ResourceChangeKindRateLimit,
+			id,
+			rl.Namespace,
+			rl.Labels,
+			mergedLabels,
+		); err != nil {
+			return err
+		}
+
 		rl.Labels = mergedLabels
 		rl.UpdatedAt = now
 		result = &rl
@@ -413,7 +454,11 @@ func (s *service) PutRateLimitLabels(ctx context.Context, id apid.ID, labels map
 }
 
 // DeleteRateLimitLabels removes the specified user-label keys.
-func (s *service) DeleteRateLimitLabels(ctx context.Context, id apid.ID, keys []string) (*RateLimit, error) {
+func (s *service) DeleteRateLimitLabels(
+	ctx context.Context,
+	id apid.ID,
+	keys []string,
+) (*RateLimit, error) {
 	if id.IsNil() {
 		return nil, errors.New("rate limit id is required")
 	}
@@ -427,7 +472,7 @@ func (s *service) DeleteRateLimitLabels(ctx context.Context, id apid.ID, keys []
 	}
 
 	var result *RateLimit
-	err := s.transaction(ctx, func(tx *sql.Tx) error {
+	err := s.transactionWithResourceChanges(ctx, func(tx *sql.Tx, changes *resourceChangeRecorder) error {
 		var rl RateLimit
 		err := s.sq.
 			Select(rl.cols()...).
@@ -458,6 +503,16 @@ func (s *service) DeleteRateLimitLabels(ctx context.Context, id apid.ID, keys []
 			return err
 		}
 
+		if err := changes.recordLabelsChange(
+			ResourceChangeKindRateLimit,
+			id,
+			rl.Namespace,
+			rl.Labels,
+			remainingLabels,
+		); err != nil {
+			return err
+		}
+
 		rl.Labels = remainingLabels
 		rl.UpdatedAt = now
 		result = &rl
@@ -466,11 +521,16 @@ func (s *service) DeleteRateLimitLabels(ctx context.Context, id apid.ID, keys []
 	if err != nil {
 		return nil, err
 	}
+
 	return result, nil
 }
 
 // UpdateRateLimitAnnotations replaces all annotations on a rate limit.
-func (s *service) UpdateRateLimitAnnotations(ctx context.Context, id apid.ID, annotations map[string]string) (*RateLimit, error) {
+func (s *service) UpdateRateLimitAnnotations(
+	ctx context.Context,
+	id apid.ID,
+	annotations map[string]string,
+) (*RateLimit, error) {
 	if id.IsNil() {
 		return nil, errors.New("rate limit id is required")
 	}
@@ -482,12 +542,13 @@ func (s *service) UpdateRateLimitAnnotations(ctx context.Context, id apid.ID, an
 	}
 
 	var result *RateLimit
-	err := s.transaction(ctx, func(tx *sql.Tx) error {
+	err := s.transactionWithResourceChanges(ctx, func(tx *sql.Tx, changes *resourceChangeRecorder) error {
 		var rl RateLimit
 		err := s.sq.
 			Select(rl.cols()...).
 			From(RateLimitsTable).
 			Where(sq.Eq{"id": id, "deleted_at": nil}).
+			Suffix(s.rowWriteLock()).
 			RunWith(tx).QueryRow().
 			Scan(rl.fields()...)
 		if err != nil {
@@ -497,8 +558,27 @@ func (s *service) UpdateRateLimitAnnotations(ctx context.Context, id apid.ID, an
 			return err
 		}
 
-		now, err := s.updateAnnotationsInTableTx(ctx, tx, RateLimitsTable, sq.Eq{"id": id, "deleted_at": nil}, Annotations(annotations))
+		now, err := s.updateAnnotationsInTableTx(
+			ctx,
+			tx,
+			RateLimitsTable,
+			sq.Eq{
+				"id":         id,
+				"deleted_at": nil,
+			},
+			Annotations(annotations),
+		)
 		if err != nil {
+			return err
+		}
+
+		if err := changes.recordAnnotationsChange(
+			ResourceChangeKindRateLimit,
+			id,
+			rl.Namespace,
+			rl.Annotations,
+			annotations,
+		); err != nil {
 			return err
 		}
 
@@ -514,7 +594,11 @@ func (s *service) UpdateRateLimitAnnotations(ctx context.Context, id apid.ID, an
 }
 
 // PutRateLimitAnnotations merges the supplied annotations into the existing set.
-func (s *service) PutRateLimitAnnotations(ctx context.Context, id apid.ID, annotations map[string]string) (*RateLimit, error) {
+func (s *service) PutRateLimitAnnotations(
+	ctx context.Context,
+	id apid.ID,
+	annotations map[string]string,
+) (*RateLimit, error) {
 	if id.IsNil() {
 		return nil, errors.New("rate limit id is required")
 	}
@@ -528,12 +612,13 @@ func (s *service) PutRateLimitAnnotations(ctx context.Context, id apid.ID, annot
 	}
 
 	var result *RateLimit
-	err := s.transaction(ctx, func(tx *sql.Tx) error {
+	err := s.transactionWithResourceChanges(ctx, func(tx *sql.Tx, changes *resourceChangeRecorder) error {
 		var rl RateLimit
 		err := s.sq.
 			Select(rl.cols()...).
 			From(RateLimitsTable).
 			Where(sq.Eq{"id": id, "deleted_at": nil}).
+			Suffix(s.rowWriteLock()).
 			RunWith(tx).QueryRow().
 			Scan(rl.fields()...)
 		if err != nil {
@@ -543,8 +628,27 @@ func (s *service) PutRateLimitAnnotations(ctx context.Context, id apid.ID, annot
 			return err
 		}
 
-		mergedAnnotations, now, err := s.putAnnotationsInTableTx(ctx, tx, RateLimitsTable, sq.Eq{"id": id, "deleted_at": nil}, annotations)
+		mergedAnnotations, now, err := s.putAnnotationsInTableTx(
+			ctx,
+			tx,
+			RateLimitsTable,
+			sq.Eq{
+				"id":         id,
+				"deleted_at": nil,
+			},
+			annotations,
+		)
 		if err != nil {
+			return err
+		}
+
+		if err := changes.recordAnnotationsChange(
+			ResourceChangeKindRateLimit,
+			id,
+			rl.Namespace,
+			rl.Annotations,
+			mergedAnnotations,
+		); err != nil {
 			return err
 		}
 
@@ -560,7 +664,11 @@ func (s *service) PutRateLimitAnnotations(ctx context.Context, id apid.ID, annot
 }
 
 // DeleteRateLimitAnnotations removes the specified annotation keys.
-func (s *service) DeleteRateLimitAnnotations(ctx context.Context, id apid.ID, keys []string) (*RateLimit, error) {
+func (s *service) DeleteRateLimitAnnotations(
+	ctx context.Context,
+	id apid.ID,
+	keys []string,
+) (*RateLimit, error) {
 	if id.IsNil() {
 		return nil, errors.New("rate limit id is required")
 	}
@@ -570,12 +678,13 @@ func (s *service) DeleteRateLimitAnnotations(ctx context.Context, id apid.ID, ke
 	}
 
 	var result *RateLimit
-	err := s.transaction(ctx, func(tx *sql.Tx) error {
+	err := s.transactionWithResourceChanges(ctx, func(tx *sql.Tx, changes *resourceChangeRecorder) error {
 		var rl RateLimit
 		err := s.sq.
 			Select(rl.cols()...).
 			From(RateLimitsTable).
 			Where(sq.Eq{"id": id, "deleted_at": nil}).
+			Suffix(s.rowWriteLock()).
 			RunWith(tx).QueryRow().
 			Scan(rl.fields()...)
 		if err != nil {
@@ -585,8 +694,27 @@ func (s *service) DeleteRateLimitAnnotations(ctx context.Context, id apid.ID, ke
 			return err
 		}
 
-		remainingAnnotations, now, err := s.deleteAnnotationsInTableTx(ctx, tx, RateLimitsTable, sq.Eq{"id": id, "deleted_at": nil}, keys)
+		remainingAnnotations, now, err := s.deleteAnnotationsInTableTx(
+			ctx,
+			tx,
+			RateLimitsTable,
+			sq.Eq{
+				"id":         id,
+				"deleted_at": nil,
+			},
+			keys,
+		)
 		if err != nil {
+			return err
+		}
+
+		if err := changes.recordAnnotationsChange(
+			ResourceChangeKindRateLimit,
+			id,
+			rl.Namespace,
+			rl.Annotations,
+			remainingAnnotations,
+		); err != nil {
 			return err
 		}
 

@@ -21,11 +21,17 @@ func namespaceRecord(path string) ResourceChangeRecord {
 // connectorRecord builds the labels change a connector write is expected to
 // record.
 func connectorRecord(id apid.ID, namespace string) ResourceChangeRecord {
+	return connectorChange(id, namespace, ResourceChangeAspectLabels)
+}
+
+// connectorChange builds the change with aspects a connector write is
+// expected to record.
+func connectorChange(id apid.ID, namespace string, aspects ResourceChangeAspects) ResourceChangeRecord {
 	return ResourceChangeRecord{
 		Kind:       ResourceChangeKindConnector,
 		ResourceId: id,
 		Namespace:  namespace,
-		Aspects:    ResourceChangeAspectLabels,
+		Aspects:    aspects,
 	}
 }
 
@@ -75,12 +81,15 @@ func TestConnectorLabelWritesRecordChanges(t *testing.T) {
 		require.Empty(t, f.drain(t))
 	})
 
-	t.Run("rename records labels because the name is a label", func(t *testing.T) {
+	t.Run("rename records spec and labels because the name is a label", func(t *testing.T) {
 		f := newConnectionChangeFixture(t)
 
-		// A new name changes the implicit name label; the same name does not.
+		// A new name changes the spec and the implicit name label; the same
+		// name does not.
 		require.NoError(t, f.s.UpdateConnectorName(f.ctx, f.connectorId, "renamed-connector"))
-		require.Equal(t, []ResourceChangeRecord{connectorRecord(f.connectorId, "root.team")}, f.drain(t))
+		require.Equal(t, []ResourceChangeRecord{
+			connectorChange(f.connectorId, "root.team", ResourceChangeAspectSpec|ResourceChangeAspectLabels),
+		}, f.drain(t))
 
 		require.NoError(t, f.s.UpdateConnectorName(f.ctx, f.connectorId, "renamed-connector"))
 		require.Empty(t, f.drain(t))
@@ -100,15 +109,21 @@ func TestConnectorLabelWritesRecordChanges(t *testing.T) {
 			}))
 		}
 
-		// Upserting a generation with new labels updates the logical connector
-		// and records its change.
-		upsert(Labels{"type": "mail"})
-		require.Equal(t, []ResourceChangeRecord{connectorRecord(f.connectorId, "root.team")}, f.drain(t))
+		// Every upsert writes a definition, so it records a spec change.
+		spec := connectorChange(f.connectorId, "root.team", ResourceChangeAspectSpec)
 
-		// The same labels, or none at all, leave the connector's labels alone.
+		// Upserting a generation with new labels also changes the logical
+		// connector's labels.
+		upsert(Labels{"type": "mail"})
+		require.Equal(t, []ResourceChangeRecord{
+			connectorChange(f.connectorId, "root.team", ResourceChangeAspectSpec|ResourceChangeAspectLabels),
+		}, f.drain(t))
+
+		// The same labels, or none at all, leave the connector's labels alone
+		// and record only the definition write.
 		upsert(Labels{"type": "mail"})
 		upsert(nil)
-		require.Empty(t, f.drain(t))
+		require.Equal(t, []ResourceChangeRecord{spec, spec}, f.drain(t))
 	})
 }
 

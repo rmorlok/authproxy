@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"maps"
 	"math"
 	"slices"
 	"strings"
@@ -428,6 +429,7 @@ func (s *service) CreateStandaloneTool(
 		return nil, err
 	}
 	defer tx.Rollback()
+	changes := s.resourceChangeRecorderForTx(ctx, tx)
 
 	if err := s.lockToolConnections(ctx, tx, candidate.ConnectionId); err != nil {
 		return nil, err
@@ -447,9 +449,18 @@ func (s *service) CreateStandaloneTool(
 	if err := s.insertToolRevision(ctx, tx, revision); err != nil {
 		return nil, err
 	}
+	if err := changes.recordChange(
+		ResourceChangeKindTool,
+		candidate.Id,
+		candidate.Namespace,
+		toolChangeAspects(nil, &candidate),
+	); err != nil {
+		return nil, err
+	}
 	if err := tx.Commit(); err != nil {
 		return nil, wrapDatabaseMutationError("failed to commit tool creation", err)
 	}
+	changes.committed()
 
 	*tool = candidate
 
@@ -557,6 +568,7 @@ func (s *service) UpdateStandaloneTool(
 		return nil, err
 	}
 	defer tx.Rollback()
+	changes := s.resourceChangeRecorderForTx(ctx, tx)
 
 	if err := s.lockToolConnections(
 		ctx,
@@ -626,9 +638,18 @@ func (s *service) UpdateStandaloneTool(
 	if count == 0 {
 		return nil, ErrToolRevisionConflict
 	}
+	if err := changes.recordChange(
+		ResourceChangeKindTool,
+		candidate.Id,
+		candidate.Namespace,
+		toolChangeAspects(current, &candidate),
+	); err != nil {
+		return nil, err
+	}
 	if err := tx.Commit(); err != nil {
 		return nil, wrapDatabaseMutationError("failed to commit tool replacement", err)
 	}
+	changes.committed()
 
 	*tool = candidate
 
@@ -653,27 +674,32 @@ func (s *service) DeleteStandaloneTool(
 	}
 
 	now := apctx.GetClock(ctx).Now()
-	result, err := s.sq.Update(ToolsTable).
-		Set("deleted_at", now).
-		Set("updated_at", now).
-		Where(sq.Eq{
-			"id":              id,
-			"active_revision": expectedRevision,
-			"deleted_at":      nil,
-			"binding_id":      nil,
-		}).
-		RunWith(s.db).
-		ExecContext(ctx)
+	var deleted bool
+	err := s.transactionWithResourceChanges(ctx, func(tx *sql.Tx, changes *resourceChangeRecorder) error {
+		var err error
+		deleted, err = changes.updateOneAndRecord(
+			s.sq.Update(ToolsTable).
+				Set("deleted_at", now).
+				Set("updated_at", now).
+				Where(sq.Eq{
+					"id":              id,
+					"active_revision": expectedRevision,
+					"deleted_at":      nil,
+					"binding_id":      nil,
+				}),
+			resourceChangeTarget{
+				Kind:       ResourceChangeKindTool,
+				ResourceId: id,
+				Aspects:    ResourceChangeAspectDeleted,
+			},
+		)
+		return err
+	})
 	if err != nil {
 		return err
 	}
 
-	count, err := result.RowsAffected()
-	if err != nil {
-		return err
-	}
-
-	if count == 0 {
+	if !deleted {
 		current, err := s.GetTool(ctx, id)
 		if err != nil {
 			return err
@@ -685,4 +711,24 @@ func (s *service) DeleteStandaloneTool(
 	}
 
 	return nil
+}
+
+// toolChangeAspects returns what a write that leaves next stored changed about
+// a Tool whose prior row was previous. A Tool with no prior row, or one
+// restored from a tombstone, is created with its first labels. Otherwise every
+// write installs a new revision, so it is a spec change, plus labels and
+// annotations when they differ.
+func toolChangeAspects(previous, next *Tool) ResourceChangeAspects {
+	if previous == nil || previous.DeletedAt != nil {
+		return ResourceChangeAspectCreated | ResourceChangeAspectLabels
+	}
+
+	aspects := ResourceChangeAspectSpec
+	if !labelsEqual(previous.Labels, next.Labels) {
+		aspects |= ResourceChangeAspectLabels
+	}
+	if !maps.Equal(previous.Annotations, next.Annotations) {
+		aspects |= ResourceChangeAspectAnnotations
+	}
+	return aspects
 }

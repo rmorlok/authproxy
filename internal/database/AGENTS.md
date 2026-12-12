@@ -37,6 +37,66 @@ When adding a column, you must update **all three methods** (`cols`, `fields`, `
 
 All entities use soft deletes via a nullable `deleted_at` column. Queries must include `WHERE deleted_at IS NULL` to exclude deleted records (use `sq.Eq{"deleted_at": nil}`).
 
+## Resource Change Events
+
+Every resource records its changes in the `resource_changes` outbox
+(`resource_change.go`), in the same transaction as the write, **whether or not
+any subscriber watches its kind today**. Subscribers can then depend on any
+resource without first retrofitting its writes. The design is in
+`docs/src/content/docs/development/design/resource-change-events.md`.
+
+A resource is a row the API manages as its own object: actors, connections,
+connectors, keys, namespaces, rate limits, ToolSets and Tools. Rows that only
+support a resource, such as connector and ToolSet generations, ToolSet
+bindings, Tool revisions, OAuth2 tokens, API key credentials, probe outcomes and
+data encryption keys, are not resources. Their writes record a change for the
+resource they belong to when they change it: a generation's state is its
+connector's or ToolSet's change, and a binding that installs or retires Tools
+records each Tool's change.
+
+When you add a resource:
+
+1. Add a `ResourceChangeKind` constant (stable, never renamed) and re-export it
+   in `internal/core/resource_change.go`. There is no "untracked" kind.
+2. Record a change in **every** write method, using the same aspects as the
+   other kinds:
+
+   | Write | Aspects |
+   |---|---|
+   | Create, or restore from a tombstone | `Created \| Labels` |
+   | Lifecycle or status change (`state`, health, setup progress, a generation's state) | `State` |
+   | Definition change, including a rename | `Spec` (a rename is `Spec \| Labels`, since the name is an implicit label) |
+   | Effective label change, including carried-forward labels | `Labels` |
+   | Annotation change | `Annotations` |
+   | Soft delete | `Deleted` |
+
+   A write that changes several aspects records them in one change. A write
+   that changes nothing, such as setting the current state or the same labels,
+   records nothing. Storage bookkeeping, such as re-encryption under a new data
+   encryption key, metadata-neutral lock writes and purging rows that are
+   already soft-deleted, is not a change. A hard delete that cascades onto a
+   resource that is still live must record that resource's `Deleted` first, as
+   `PurgeSoftDeletedRecords` does for Tools under a purged connection or
+   namespace.
+3. Run the write through `transactionWithResourceChanges` and record with the
+   recorder it passes in. For a transaction you manage yourself, use
+   `resourceChangeRecorderForTx` and call `committed()` only after a successful
+   commit. Never insert into `resource_changes` directly.
+4. Prefer the shared helpers, which record for you: `updateOneAndRecord`
+   (conditional single-row writes, such as deletes), `setStateAndRecord`,
+   `updateLiveRowAndRecord`, `updateAndRecordEach` (bulk writes),
+   `updateResourceNameAndSelfLabels`, `writeRecomputedLabels` (carry-forward
+   refresh), and `recordLabelsChange` / `recordAnnotationsChange` after the
+   label and annotation helpers. Give the resource a `recompute*LabelsTx` built
+   on `writeRecomputedLabels` if it inherits labels.
+5. Add the kind to `TestEveryResourceKindRecordsChanges`
+   (`resource_change_kinds_test.go`), covering each write method, and run it on
+   both providers.
+
+Writes that read a row and then decide what to record compare against a row
+they locked with `Suffix(s.rowWriteLock())`, so a concurrent writer can't make
+them skip or double-record a change.
+
 ## Encrypted Fields
 
 Tables with encrypted data use `encfield.EncryptedField` which serializes as JSON (`{"id":"dek_xxx","d":"base64..."}`). Fields can be pointer (`*encfield.EncryptedField`) for nullable columns or value type for required columns.
@@ -199,9 +259,11 @@ After making changes to this package:
 
 1. Both migration files updated (if schema changed)
 2. Entity struct + `cols()`/`fields()`/`values()` updated in sync
-3. `interface.go` updated (if public methods changed)
-4. Mocks regenerated: `go generate ./internal/database/...`
-5. Package builds: `go build ./internal/database/...`
-6. Tests pass on SQLite: `go test ./internal/database/...`
-7. Tests pass on PostgreSQL: `set -a && source .env && set +a && go test ./internal/database/...`
-8. Writes returning in-memory timestamps are covered by a test using a sub-microsecond fixed clock
+3. Every write to a resource records its change in the outbox, and
+   `TestEveryResourceKindRecordsChanges` covers it (see Resource Change Events)
+4. `interface.go` updated (if public methods changed)
+5. Mocks regenerated: `go generate ./internal/database/...`
+6. Package builds: `go build ./internal/database/...`
+7. Tests pass on SQLite: `go test ./internal/database/...`
+8. Tests pass on PostgreSQL: `set -a && source .env && set +a && go test ./internal/database/...`
+9. Writes returning in-memory timestamps are covered by a test using a sub-microsecond fixed clock

@@ -268,8 +268,10 @@ func (s *service) GetConnectorGenerations(
 
 // UpsertConnectorGeneration creates or replaces a draft or primary generation of
 // a connector, creating the logical connector row on first use. Labels and
-// annotations on cv update the logical connector, and a change to its effective
-// labels is recorded in the resource change outbox in the same transaction.
+// annotations on cv update the logical connector. The connector's change is
+// recorded in the resource change outbox in the same transaction: the aspects
+// from ensureConnectorForDefinition, plus State when an existing connector gets
+// a new primary generation.
 func (s *service) UpsertConnectorGeneration(ctx context.Context, cv *ConnectorWithDefinition) error {
 	if cv == nil {
 		return errors.New("connector generation is nil")
@@ -293,13 +295,14 @@ func (s *service) UpsertConnectorGeneration(ctx context.Context, cv *ConnectorWi
 		sqb := s.sq.RunWith(tx)
 		now := apctx.GetClock(ctx).Now()
 
-		if err := s.ensureConnectorForDefinition(ctx, tx, changes, cv); err != nil {
+		aspects, err := s.ensureConnectorForDefinition(ctx, tx, cv)
+		if err != nil {
 			return err
 		}
 
 		var existingState ConnectorGenerationState
 		var existingCreatedAt time.Time
-		err := sqb.
+		err = sqb.
 			Select("state").
 			From(ConnectorGenerationsTable).
 			Where(sq.Eq{"connector_id": cv.Id, "generation": cv.Generation, "deleted_at": nil}).
@@ -403,9 +406,17 @@ func (s *service) UpsertConnectorGeneration(ctx context.Context, cv *ConnectorWi
 				return err
 			}
 			s.logger.Debug("updated connector generations from primary to active", "count", count)
+
+			// Writing a primary generation of an existing connector promotes it,
+			// and demotes any previous primary, so the connector's lifecycle
+			// state changed alongside its definition. A new connector's Created
+			// already covers its first primary.
+			if aspects&ResourceChangeAspectCreated == 0 {
+				aspects |= ResourceChangeAspectState
+			}
 		}
 
-		return nil
+		return changes.recordChange(ResourceChangeKindConnector, cv.Id, cv.Namespace, aspects)
 	})
 }
 
@@ -418,23 +429,26 @@ func (s *service) SetConnectorGenerationState(ctx context.Context, id apid.ID, g
 		return errors.New("invalid connector generation state")
 	}
 
-	return s.transaction(ctx, func(tx *sql.Tx) error {
+	return s.transactionWithResourceChanges(ctx, func(tx *sql.Tx, changes *resourceChangeRecorder) error {
 		sqb := s.sq.RunWith(tx)
 		now := apctx.GetClock(ctx).Now()
 
-		connectorResult, err := sqb.
-			Update(ConnectorsTable).
-			Set("updated_at", now).
-			Where(sq.Eq{"id": id, "deleted_at": nil}).
-			ExecContext(ctx)
+		// A generation's state is part of its connector's lifecycle, so the
+		// change is recorded against the connector.
+		touched, err := changes.updateOneAndRecord(
+			s.sq.Update(ConnectorsTable).
+				Set("updated_at", now).
+				Where(sq.Eq{"id": id, "deleted_at": nil}),
+			resourceChangeTarget{
+				Kind:       ResourceChangeKindConnector,
+				ResourceId: id,
+				Aspects:    ResourceChangeAspectState,
+			},
+		)
 		if err != nil {
 			return fmt.Errorf("failed to update connector timestamp: %w", err)
 		}
-		connectorsAffected, err := connectorResult.RowsAffected()
-		if err != nil {
-			return fmt.Errorf("failed to update connector timestamp: %w", err)
-		}
-		if connectorsAffected == 0 {
+		if !touched {
 			return ErrNotFound
 		}
 
@@ -504,28 +518,26 @@ func (s *service) DeleteConnector(ctx context.Context, id apid.ID) error {
 		return errors.New("connector id is required")
 	}
 
-	return s.transaction(ctx, func(tx *sql.Tx) error {
+	return s.transactionWithResourceChanges(ctx, func(tx *sql.Tx, changes *resourceChangeRecorder) error {
 		sqb := s.sq.RunWith(tx)
 		now := apctx.GetClock(ctx).Now()
 
-		result, err := sqb.
-			Update(ConnectorsTable).
-			Set("updated_at", now).
-			Set("deleted_at", now).
-			Where(sq.Eq{"id": id, "deleted_at": nil}).
-			ExecContext(ctx)
+		deleted, err := changes.updateOneAndRecord(
+			s.sq.Update(ConnectorsTable).
+				Set("updated_at", now).
+				Set("deleted_at", now).
+				Where(sq.Eq{"id": id, "deleted_at": nil}),
+			resourceChangeTarget{
+				Kind:       ResourceChangeKindConnector,
+				ResourceId: id,
+				Aspects:    ResourceChangeAspectDeleted,
+			},
+		)
 		if err != nil {
 			return fmt.Errorf("failed to soft delete connector: %w", err)
 		}
-		affected, err := result.RowsAffected()
-		if err != nil {
-			return fmt.Errorf("failed to soft delete connector: %w", err)
-		}
-		if affected == 0 {
+		if !deleted {
 			return ErrNotFound
-		}
-		if affected > 1 {
-			return fmt.Errorf("multiple connectors were soft deleted: %w", ErrViolation)
 		}
 
 		_, err = sqb.

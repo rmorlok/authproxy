@@ -3,6 +3,7 @@ package core
 import (
 	"context"
 	"database/sql"
+	"github.com/redis/go-redis/v9"
 	"log/slog"
 	"testing"
 
@@ -69,6 +70,11 @@ func TestMigration(t *testing.T) {
 		cfg, db, rawDb = database.MustApplyBlankTestDbConfigRaw(t, cfg)
 		ctrl := gomock.NewController(t)
 		r = apredismock.NewMockClient(ctrl)
+		// Migrated resources record changes, whose commits wake the relay.
+		r.(*apredismock.MockClient).EXPECT().
+			Publish(gomock.Any(), ResourceChangeWakeChannel, gomock.Any()).
+			Return(redis.NewIntResult(0, nil)).
+			AnyTimes()
 		e := encrypt.NewEncryptService(cfg, db, logger)
 
 		asynqClient = mock.NewMockClient(ctrl)

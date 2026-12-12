@@ -49,7 +49,10 @@ import (
 // full walk serves callers that need the whole subtree refreshed at once. The
 // changes it records still reach the subscribers, which then find little left
 // to correct.
-func (s *service) RefreshNamespaceLabelsCarryForward(ctx context.Context, nsPath string) error {
+func (s *service) RefreshNamespaceLabelsCarryForward(
+	ctx context.Context,
+	nsPath string,
+) error {
 	childPaths, err := s.refreshNamespaceLevel(ctx, nsPath)
 	if err != nil {
 		return err
@@ -395,14 +398,24 @@ func (s *service) recomputeConnectionLabelsTx(ctx context.Context, id apid.ID) (
 		)
 		newLabels = InjectSelfImplicitLabels(conn.Id, conn.Name, conn.Namespace, newLabels)
 
-		var werr error
-		corrected, werr = s.writeRecomputedLabels(ctx, tx, ConnectionsTable, sq.Eq{"id": id, "deleted_at": nil}, conn.Labels, newLabels)
-		if werr != nil || !corrected {
-			return werr
-		}
 		// A corrected row is how namespace and connector relabels, and the
 		// daily reconciler, change a connection's effective labels.
-		return changes.recordChange(ResourceChangeKindConnection, conn.Id, conn.Namespace, ResourceChangeAspectLabels)
+		var werr error
+		corrected, werr = s.writeRecomputedLabels(
+			ctx,
+			changes,
+			ConnectionsTable,
+			sq.Eq{
+				"id":         id,
+				"deleted_at": nil,
+			},
+			ResourceChangeKindConnection,
+			conn.Id,
+			conn.Namespace,
+			conn.Labels,
+			newLabels,
+		)
+		return werr
 	})
 	return corrected, err
 }
@@ -410,14 +423,20 @@ func (s *service) recomputeConnectionLabelsTx(ctx context.Context, id apid.ID) (
 // recomputeActorLabelsTx opens a short transaction and re-derives an
 // actor's full labels from its namespace and own user labels. Returns true
 // if drift was detected and corrected.
-func (s *service) recomputeActorLabelsTx(ctx context.Context, id apid.ID) (bool, error) {
+func (s *service) recomputeActorLabelsTx(
+	ctx context.Context,
+	id apid.ID,
+) (bool, error) {
 	var corrected bool
-	err := s.transaction(ctx, func(tx *sql.Tx) error {
+	err := s.transactionWithResourceChanges(ctx, func(tx *sql.Tx, changes *resourceChangeRecorder) error {
 		var a Actor
 		err := s.sq.
 			Select(a.cols()...).
 			From(ActorTable).
 			Where(sq.Eq{"id": id, "deleted_at": nil}).
+			// Lock the row so a concurrent label write can't change it between
+			// this read and the comparison that decides whether to record.
+			Suffix(s.rowWriteLock()).
 			RunWith(tx).
 			QueryRow().
 			Scan(a.fields()...)
@@ -444,7 +463,19 @@ func (s *service) recomputeActorLabelsTx(ctx context.Context, id apid.ID) (bool,
 		newLabels = InjectSelfImplicitLabels(a.Id, a.Name, a.Namespace, newLabels)
 
 		var werr error
-		corrected, werr = s.writeRecomputedLabels(ctx, tx, ActorTable, sq.Eq{"id": id, "deleted_at": nil}, a.Labels, newLabels)
+		corrected, werr = s.writeRecomputedLabels(
+			ctx,
+			changes,
+			ActorTable,
+			sq.Eq{
+				"id":         id,
+				"deleted_at": nil,
+			}, ResourceChangeKindActor,
+			a.Id,
+			a.Namespace,
+			a.Labels,
+			newLabels,
+		)
 		return werr
 	})
 	return corrected, err
@@ -453,14 +484,20 @@ func (s *service) recomputeActorLabelsTx(ctx context.Context, id apid.ID) (bool,
 // recomputeEncryptionKeyLabelsTx opens a short transaction and re-derives
 // an encryption key's full labels from its namespace and own user labels.
 // Returns true if drift was detected and corrected.
-func (s *service) recomputeEncryptionKeyLabelsTx(ctx context.Context, id apid.ID) (bool, error) {
+func (s *service) recomputeEncryptionKeyLabelsTx(
+	ctx context.Context,
+	id apid.ID,
+) (bool, error) {
 	var corrected bool
-	err := s.transaction(ctx, func(tx *sql.Tx) error {
+	err := s.transactionWithResourceChanges(ctx, func(tx *sql.Tx, changes *resourceChangeRecorder) error {
 		var ek Key
 		err := s.sq.
 			Select(ek.cols()...).
 			From(KeysTable).
 			Where(sq.Eq{"id": id, "deleted_at": nil}).
+			// Lock the row so a concurrent label write can't change it between
+			// this read and the comparison that decides whether to record.
+			Suffix(s.rowWriteLock()).
 			RunWith(tx).
 			QueryRow().
 			Scan(ek.fields()...)
@@ -487,7 +524,20 @@ func (s *service) recomputeEncryptionKeyLabelsTx(ctx context.Context, id apid.ID
 		newLabels = InjectSelfImplicitLabels(ek.Id, ek.Name, ek.Namespace, newLabels)
 
 		var werr error
-		corrected, werr = s.writeRecomputedLabels(ctx, tx, KeysTable, sq.Eq{"id": id, "deleted_at": nil}, ek.Labels, newLabels)
+		corrected, werr = s.writeRecomputedLabels(
+			ctx,
+			changes,
+			KeysTable,
+			sq.Eq{
+				"id":         id,
+				"deleted_at": nil,
+			},
+			ResourceChangeKindKey,
+			ek.Id,
+			ek.Namespace,
+			ek.Labels,
+			newLabels,
+		)
 		return werr
 	})
 	return corrected, err
@@ -496,14 +546,20 @@ func (s *service) recomputeEncryptionKeyLabelsTx(ctx context.Context, id apid.ID
 // recomputeRateLimitLabelsTx opens a short transaction and re-derives a
 // rate limit's full labels from its namespace and own user labels. Returns
 // true if drift was detected and corrected.
-func (s *service) recomputeRateLimitLabelsTx(ctx context.Context, id apid.ID) (bool, error) {
+func (s *service) recomputeRateLimitLabelsTx(
+	ctx context.Context,
+	id apid.ID,
+) (bool, error) {
 	var corrected bool
-	err := s.transaction(ctx, func(tx *sql.Tx) error {
+	err := s.transactionWithResourceChanges(ctx, func(tx *sql.Tx, changes *resourceChangeRecorder) error {
 		var rl RateLimit
 		err := s.sq.
 			Select(rl.cols()...).
 			From(RateLimitsTable).
 			Where(sq.Eq{"id": id, "deleted_at": nil}).
+			// Lock the row so a concurrent label write can't change it between
+			// this read and the comparison that decides whether to record.
+			Suffix(s.rowWriteLock()).
 			RunWith(tx).
 			QueryRow().
 			Scan(rl.fields()...)
@@ -530,7 +586,20 @@ func (s *service) recomputeRateLimitLabelsTx(ctx context.Context, id apid.ID) (b
 		newLabels = InjectSelfImplicitLabels(rl.Id, rl.Name, rl.Namespace, newLabels)
 
 		var werr error
-		corrected, werr = s.writeRecomputedLabels(ctx, tx, RateLimitsTable, sq.Eq{"id": id, "deleted_at": nil}, rl.Labels, newLabels)
+		corrected, werr = s.writeRecomputedLabels(
+			ctx,
+			changes,
+			RateLimitsTable,
+			sq.Eq{
+				"id":         id,
+				"deleted_at": nil,
+			},
+			ResourceChangeKindRateLimit,
+			rl.Id,
+			rl.Namespace,
+			rl.Labels,
+			newLabels,
+		)
 		return werr
 	})
 	return corrected, err
@@ -573,24 +642,29 @@ func (s *service) recomputeConnectorLabelsTx(ctx context.Context, id apid.ID) (b
 			userLabels,
 			ParentCarryForward{Rt: NamespaceLabelToken, Labels: nsLabels},
 		)
-		newLabels = InjectSelfImplicitLabels(connector.Id, connector.Name, connector.Namespace, newLabels)
+		newLabels = InjectSelfImplicitLabels(
+			connector.Id,
+			connector.Name,
+			connector.Namespace,
+			newLabels,
+		)
 
+		// Connections carry the connector's labels forward, so a namespace
+		// relabel or the daily reconciler correcting a connector reaches them
+		// through the labels change this records.
 		var werr error
 		corrected, werr = s.writeRecomputedLabels(
 			ctx,
-			tx,
+			changes,
 			ConnectorsTable,
 			sq.Eq{"id": id, "deleted_at": nil},
+			ResourceChangeKindConnector,
+			connector.Id,
+			connector.Namespace,
 			connector.Labels,
 			newLabels,
 		)
-		if werr != nil || !corrected {
-			return werr
-		}
-		// Connections carry the connector's labels forward, so a namespace
-		// relabel or the daily reconciler correcting a connector must reach
-		// them through the connector label subscriber.
-		return changes.recordChange(ResourceChangeKindConnector, connector.Id, connector.Namespace, ResourceChangeAspectLabels)
+		return werr
 	})
 	return corrected, err
 }
@@ -599,38 +673,53 @@ func (s *service) recomputeConnectorLabelsTx(ctx context.Context, id apid.ID) (b
 // transaction. Only drifted labels and updated_at are written; selector state
 // and its revision remain unchanged. Concurrent deletion is a harmless no-op.
 func (s *service) recomputeToolSetLabelsTx(ctx context.Context, id apid.ID) (bool, error) {
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return false, err
-	}
-	defer tx.Rollback()
+	var corrected bool
+	err := s.transactionWithResourceChanges(ctx, func(tx *sql.Tx, changes *resourceChangeRecorder) error {
+		toolSet, err := s.getToolSet(ctx, tx, sq.Eq{"id": id})
+		if errors.Is(err, ErrNotFound) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
 
-	toolSet, err := s.getToolSet(ctx, tx, sq.Eq{"id": id})
-	if errors.Is(err, ErrNotFound) {
-		return false, nil
-	}
-	if err != nil {
-		return false, err
-	}
+		userLabels, _ := SplitUserAndApxyLabels(toolSet.Labels)
 
-	userLabels, _ := SplitUserAndApxyLabels(toolSet.Labels)
+		nsLabels, err := s.fetchLabelsForCarryForward(ctx, tx, NamespacesTable, sq.Eq{
+			"path": toolSet.Namespace, "deleted_at": nil,
+		})
+		if err != nil {
+			return err
+		}
 
-	nsLabels, err := s.fetchLabelsForCarryForward(ctx, tx, NamespacesTable, sq.Eq{
-		"path": toolSet.Namespace, "deleted_at": nil,
+		newLabels := ApplyParentCarryForward(
+			userLabels,
+			ParentCarryForward{
+				Rt:     NamespaceLabelToken,
+				Labels: nsLabels,
+			},
+		)
+		newLabels = InjectSelfImplicitLabels(
+			toolSet.Id,
+			toolSet.Name,
+			toolSet.Namespace,
+			newLabels,
+		)
+
+		corrected, err = s.writeRecomputedLabels(
+			ctx,
+			changes,
+			ToolSetsTable,
+			sq.Eq{"id": id, "deleted_at": nil},
+			ResourceChangeKindToolSet,
+			toolSet.Id,
+			toolSet.Namespace,
+			toolSet.Labels,
+			newLabels,
+		)
+		return err
 	})
 	if err != nil {
-		return false, err
-	}
-
-	newLabels := ApplyParentCarryForward(userLabels, ParentCarryForward{Rt: NamespaceLabelToken, Labels: nsLabels})
-	newLabels = InjectSelfImplicitLabels(toolSet.Id, toolSet.Name, toolSet.Namespace, newLabels)
-
-	corrected, err := s.writeRecomputedLabels(ctx, tx, ToolSetsTable, sq.Eq{"id": id, "deleted_at": nil}, toolSet.Labels, newLabels)
-	if err != nil {
-		return false, err
-	}
-
-	if err := tx.Commit(); err != nil {
 		return false, err
 	}
 
@@ -646,55 +735,53 @@ func (s *service) recomputeToolLabelsTx(
 	ctx context.Context,
 	id apid.ID,
 ) (bool, error) {
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return false, err
-	}
-	defer tx.Rollback()
-
-	if err := s.lockToolForWrite(ctx, tx, id); err != nil {
-		if errors.Is(err, ErrNotFound) {
-			return false, nil
+	var corrected bool
+	err := s.transactionWithResourceChanges(ctx, func(tx *sql.Tx, changes *resourceChangeRecorder) error {
+		if err := s.lockToolForWrite(ctx, tx, id); err != nil {
+			if errors.Is(err, ErrNotFound) {
+				return nil
+			}
+			return err
 		}
-		return false, err
-	}
 
-	tool, err := s.getTool(ctx, tx, id)
-	if errors.Is(err, ErrNotFound) {
-		return false, nil
-	}
-	if err != nil {
-		return false, err
-	}
-
-	previous := tool.Labels
-	if err := s.populateToolLabels(
-		ctx,
-		tx,
-		tool,
-		false, // requireLiveConnection
-	); err != nil {
+		tool, err := s.getTool(ctx, tx, id)
 		if errors.Is(err, ErrNotFound) {
-			return false, nil
+			return nil
 		}
-		return false, err
-	}
+		if err != nil {
+			return err
+		}
 
-	corrected, err := s.writeRecomputedLabels(
-		ctx,
-		tx,
-		ToolsTable,
-		sq.Eq{
-			"id":         id,
-			"deleted_at": nil,
-		},
-		previous,
-		tool.Labels,
-	)
+		previous := tool.Labels
+		if err := s.populateToolLabels(
+			ctx,
+			tx,
+			tool,
+			false, // requireLiveConnection
+		); err != nil {
+			if errors.Is(err, ErrNotFound) {
+				return nil
+			}
+			return err
+		}
+
+		corrected, err = s.writeRecomputedLabels(
+			ctx,
+			changes,
+			ToolsTable,
+			sq.Eq{
+				"id":         id,
+				"deleted_at": nil,
+			},
+			ResourceChangeKindTool,
+			tool.Id,
+			tool.Namespace,
+			previous,
+			tool.Labels,
+		)
+		return err
+	})
 	if err != nil {
-		return false, err
-	}
-	if err := tx.Commit(); err != nil {
 		return false, err
 	}
 
@@ -746,24 +833,46 @@ func (s *service) recomputeNamespaceLabelsTx(ctx context.Context, path string) (
 		)
 		newLabels = InjectNamespaceSelfImplicitLabels(ns.Path, newLabels)
 
-		var werr error
-		corrected, werr = s.writeRecomputedLabels(ctx, tx, NamespacesTable, sq.Eq{"path": path, "deleted_at": nil}, ns.Labels, newLabels)
-		if werr != nil || !corrected {
-			return werr
-		}
 		// The namespace's own descendants inherit the corrected labels, so the
-		// change continues the propagation one level further down.
-		return changes.recordChange(ResourceChangeKindNamespace, apid.Nil, ns.Path, ResourceChangeAspectLabels)
+		// labels change this records continues the propagation one level
+		// further down.
+		var werr error
+		corrected, werr = s.writeRecomputedLabels(
+			ctx,
+			changes,
+			NamespacesTable,
+			sq.Eq{
+				"path":       path,
+				"deleted_at": nil,
+			},
+			ResourceChangeKindNamespace,
+			apid.Nil,
+			ns.Path,
+			ns.Labels,
+			newLabels,
+		)
+		return werr
 	})
 	return corrected, err
 }
 
 // writeRecomputedLabels persists a recomputed labels map to a row when it
-// differs from the row's current labels. Returns true if a row was actually
-// updated (drift was detected and corrected). Used by both the propagation
-// tasks (which expect drift after a parent change) and the daily
-// reconciler (which mostly finds none).
-func (s *service) writeRecomputedLabels(ctx context.Context, tx *sql.Tx, table string, where sq.Eq, current, newLabels Labels) (bool, error) {
+// differs from the row's current labels, and records a labels change for the
+// row's resource (kind, id and namespace) in the same transaction. Returns true
+// if a row was actually updated (drift was detected and corrected). Used by
+// both the propagation subscribers (which expect drift after a parent change)
+// and the daily reconciler (which mostly finds none), so every carry-forward
+// correction reaches the outbox the same way.
+func (s *service) writeRecomputedLabels(
+	ctx context.Context,
+	changes *resourceChangeRecorder,
+	table string,
+	where sq.Eq,
+	kind ResourceChangeKind,
+	id apid.ID,
+	namespace string,
+	current, newLabels Labels,
+) (bool, error) {
 	if labelsEqual(current, newLabels) {
 		return false, nil
 	}
@@ -772,12 +881,13 @@ func (s *service) writeRecomputedLabels(ctx context.Context, tx *sql.Tx, table s
 		Set("labels", newLabels).
 		Set("updated_at", apctx.GetClock(ctx).Now()).
 		Where(where).
-		RunWith(tx).
-		Exec()
+		RunWith(changes.tx).
+		ExecContext(ctx)
 	if err != nil {
 		return false, fmt.Errorf("failed to write recomputed labels in %s: %w", table, err)
 	}
-	return true, nil
+
+	return true, changes.recordChange(kind, id, namespace, ResourceChangeAspectLabels)
 }
 
 // labelsEqual reports whether two label maps contain exactly the same
@@ -905,10 +1015,19 @@ func (s *service) ReconcileCarryForwardLabels(
 		corrected, err := s.reconcileLabelsByKey(ctx, step, afterKey, batchSize, limiter, saveProgress)
 		totalCorrected += corrected
 		if err != nil {
-			s.logger.Error("carry-forward labels reconciliation failed", "step", step.name, "corrected_so_far", totalCorrected, "error", err)
+			s.logger.Error(
+				"carry-forward labels reconciliation failed",
+				"step", step.name,
+				"corrected_so_far", totalCorrected,
+				"error", err,
+			)
 			return totalCorrected, fmt.Errorf("reconcile %s: %w", step.name, err)
 		}
-		s.logger.Info("reconciled resource type", "step", step.name, "corrected", corrected)
+		s.logger.Info(
+			"reconciled resource type",
+			"step", step.name,
+			"corrected", corrected,
+		)
 
 		afterKey = ""
 		if i+1 < len(steps) {

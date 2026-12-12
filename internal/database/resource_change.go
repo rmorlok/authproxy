@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"maps"
 	"sort"
 	"strings"
 	"time"
@@ -24,19 +25,18 @@ const ResourceChangesTable = "resource_changes"
 // filter on it, so values are stable identifiers and never renamed.
 type ResourceChangeKind string
 
+// Every resource kind has a change kind, and every write that changes a
+// resource records its change, whether or not a subscriber watches that kind
+// today. A new subscriber can then rely on changes already being recorded for
+// any resource it depends on. See internal/database/AGENTS.md.
 const (
-	// ResourceChangeKindUntracked marks a resource whose changes are not
-	// recorded in the outbox, because no subscriber watches its kind yet.
-	// Shared write helpers take a kind so that tracked resources record their
-	// changes automatically; callers for untracked resources pass this value
-	// and the helper records nothing. It is the zero value and is never
-	// stored: validation rejects a record with this kind. Give the resource a
-	// real kind, and record its writes, when a subscriber needs its changes.
-	ResourceChangeKindUntracked ResourceChangeKind = ""
-
+	ResourceChangeKindActor      ResourceChangeKind = "actor"
 	ResourceChangeKindConnection ResourceChangeKind = "connection"
 	ResourceChangeKindConnector  ResourceChangeKind = "connector"
+	ResourceChangeKindKey        ResourceChangeKind = "key"
 	ResourceChangeKindNamespace  ResourceChangeKind = "namespace"
+	ResourceChangeKindRateLimit  ResourceChangeKind = "rate_limit"
+	ResourceChangeKindTool       ResourceChangeKind = "tool"
 	ResourceChangeKindToolSet    ResourceChangeKind = "toolset"
 )
 
@@ -49,25 +49,33 @@ const (
 	// ResourceChangeAspectCreated means the resource was created.
 	ResourceChangeAspectCreated ResourceChangeAspects = 1 << iota
 
-	// ResourceChangeAspectState means the resource's lifecycle state changed.
+	// ResourceChangeAspectState means the resource's lifecycle or status
+	// changed, such as its state, a connection's health or setup progress, or
+	// a connector generation's state.
 	ResourceChangeAspectState
 
 	// ResourceChangeAspectLabels means the resource's effective labels changed,
 	// including labels it inherits from a parent.
 	ResourceChangeAspectLabels
 
-	// ResourceChangeAspectSpec means the resource's user-editable spec changed.
+	// ResourceChangeAspectSpec means the resource's user-editable definition
+	// changed, such as its name, a rate limit's definition, a connector's
+	// definition or a ToolSet's selector.
 	ResourceChangeAspectSpec
 
 	// ResourceChangeAspectDeleted means the resource was soft-deleted.
 	ResourceChangeAspectDeleted
+
+	// ResourceChangeAspectAnnotations means the resource's annotations changed.
+	ResourceChangeAspectAnnotations
 
 	// resourceChangeAspectsAll is every defined aspect, for validation.
 	resourceChangeAspectsAll = ResourceChangeAspectCreated |
 		ResourceChangeAspectState |
 		ResourceChangeAspectLabels |
 		ResourceChangeAspectSpec |
-		ResourceChangeAspectDeleted
+		ResourceChangeAspectDeleted |
+		ResourceChangeAspectAnnotations
 )
 
 // ErrInvalidResourceChange is returned when a change to record is missing its
@@ -103,7 +111,7 @@ type ResourceChangeRecord struct {
 
 // validate reports ErrInvalidResourceChange when r cannot be recorded.
 func (r ResourceChangeRecord) validate() error {
-	if r.Kind == ResourceChangeKindUntracked {
+	if r.Kind == "" {
 		return fmt.Errorf("%w: kind is required", ErrInvalidResourceChange)
 	}
 
@@ -355,6 +363,143 @@ func (r *resourceChangeRecorder) updateOneAndRecord(
 	return true, r.recordChange(target.Kind, target.ResourceId, namespace, target.Aspects)
 }
 
+// setStateAndRecord sets column, a state column such as "state",
+// "health_state" or a nullable setup-progress column, on the one live row
+// matching live, recording a state change for target only when the value
+// actually changed. The comparison is null-safe, so setting NULL over NULL is
+// not a change.
+// Setting the current state again still refreshes updated_at but records
+// nothing. It returns ErrNotFound when no row matches live, and ErrViolation
+// when more than one does. target's Aspects are ignored; it always records
+// ResourceChangeAspectState.
+//
+// It is the shared lifecycle-state write for resources, so every resource's
+// state changes reach the outbox the same way.
+func (s *service) setStateAndRecord(
+	ctx context.Context,
+	table string,
+	live sq.Eq,
+	column string,
+	state any,
+	target resourceChangeTarget,
+) error {
+	target.Aspects = ResourceChangeAspectState
+	return s.transactionWithResourceChanges(ctx, func(tx *sql.Tx, changes *resourceChangeRecorder) error {
+		now := apctx.GetClock(ctx).Now()
+
+		// Update only a row whose state differs, recording a state change only
+		// when it did.
+		changed, err := changes.updateOneAndRecord(
+			s.sq.Update(table).
+				Set("updated_at", now).
+				Set(column, state).
+				Where(live).
+				Where(s.distinctFrom(column, state)),
+			target,
+		)
+		if err != nil {
+			return fmt.Errorf("failed to set %s %s: %w", target.Kind, column, err)
+		}
+		if changed {
+			return nil
+		}
+
+		// The state was already current, or the row is missing.
+		dbResult, err := s.sq.
+			Update(table).
+			Set("updated_at", now).
+			Where(live).
+			RunWith(tx).
+			ExecContext(ctx)
+		if err != nil {
+			return fmt.Errorf("failed to set %s %s: %w", target.Kind, column, err)
+		}
+
+		affected, err := dbResult.RowsAffected()
+		if err != nil {
+			return fmt.Errorf("failed to set %s %s: %w", target.Kind, column, err)
+		}
+		if affected == 0 {
+			return ErrNotFound
+		}
+		if affected > 1 {
+			return fmt.Errorf("multiple %s rows had %s updated: %w", target.Kind, column, ErrViolation)
+		}
+
+		return nil
+	})
+}
+
+// updateLiveRowAndRecord runs update, which must match at most one live row,
+// and records target's change when it updated a row. It returns ErrNotFound
+// when nothing matched. It is for unconditional writes, such as replacing a
+// definition, where every successful write counts as a change.
+func (s *service) updateLiveRowAndRecord(
+	ctx context.Context,
+	update sq.UpdateBuilder,
+	target resourceChangeTarget,
+) error {
+	return s.transactionWithResourceChanges(ctx, func(tx *sql.Tx, changes *resourceChangeRecorder) error {
+		updated, err := changes.updateOneAndRecord(update, target)
+		if err != nil {
+			return err
+		}
+		if !updated {
+			return ErrNotFound
+		}
+		return nil
+	})
+}
+
+// updateAndRecordEach runs update, which may match any number of rows of one
+// kind keyed by id, and records a change with aspects for every row it
+// updated. It returns how many rows were updated. It is for bulk writes, such
+// as retiring every Tool a ToolSet binding installed, where each changed row
+// is its own resource.
+func (r *resourceChangeRecorder) updateAndRecordEach(
+	update sq.UpdateBuilder,
+	kind ResourceChangeKind,
+	aspects ResourceChangeAspects,
+) (int, error) {
+	rows, err := update.
+		Suffix("RETURNING id, namespace").
+		RunWith(r.tx).
+		QueryContext(r.ctx)
+	if err != nil {
+		return 0, err
+	}
+	defer rows.Close()
+
+	type changedRow struct {
+		id        apid.ID
+		namespace string
+	}
+	var changed []changedRow
+	for rows.Next() {
+		var row changedRow
+		if err := rows.Scan(&row.id, &row.namespace); err != nil {
+			return 0, err
+		}
+		changed = append(changed, row)
+	}
+	if err := rows.Err(); err != nil {
+		return 0, err
+	}
+
+	// Close before recording so the inserts don't run while this statement's
+	// result set is still open on the transaction's connection.
+	if err := rows.Close(); err != nil {
+		return 0, err
+	}
+
+	for _, row := range changed {
+		if err := r.recordChange(kind, row.id, row.namespace, aspects); err != nil {
+			return 0, err
+		}
+	}
+	return len(changed), nil
+}
+
 // namespaceColumn returns the column holding the target's namespace,
 // defaulting to "namespace".
 func (t resourceChangeTarget) namespaceColumn() string {
@@ -365,18 +510,12 @@ func (t resourceChangeTarget) namespaceColumn() string {
 }
 
 // recordChange records aspects for one resource in the recorder's transaction.
-// It records nothing for ResourceChangeKindUntracked, so shared write helpers
-// can call it for every resource and only tracked kinds reach the outbox.
 func (r *resourceChangeRecorder) recordChange(
 	kind ResourceChangeKind,
 	id apid.ID,
 	namespace string,
 	aspects ResourceChangeAspects,
 ) error {
-	if kind == ResourceChangeKindUntracked {
-		return nil
-	}
-
 	return r.Record(ResourceChangeRecord{
 		Kind:       kind,
 		ResourceId: id,
@@ -389,7 +528,7 @@ func (r *resourceChangeRecorder) recordChange(
 // effective labels differ between before and after. Effective labels include
 // the carried-forward and implicit apxy/ labels, because subscribers such as
 // ToolSet selectors can match on them. A write that leaves the labels as they
-// were, or a resource of an untracked kind, records nothing.
+// were records nothing.
 func (r *resourceChangeRecorder) recordLabelsChange(
 	kind ResourceChangeKind,
 	id apid.ID,
@@ -403,6 +542,22 @@ func (r *resourceChangeRecorder) recordLabelsChange(
 	return r.recordChange(kind, id, namespace, ResourceChangeAspectLabels)
 }
 
+// recordAnnotationsChange records an annotations change for one resource only
+// when its annotations differ between before and after. A write that leaves
+// them as they were records nothing. A nil and an empty set are equal.
+func (r *resourceChangeRecorder) recordAnnotationsChange(
+	kind ResourceChangeKind,
+	id apid.ID,
+	namespace string,
+	before, after map[string]string,
+) error {
+	if maps.Equal(before, after) {
+		return nil
+	}
+
+	return r.recordChange(kind, id, namespace, ResourceChangeAspectAnnotations)
+}
+
 // transactionWithResourceChanges runs fn through transaction, handing it a
 // recorder whose Record writes changes in the same transaction as fn's writes.
 // Commit, rollback and panic handling are transaction's. After a successful
@@ -413,19 +568,34 @@ func (s *service) transactionWithResourceChanges(
 	ctx context.Context,
 	fn func(tx *sql.Tx, changes *resourceChangeRecorder) error,
 ) error {
-	recorder := &resourceChangeRecorder{s: s, ctx: ctx, actorId: actorIdFromContext(ctx)}
+	var recorder *resourceChangeRecorder
 	err := s.transaction(ctx, func(tx *sql.Tx) error {
-		recorder.tx = tx
+		recorder = s.resourceChangeRecorderForTx(ctx, tx)
 		return fn(tx, recorder)
 	})
 	if err != nil {
 		return err
 	}
 
-	if recorder.recorded {
-		s.notifyResourceChangesCommitted()
-	}
+	recorder.committed()
 	return nil
+}
+
+// resourceChangeRecorderForTx returns a recorder for a transaction the caller
+// begins, commits and rolls back itself, for writes that can't run through
+// transactionWithResourceChanges. The caller must call committed after a
+// successful commit, and only then, so the relay is woken for changes that
+// landed.
+func (s *service) resourceChangeRecorderForTx(ctx context.Context, tx *sql.Tx) *resourceChangeRecorder {
+	return &resourceChangeRecorder{s: s, ctx: ctx, tx: tx, actorId: actorIdFromContext(ctx)}
+}
+
+// committed calls the committed hook when the recorder's transaction recorded
+// at least one change. Call it only after the transaction committed.
+func (r *resourceChangeRecorder) committed() {
+	if r.recorded {
+		r.s.notifyResourceChangesCommitted()
+	}
 }
 
 // actorIdFromContext returns the id of the authenticated actor on ctx, or an

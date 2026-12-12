@@ -305,7 +305,12 @@ func (s *service) validateNamespaceKeyScope(ctx context.Context, runner sq.BaseR
 	return nil
 }
 
-func (s *service) createNamespace(ctx context.Context, tx *sql.Tx, ns *Namespace) error {
+func (s *service) createNamespace(
+	ctx context.Context,
+	changes *resourceChangeRecorder,
+	ns *Namespace,
+) error {
+	tx := changes.tx
 	ns.normalize()
 	prefixes := namespace.SplitPathToPrefixes(ns.Path)
 	state := ns.State
@@ -314,7 +319,12 @@ func (s *service) createNamespace(ctx context.Context, tx *sql.Tx, ns *Namespace
 		parent, err := s.getNamespaceByPath(ctx, tx, prefixes[i])
 		if err != nil {
 			if errors.Is(err, ErrNotFound) {
-				return httperr.BadRequest("", httperr.WithPublicErr(fmt.Errorf("cannot create namespace '%s' because parent namespace '%s' does not exist or is deleted", ns.Path, prefixes[i])))
+				return httperr.BadRequest(
+					"", // msg
+					httperr.WithPublicErr(
+						fmt.Errorf("cannot create namespace '%s' because parent namespace '%s' does not exist or is deleted", ns.Path, prefixes[i]),
+					),
+				)
 			}
 			return err
 		}
@@ -382,7 +392,13 @@ func (s *service) createNamespace(ctx context.Context, tx *sql.Tx, ns *Namespace
 		return errors.New("failed to create namespace; no rows inserted")
 	}
 
-	return nil
+	// A new resource is created with its first effective labels.
+	return changes.recordChange(
+		ResourceChangeKindNamespace,
+		apid.Nil,
+		ns.Path,
+		ResourceChangeAspectCreated|ResourceChangeAspectLabels,
+	)
 }
 
 func (s *service) CreateNamespace(ctx context.Context, ns *Namespace) error {
@@ -391,8 +407,8 @@ func (s *service) CreateNamespace(ctx context.Context, ns *Namespace) error {
 		return err
 	}
 
-	err := s.transaction(ctx, func(tx *sql.Tx) error {
-		return s.createNamespace(ctx, tx, ns)
+	err := s.transactionWithResourceChanges(ctx, func(tx *sql.Tx, changes *resourceChangeRecorder) error {
+		return s.createNamespace(ctx, changes, ns)
 	})
 
 	return err
@@ -405,14 +421,14 @@ func (s *service) EnsureNamespaceByPath(ctx context.Context, path string) error 
 		return err
 	}
 
-	err := s.transaction(ctx, func(tx *sql.Tx) error {
+	err := s.transactionWithResourceChanges(ctx, func(tx *sql.Tx, changes *resourceChangeRecorder) error {
 		prefixes := namespace.SplitPathToPrefixes(path)
 
 		for i := 0; i < len(prefixes); i++ {
 			ns, err := s.getNamespaceByPath(ctx, tx, prefixes[i])
 			if err != nil {
 				if errors.Is(err, ErrNotFound) {
-					err = s.createNamespace(ctx, tx, &Namespace{
+					err = s.createNamespace(ctx, changes, &Namespace{
 						Path:  prefixes[i],
 						State: NamespaceStateActive,
 					})
@@ -440,62 +456,90 @@ func (s *service) GetNamespace(ctx context.Context, path string) (*Namespace, er
 	return s.getNamespaceByPath(ctx, s.db, path)
 }
 
+// DeleteNamespace soft-deletes a namespace and records a deleted change when
+// this call is the one that deleted it. Deleting an already deleted namespace
+// still succeeds and refreshes its timestamps, as before, but records nothing.
+// It returns ErrNotFound when no namespace has path.
 func (s *service) DeleteNamespace(ctx context.Context, path string) error {
-	now := apctx.GetClock(ctx).Now()
-	dbResult, err := s.sq.
-		Update(NamespacesTable).
-		Set("updated_at", now).
-		Set("deleted_at", now).
-		Where(sq.Eq{"path": path}).
-		RunWith(s.db).
-		Exec()
-	if err != nil {
-		return fmt.Errorf("failed to soft delete namespace: %w", err)
-	}
+	return s.transactionWithResourceChanges(ctx, func(tx *sql.Tx, changes *resourceChangeRecorder) error {
+		now := apctx.GetClock(ctx).Now()
+		deleted, err := changes.updateOneAndRecord(
+			s.sq.Update(NamespacesTable).
+				Set("updated_at", now).
+				Set("deleted_at", now).
+				Where(sq.Eq{"path": path, "deleted_at": nil}),
+			resourceChangeTarget{
+				Kind:            ResourceChangeKindNamespace,
+				NamespaceColumn: "path",
+				Aspects:         ResourceChangeAspectDeleted,
+			},
+		)
+		if err != nil {
+			return fmt.Errorf("failed to soft delete namespace: %w", err)
+		}
 
-	affected, err := dbResult.RowsAffected()
-	if err != nil {
-		return fmt.Errorf("failed to soft delete namespace: %w", err)
-	}
+		if deleted {
+			return nil
+		}
 
-	if affected == 0 {
-		return ErrNotFound
-	}
+		// No live row: keep refreshing an already deleted row, and report a
+		// missing one.
+		dbResult, err := s.sq.
+			Update(NamespacesTable).
+			Set("updated_at", now).
+			Set("deleted_at", now).
+			Where(sq.Eq{"path": path}).
+			RunWith(tx).
+			ExecContext(ctx)
+		if err != nil {
+			return fmt.Errorf("failed to soft delete namespace: %w", err)
+		}
 
-	if affected > 1 {
-		return fmt.Errorf("multiple namespaces were soft deleted: %w", ErrViolation)
-	}
+		affected, err := dbResult.RowsAffected()
+		if err != nil {
+			return fmt.Errorf("failed to soft delete namespace: %w", err)
+		}
+		if affected == 0 {
+			return ErrNotFound
+		}
+		if affected > 1 {
+			return fmt.Errorf("multiple namespaces were soft deleted: %w", ErrViolation)
+		}
 
-	return nil
+		return nil
+	})
 }
 
-func (s *service) SetNamespaceKeyId(ctx context.Context, path string, ekId *apid.ID) (*Namespace, error) {
+func (s *service) SetNamespaceKeyId(
+	ctx context.Context,
+	path string,
+	ekId *apid.ID,
+) (*Namespace, error) {
 	now := apctx.GetClock(ctx).Now()
 
-	err := s.transaction(ctx, func(tx *sql.Tx) error {
+	err := s.transactionWithResourceChanges(ctx, func(tx *sql.Tx, changes *resourceChangeRecorder) error {
 		if ekId != nil {
 			if err := s.validateNamespaceKeyScope(ctx, tx, path, *ekId); err != nil {
 				return err
 			}
 		}
 
-		dbResult, err := s.sq.
-			Update(NamespacesTable).
-			Set("updated_at", now).
-			Set("key_id", ekId).
-			Where(sq.Eq{"path": path, "deleted_at": nil}).
-			RunWith(tx).
-			Exec()
+		// The encryption key is part of the namespace's spec.
+		updated, err := changes.updateOneAndRecord(
+			s.sq.Update(NamespacesTable).
+				Set("updated_at", now).
+				Set("key_id", ekId).
+				Where(sq.Eq{"path": path, "deleted_at": nil}),
+			resourceChangeTarget{
+				Kind:            ResourceChangeKindNamespace,
+				NamespaceColumn: "path",
+				Aspects:         ResourceChangeAspectSpec,
+			},
+		)
 		if err != nil {
 			return fmt.Errorf("failed to set namespace encryption key: %w", err)
 		}
-
-		affected, err := dbResult.RowsAffected()
-		if err != nil {
-			return fmt.Errorf("failed to set namespace encryption key: %w", err)
-		}
-
-		if affected == 0 {
+		if !updated {
 			return ErrNotFound
 		}
 
@@ -510,32 +554,24 @@ func (s *service) SetNamespaceKeyId(ctx context.Context, path string, ekId *apid
 }
 
 func (s *service) SetNamespaceState(ctx context.Context, path string, state NamespaceState) error {
-	now := apctx.GetClock(ctx).Now()
-	dbResult, err := s.sq.
-		Update(NamespacesTable).
-		Set("updated_at", now).
-		Set("state", state).
-		Where(sq.Eq{"path": path, "deleted_at": nil}).
-		RunWith(s.db).
-		Exec()
-	if err != nil {
-		return fmt.Errorf("failed to soft delete namespace: %w", err)
+	err := s.setStateAndRecord(
+		ctx,
+		NamespacesTable,
+		sq.Eq{
+			"path":       path,
+			"deleted_at": nil,
+		},
+		"state", // column
+		state,
+		resourceChangeTarget{
+			Kind:            ResourceChangeKindNamespace,
+			NamespaceColumn: "path",
+		},
+	)
+	if errors.Is(err, ErrNotFound) {
+		return fmt.Errorf("failed to set namespace state: %w", err)
 	}
-
-	affected, err := dbResult.RowsAffected()
-	if err != nil {
-		return fmt.Errorf("failed to soft delete namespace: %w", err)
-	}
-
-	if affected == 0 {
-		return fmt.Errorf("failed to set namespace state: %w", ErrNotFound)
-	}
-
-	if affected > 1 {
-		return fmt.Errorf("multiple namespaces were soft deleted: %w", ErrViolation)
-	}
-
-	return nil
+	return err
 }
 
 type ListNamespacesExecutor interface {
@@ -691,7 +727,8 @@ func (l *listNamespacesFilters) applyRestrictions(ctx context.Context) sq.Select
 	}
 
 	if l.PathPrefixVal != "" {
-		if len(l.PathPrefixVal) >= 2 && string(l.PathPrefixVal[len(l.PathPrefixVal)-1]) == namespace.PathSeparator {
+		if len(l.PathPrefixVal) >= 2 &&
+			string(l.PathPrefixVal[len(l.PathPrefixVal)-1]) == namespace.PathSeparator {
 			q = q.Where("(path = ? OR path LIKE ?)", l.PathPrefixVal[:len(l.PathPrefixVal)-2], l.PathPrefixVal+"%")
 		} else {
 			q = q.Where("(path = ? OR path LIKE ?)", l.PathPrefixVal, l.PathPrefixVal+namespace.PathSeparator+"%")
@@ -778,7 +815,10 @@ func (l *listNamespacesFilters) FetchPage(ctx context.Context) pagination.PageRe
 	return l.fetchPage(ctx)
 }
 
-func (l *listNamespacesFilters) Enumerate(ctx context.Context, callback pagination.EnumerateCallback[Namespace]) error {
+func (l *listNamespacesFilters) Enumerate(
+	ctx context.Context,
+	callback pagination.EnumerateCallback[Namespace],
+) error {
 	// Key order keeps writes made during the walk from moving its position.
 	l.listPaging.startEnumerate()
 
@@ -803,7 +843,11 @@ func (l *listNamespacesFilters) Enumerate(ctx context.Context, callback paginati
 // Unlike PutNamespaceLabels, this does a full replacement rather than a merge.
 // A change to the namespace's effective labels is recorded in the resource
 // change outbox in the same transaction, which drives carry-forward propagation.
-func (s *service) UpdateNamespaceLabels(ctx context.Context, path string, labels map[string]string) (*Namespace, error) {
+func (s *service) UpdateNamespaceLabels(
+	ctx context.Context,
+	path string,
+	labels map[string]string,
+) (*Namespace, error) {
 	if path == "" {
 		return nil, errors.New("namespace path is required")
 	}
@@ -839,7 +883,13 @@ func (s *service) UpdateNamespaceLabels(ctx context.Context, path string, labels
 
 		// Descendants carry this namespace's labels forward, so record the
 		// change for the label propagation subscriber.
-		if err := changes.recordLabelsChange(ResourceChangeKindNamespace, apid.Nil, path, ns.Labels, merged); err != nil {
+		if err := changes.recordLabelsChange(
+			ResourceChangeKindNamespace,
+			apid.Nil,
+			path,
+			ns.Labels,
+			merged,
+		); err != nil {
 			return err
 		}
 
@@ -898,7 +948,13 @@ func (s *service) PutNamespaceLabels(ctx context.Context, path string, labels ma
 
 		// Descendants carry this namespace's labels forward, so record the
 		// change for the label propagation subscriber.
-		if err := changes.recordLabelsChange(ResourceChangeKindNamespace, apid.Nil, path, ns.Labels, mergedLabels); err != nil {
+		if err := changes.recordLabelsChange(
+			ResourceChangeKindNamespace,
+			apid.Nil,
+			path,
+			ns.Labels,
+			mergedLabels,
+		); err != nil {
 			return err
 		}
 
@@ -998,8 +1054,8 @@ func (s *service) UpdateNamespaceAnnotations(
 
 	var result *Namespace
 
-	err := s.transaction(ctx, func(tx *sql.Tx) error {
-		ns, err := s.getNamespaceByPath(ctx, tx, path)
+	err := s.transactionWithResourceChanges(ctx, func(tx *sql.Tx, changes *resourceChangeRecorder) error {
+		ns, err := s.getNamespaceByPathForWrite(ctx, tx, path)
 		if err != nil {
 			return err
 		}
@@ -1015,6 +1071,16 @@ func (s *service) UpdateNamespaceAnnotations(
 			Annotations(annotations),
 		)
 		if err != nil {
+			return err
+		}
+
+		if err := changes.recordAnnotationsChange(
+			ResourceChangeKindNamespace,
+			apid.Nil,
+			path,
+			ns.Annotations,
+			annotations,
+		); err != nil {
 			return err
 		}
 
@@ -1051,8 +1117,8 @@ func (s *service) PutNamespaceAnnotations(
 
 	var result *Namespace
 
-	err := s.transaction(ctx, func(tx *sql.Tx) error {
-		ns, err := s.getNamespaceByPath(ctx, tx, path)
+	err := s.transactionWithResourceChanges(ctx, func(tx *sql.Tx, changes *resourceChangeRecorder) error {
+		ns, err := s.getNamespaceByPathForWrite(ctx, tx, path)
 		if err != nil {
 			return err
 		}
@@ -1068,6 +1134,10 @@ func (s *service) PutNamespaceAnnotations(
 			annotations,
 		)
 		if err != nil {
+			return err
+		}
+
+		if err := changes.recordAnnotationsChange(ResourceChangeKindNamespace, apid.Nil, path, ns.Annotations, mergedAnnotations); err != nil {
 			return err
 		}
 
@@ -1100,8 +1170,8 @@ func (s *service) DeleteNamespaceAnnotations(
 
 	var result *Namespace
 
-	err := s.transaction(ctx, func(tx *sql.Tx) error {
-		ns, err := s.getNamespaceByPath(ctx, tx, path)
+	err := s.transactionWithResourceChanges(ctx, func(tx *sql.Tx, changes *resourceChangeRecorder) error {
+		ns, err := s.getNamespaceByPathForWrite(ctx, tx, path)
 		if err != nil {
 			return err
 		}
@@ -1117,6 +1187,16 @@ func (s *service) DeleteNamespaceAnnotations(
 			keys,
 		)
 		if err != nil {
+			return err
+		}
+
+		if err := changes.recordAnnotationsChange(
+			ResourceChangeKindNamespace,
+			apid.Nil,
+			path,
+			ns.Annotations,
+			remainingAnnotations,
+		); err != nil {
 			return err
 		}
 
@@ -1242,7 +1322,10 @@ func (s *service) ListNamespacesBuilder() ListNamespacesBuilder {
 	}
 }
 
-func (s *service) ListNamespacesFromCursor(ctx context.Context, cursor string) (ListNamespacesExecutor, error) {
+func (s *service) ListNamespacesFromCursor(
+	ctx context.Context,
+	cursor string,
+) (ListNamespacesExecutor, error) {
 	b := &listNamespacesFilters{
 		s: s,
 	}

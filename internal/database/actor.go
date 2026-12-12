@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"time"
 
@@ -242,6 +243,16 @@ func (a *Actor) sameAsData(d IActorData) bool {
 	return true
 }
 
+// sameSpecAs reports whether a and other have the same definition: the fields
+// an upsert writes other than labels and annotations, which record their own
+// aspects. A difference here is what makes an actor upsert a Spec change.
+func (a *Actor) sameSpecAs(other *Actor) bool {
+	return a.Namespace == other.Namespace &&
+		a.ExternalId == other.ExternalId &&
+		slices.EqualFunc(a.Permissions, other.Permissions, func(p1, p2 aschema.Permission) bool { return p1.Equal(p2) }) &&
+		a.EncryptedKey.Equal(other.EncryptedKey)
+}
+
 func (a *Actor) GetId() apid.ID {
 	return a.Id
 }
@@ -336,7 +347,10 @@ func (s *service) GetActor(ctx context.Context, id apid.ID) (*Actor, error) {
 	return &result, nil
 }
 
-func (s *service) GetActorByExternalId(ctx context.Context, namespace, externalId string) (*Actor, error) {
+func (s *service) GetActorByExternalId(
+	ctx context.Context,
+	namespace, externalId string,
+) (*Actor, error) {
 	var result Actor
 	err := s.sq.
 		Select(result.cols()...).
@@ -373,7 +387,7 @@ func (s *service) CreateActor(ctx context.Context, a *Actor) error {
 		return validationErr
 	}
 
-	return s.transaction(ctx, func(tx *sql.Tx) error {
+	return s.transactionWithResourceChanges(ctx, func(tx *sql.Tx, changes *resourceChangeRecorder) error {
 		var count int64
 		err := s.sq.
 			Select("COUNT(*)").
@@ -450,7 +464,13 @@ func (s *service) CreateActor(ctx context.Context, a *Actor) error {
 			return errors.New("failed to create actor; no rows inserted")
 		}
 
-		return nil
+		// A new resource is created with its first effective labels.
+		return changes.recordChange(
+			ResourceChangeKindActor,
+			cpy.Id,
+			cpy.Namespace,
+			ResourceChangeAspectCreated|ResourceChangeAspectLabels,
+		)
 	})
 }
 
@@ -481,12 +501,16 @@ func (s *service) UpsertActor(ctx context.Context, d IActorData) (*Actor, error)
 
 	var result *Actor
 
-	err := s.transaction(ctx, func(tx *sql.Tx) error {
+	err := s.transactionWithResourceChanges(ctx, func(tx *sql.Tx, changes *resourceChangeRecorder) error {
 		var existingActor Actor
 		err := s.sq.
 			Select(existingActor.cols()...).
 			From(ActorTable).
 			Where(lookupCond).
+			// Lock the row so a concurrent label or annotation write can't land
+			// between this read and the full-row rewrite below, which would
+			// overwrite it and compare against a stale snapshot.
+			Suffix(s.rowWriteLock()).
 			RunWith(tx).
 			QueryRow().
 			Scan(existingActor.fields()...)
@@ -500,6 +524,7 @@ func (s *service) UpsertActor(ctx context.Context, d IActorData) (*Actor, error)
 				if id == apid.Nil {
 					id = idGen.New(apid.PrefixActor)
 				}
+
 				newActor := Actor{
 					Id:        id,
 					CreatedAt: now,
@@ -507,18 +532,33 @@ func (s *service) UpsertActor(ctx context.Context, d IActorData) (*Actor, error)
 				}
 				newActor.setFromData(d)
 				newActor.normalize()
-				nsLabels, err := s.fetchLabelsForCarryForward(ctx, tx, NamespacesTable, sq.Eq{
-					"path":       newActor.Namespace,
-					"deleted_at": nil,
-				})
+				nsLabels, err := s.fetchLabelsForCarryForward(
+					ctx,
+					tx,
+					NamespacesTable,
+					sq.Eq{
+						"path":       newActor.Namespace,
+						"deleted_at": nil,
+					},
+				)
 				if err != nil {
 					return err
 				}
+
 				newActor.Labels = ApplyParentCarryForward(
 					newActor.Labels,
-					ParentCarryForward{Rt: NamespaceLabelToken, Labels: nsLabels},
+					ParentCarryForward{
+						Rt:     NamespaceLabelToken,
+						Labels: nsLabels,
+					},
 				)
-				newActor.Labels = InjectSelfImplicitLabels(newActor.Id, newActor.Name, newActor.Namespace, newActor.Labels)
+				newActor.Labels = InjectSelfImplicitLabels(
+					newActor.Id,
+					newActor.Name,
+					newActor.Namespace,
+					newActor.Labels,
+				)
+
 				validationErr := newActor.validate()
 				if validationErr != nil {
 					return validationErr
@@ -544,13 +584,21 @@ func (s *service) UpsertActor(ctx context.Context, d IActorData) (*Actor, error)
 				}
 
 				result = &newActor
-				return nil
+				return changes.recordChange(
+					ResourceChangeKindActor,
+					newActor.Id,
+					newActor.Namespace,
+					ResourceChangeAspectCreated|ResourceChangeAspectLabels,
+				)
 			}
 
 			return err
 		}
 
 		needsUpdate := !existingActor.sameAsData(d)
+
+		// Snapshot the locked row, to record which aspects the update touched.
+		previous := existingActor
 		if needsUpdate {
 			// Preserve apxy/ system labels — setFromData replaces Labels
 			// wholesale with the data's labels. Snapshot the existing labels
@@ -590,6 +638,30 @@ func (s *service) UpsertActor(ctx context.Context, d IActorData) (*Actor, error)
 			if affected == 0 {
 				return errors.New("failed to update actor; no rows updated")
 			}
+
+			// Record each aspect only when the rewrite changed it, so an
+			// annotation-only upsert records Annotations alone.
+			var aspects ResourceChangeAspects
+			if !previous.sameSpecAs(&existingActor) {
+				aspects |= ResourceChangeAspectSpec
+			}
+			if !labelsEqual(previous.Labels, existingActor.Labels) {
+				aspects |= ResourceChangeAspectLabels
+			}
+			if !maps.Equal(previous.Annotations, existingActor.Annotations) {
+				aspects |= ResourceChangeAspectAnnotations
+			}
+			// A rewrite that changed nothing visible records nothing.
+			if aspects != 0 {
+				if err := changes.recordChange(
+					ResourceChangeKindActor,
+					existingActor.Id,
+					existingActor.Namespace,
+					aspects,
+				); err != nil {
+					return err
+				}
+			}
 		}
 
 		result = &existingActor
@@ -622,7 +694,7 @@ func (s *service) UpdateActorName(ctx context.Context, id apid.ID, name scommon.
 		ActorTable,
 		id,
 		name,
-		ResourceChangeKindUntracked,
+		ResourceChangeKindActor,
 	); err != nil {
 		return nil, err
 	}
@@ -630,33 +702,57 @@ func (s *service) UpdateActorName(ctx context.Context, id apid.ID, name scommon.
 	return s.GetActor(ctx, id)
 }
 
+// DeleteActor soft-deletes an actor and records a deleted change when this
+// call is the one that deleted it. Deleting an already deleted actor still
+// succeeds and refreshes its timestamps, as before, but records nothing. It
+// returns ErrNotFound when no actor has id.
 func (s *service) DeleteActor(ctx context.Context, id apid.ID) error {
-	now := apctx.GetClock(ctx).Now()
-	dbResult, err := s.sq.
-		Update(ActorTable).
-		Set("updated_at", now).
-		Set("deleted_at", now).
-		Where(sq.Eq{"id": id}).
-		RunWith(s.db).
-		Exec()
-	if err != nil {
-		return fmt.Errorf("failed to soft delete actor: %w", err)
-	}
+	return s.transactionWithResourceChanges(ctx, func(tx *sql.Tx, changes *resourceChangeRecorder) error {
+		now := apctx.GetClock(ctx).Now()
+		deleted, err := changes.updateOneAndRecord(
+			s.sq.Update(ActorTable).
+				Set("updated_at", now).
+				Set("deleted_at", now).
+				Where(sq.Eq{"id": id, "deleted_at": nil}),
+			resourceChangeTarget{
+				Kind:       ResourceChangeKindActor,
+				ResourceId: id,
+				Aspects:    ResourceChangeAspectDeleted,
+			},
+		)
+		if err != nil {
+			return fmt.Errorf("failed to soft delete actor: %w", err)
+		}
+		if deleted {
+			return nil
+		}
 
-	affected, err := dbResult.RowsAffected()
-	if err != nil {
-		return fmt.Errorf("failed to soft delete actor: %w", err)
-	}
+		// No live row: keep refreshing an already deleted row, and report a
+		// missing one.
+		dbResult, err := s.sq.
+			Update(ActorTable).
+			Set("updated_at", now).
+			Set("deleted_at", now).
+			Where(sq.Eq{"id": id}).
+			RunWith(tx).
+			ExecContext(ctx)
+		if err != nil {
+			return fmt.Errorf("failed to soft delete actor: %w", err)
+		}
 
-	if affected == 0 {
-		return ErrNotFound
-	}
+		affected, err := dbResult.RowsAffected()
+		if err != nil {
+			return fmt.Errorf("failed to soft delete actor: %w", err)
+		}
+		if affected == 0 {
+			return ErrNotFound
+		}
+		if affected > 1 {
+			return fmt.Errorf("multiple actors were soft deleted: %w", ErrViolation)
+		}
 
-	if affected > 1 {
-		return fmt.Errorf("multiple actors were soft deleted: %w", ErrViolation)
-	}
-
-	return nil
+		return nil
+	})
 }
 
 type ListActorsExecutor interface {
@@ -838,7 +934,11 @@ func (l *listActorsFilters) fetchPage(ctx context.Context) pagination.PageResult
 		results = append(results, &r)
 	}
 
-	page, hasMore, position := nextPage(&l.listPaging, results, func(a *Actor) string { return string(a.Id) })
+	page, hasMore, position := nextPage(
+		&l.listPaging,
+		results,
+		func(a *Actor) string { return string(a.Id) },
+	)
 
 	cursor := ""
 	if hasMore {
@@ -912,7 +1012,7 @@ func (s *service) PutActorLabels(ctx context.Context, id apid.ID, labels map[str
 
 	var result *Actor
 
-	err := s.transaction(ctx, func(tx *sql.Tx) error {
+	err := s.transactionWithResourceChanges(ctx, func(tx *sql.Tx, changes *resourceChangeRecorder) error {
 		var actor Actor
 		err := s.sq.
 			Select(actor.cols()...).
@@ -944,6 +1044,16 @@ func (s *service) PutActorLabels(ctx context.Context, id apid.ID, labels map[str
 			return err
 		}
 
+		if err := changes.recordLabelsChange(
+			ResourceChangeKindActor,
+			id,
+			actor.Namespace,
+			actor.Labels,
+			mergedLabels,
+		); err != nil {
+			return err
+		}
+
 		actor.Labels = mergedLabels
 		actor.UpdatedAt = now
 		result = &actor
@@ -957,9 +1067,13 @@ func (s *service) PutActorLabels(ctx context.Context, id apid.ID, labels map[str
 	return result, nil
 }
 
-// UpdateActorAnnotations replaces all annotations on an actor within a single transaction.
-// If annotations is nil, all annotations are removed.
-func (s *service) UpdateActorAnnotations(ctx context.Context, id apid.ID, annotations map[string]string) (*Actor, error) {
+// UpdateActorAnnotations replaces all annotations on an actor within a single
+// transaction. If annotations is nil, all annotations are removed.
+func (s *service) UpdateActorAnnotations(
+	ctx context.Context,
+	id apid.ID,
+	annotations map[string]string,
+) (*Actor, error) {
 	if id == apid.Nil {
 		return nil, errors.New("actor id is required")
 	}
@@ -972,12 +1086,13 @@ func (s *service) UpdateActorAnnotations(ctx context.Context, id apid.ID, annota
 
 	var result *Actor
 
-	err := s.transaction(ctx, func(tx *sql.Tx) error {
+	err := s.transactionWithResourceChanges(ctx, func(tx *sql.Tx, changes *resourceChangeRecorder) error {
 		var actor Actor
 		err := s.sq.
 			Select(actor.cols()...).
 			From(ActorTable).
 			Where(sq.Eq{"id": id, "deleted_at": nil}).
+			Suffix(s.rowWriteLock()).
 			RunWith(tx).
 			QueryRow().
 			Scan(actor.fields()...)
@@ -988,8 +1103,27 @@ func (s *service) UpdateActorAnnotations(ctx context.Context, id apid.ID, annota
 			return err
 		}
 
-		now, err := s.updateAnnotationsInTableTx(ctx, tx, ActorTable, sq.Eq{"id": id, "deleted_at": nil}, Annotations(annotations))
+		now, err := s.updateAnnotationsInTableTx(
+			ctx,
+			tx,
+			ActorTable,
+			sq.Eq{
+				"id":         id,
+				"deleted_at": nil,
+			},
+			Annotations(annotations),
+		)
 		if err != nil {
+			return err
+		}
+
+		if err := changes.recordAnnotationsChange(
+			ResourceChangeKindActor,
+			id,
+			actor.Namespace,
+			actor.Annotations,
+			annotations,
+		); err != nil {
 			return err
 		}
 
@@ -1006,9 +1140,13 @@ func (s *service) UpdateActorAnnotations(ctx context.Context, id apid.ID, annota
 	return result, nil
 }
 
-// PutActorAnnotations adds or updates the specified annotations on an actor within a single transaction.
-// Existing annotations not in the provided map are preserved.
-func (s *service) PutActorAnnotations(ctx context.Context, id apid.ID, annotations map[string]string) (*Actor, error) {
+// PutActorAnnotations adds or updates the specified annotations on an actor within
+// a single transaction. Existing annotations not in the provided map are preserved.
+func (s *service) PutActorAnnotations(
+	ctx context.Context,
+	id apid.ID,
+	annotations map[string]string,
+) (*Actor, error) {
 	if id == apid.Nil {
 		return nil, errors.New("actor id is required")
 	}
@@ -1023,12 +1161,13 @@ func (s *service) PutActorAnnotations(ctx context.Context, id apid.ID, annotatio
 
 	var result *Actor
 
-	err := s.transaction(ctx, func(tx *sql.Tx) error {
+	err := s.transactionWithResourceChanges(ctx, func(tx *sql.Tx, changes *resourceChangeRecorder) error {
 		var actor Actor
 		err := s.sq.
 			Select(actor.cols()...).
 			From(ActorTable).
 			Where(sq.Eq{"id": id, "deleted_at": nil}).
+			Suffix(s.rowWriteLock()).
 			RunWith(tx).
 			QueryRow().
 			Scan(actor.fields()...)
@@ -1039,14 +1178,34 @@ func (s *service) PutActorAnnotations(ctx context.Context, id apid.ID, annotatio
 			return err
 		}
 
-		mergedAnnotations, now, err := s.putAnnotationsInTableTx(ctx, tx, ActorTable, sq.Eq{"id": id, "deleted_at": nil}, annotations)
+		mergedAnnotations, now, err := s.putAnnotationsInTableTx(
+			ctx,
+			tx,
+			ActorTable,
+			sq.Eq{
+				"id":         id,
+				"deleted_at": nil,
+			},
+			annotations,
+		)
 		if err != nil {
+			return err
+		}
+
+		if err := changes.recordAnnotationsChange(
+			ResourceChangeKindActor,
+			id,
+			actor.Namespace,
+			actor.Annotations,
+			mergedAnnotations,
+		); err != nil {
 			return err
 		}
 
 		actor.Annotations = mergedAnnotations
 		actor.UpdatedAt = now
 		result = &actor
+
 		return nil
 	})
 
@@ -1057,9 +1216,13 @@ func (s *service) PutActorAnnotations(ctx context.Context, id apid.ID, annotatio
 	return result, nil
 }
 
-// DeleteActorAnnotations removes the specified annotation keys from an actor within a single transaction.
-// Keys that don't exist are ignored.
-func (s *service) DeleteActorAnnotations(ctx context.Context, id apid.ID, keys []string) (*Actor, error) {
+// DeleteActorAnnotations removes the specified annotation keys from an actor
+// within a single transaction. Keys that don't exist are ignored.
+func (s *service) DeleteActorAnnotations(
+	ctx context.Context,
+	id apid.ID,
+	keys []string,
+) (*Actor, error) {
 	if id == apid.Nil {
 		return nil, errors.New("actor id is required")
 	}
@@ -1070,12 +1233,13 @@ func (s *service) DeleteActorAnnotations(ctx context.Context, id apid.ID, keys [
 
 	var result *Actor
 
-	err := s.transaction(ctx, func(tx *sql.Tx) error {
+	err := s.transactionWithResourceChanges(ctx, func(tx *sql.Tx, changes *resourceChangeRecorder) error {
 		var actor Actor
 		err := s.sq.
 			Select(actor.cols()...).
 			From(ActorTable).
 			Where(sq.Eq{"id": id, "deleted_at": nil}).
+			Suffix(s.rowWriteLock()).
 			RunWith(tx).
 			QueryRow().
 			Scan(actor.fields()...)
@@ -1086,8 +1250,27 @@ func (s *service) DeleteActorAnnotations(ctx context.Context, id apid.ID, keys [
 			return err
 		}
 
-		remainingAnnotations, now, err := s.deleteAnnotationsInTableTx(ctx, tx, ActorTable, sq.Eq{"id": id, "deleted_at": nil}, keys)
+		remainingAnnotations, now, err := s.deleteAnnotationsInTableTx(
+			ctx,
+			tx,
+			ActorTable,
+			sq.Eq{
+				"id":         id,
+				"deleted_at": nil,
+			},
+			keys,
+		)
 		if err != nil {
+			return err
+		}
+
+		if err := changes.recordAnnotationsChange(
+			ResourceChangeKindActor,
+			id,
+			actor.Namespace,
+			actor.Annotations,
+			remainingAnnotations,
+		); err != nil {
 			return err
 		}
 
@@ -1121,7 +1304,7 @@ func (s *service) DeleteActorLabels(ctx context.Context, id apid.ID, keys []stri
 
 	var result *Actor
 
-	err := s.transaction(ctx, func(tx *sql.Tx) error {
+	err := s.transactionWithResourceChanges(ctx, func(tx *sql.Tx, changes *resourceChangeRecorder) error {
 		var actor Actor
 		err := s.sq.
 			Select(actor.cols()...).
@@ -1150,6 +1333,16 @@ func (s *service) DeleteActorLabels(ctx context.Context, id apid.ID, keys []stri
 			keys,
 		)
 		if err != nil {
+			return err
+		}
+
+		if err := changes.recordLabelsChange(
+			ResourceChangeKindActor,
+			id,
+			actor.Namespace,
+			actor.Labels,
+			remainingLabels,
+		); err != nil {
 			return err
 		}
 

@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"maps"
 	"time"
 
 	sq "github.com/Masterminds/squirrel"
@@ -451,57 +452,19 @@ func (s *service) SetConnectionState(
 		return errors.New("invalid connection state")
 	}
 
-	return s.transactionWithResourceChanges(ctx, func(tx *sql.Tx, changes *resourceChangeRecorder) error {
-		now := apctx.GetClock(ctx).Now()
-		live := sq.Eq{"id": id, "deleted_at": nil}
-
-		// Update only a row whose state differs, recording a state change only
-		// when it did.
-		changed, err := changes.updateOneAndRecord(
-			s.sq.Update(ConnectionsTable).
-				Set("updated_at", now).
-				Set("state", state).
-				Where(live).
-				Where(sq.NotEq{"state": state}),
-			resourceChangeTarget{
-				Kind:       ResourceChangeKindConnection,
-				ResourceId: id,
-				Aspects:    ResourceChangeAspectState,
-			},
-		)
-		if err != nil {
-			return fmt.Errorf("failed to set connection state: %w", err)
-		}
-		if changed {
-			return nil
-		}
-
-		// The state was already current, or the connection is missing.
-		dbResult, err := s.sq.
-			Update(ConnectionsTable).
-			Set("updated_at", now).
-			Where(live).
-			RunWith(tx).
-			ExecContext(ctx)
-		if err != nil {
-			return fmt.Errorf("failed to set connection state: %w", err)
-		}
-
-		affected, err := dbResult.RowsAffected()
-		if err != nil {
-			return fmt.Errorf("failed to set connection state: %w", err)
-		}
-		if affected == 0 {
-			return ErrNotFound
-		}
-		if affected > 1 {
-			return fmt.Errorf("multiple connections had state updated: %w", ErrViolation)
-		}
-
-		return nil
-	})
+	return s.setStateAndRecord(
+		ctx,
+		ConnectionsTable,
+		sq.Eq{"id": id, "deleted_at": nil},
+		"state",
+		state,
+		resourceChangeTarget{Kind: ResourceChangeKindConnection, ResourceId: id},
+	)
 }
 
+// SetConnectionHealthState sets a live connection's health state and records a
+// state change only when the health state actually changed. It returns
+// ErrNotFound when no live connection has id.
 func (s *service) SetConnectionHealthState(ctx context.Context, id apid.ID, state ConnectionHealthState) error {
 	if id == apid.Nil {
 		return errors.New("connection id is required")
@@ -511,132 +474,89 @@ func (s *service) SetConnectionHealthState(ctx context.Context, id apid.ID, stat
 		return errors.New("invalid connection health state")
 	}
 
-	now := apctx.GetClock(ctx).Now()
-	dbResult, err := s.sq.
-		Update(ConnectionsTable).
-		Set("updated_at", now).
-		Set("health_state", state).
-		Where(sq.Eq{"id": id, "deleted_at": nil}).
-		RunWith(s.db).
-		Exec()
-	if err != nil {
-		return fmt.Errorf("failed to update connection health state: %w", err)
-	}
-
-	affected, err := dbResult.RowsAffected()
-	if err != nil {
-		return fmt.Errorf("failed to update connection health state: %w", err)
-	}
-
-	if affected == 0 {
-		return ErrNotFound
-	}
-
-	if affected > 1 {
-		return fmt.Errorf("multiple connections had health state updated: %w", ErrViolation)
-	}
-
-	return nil
+	return s.setStateAndRecord(
+		ctx,
+		ConnectionsTable,
+		sq.Eq{"id": id, "deleted_at": nil},
+		"health_state",
+		state,
+		resourceChangeTarget{Kind: ResourceChangeKindConnection, ResourceId: id},
+	)
 }
 
+// SetConnectionSetupStep sets a live connection's setup step and records a state change
+// when the value changed. Setting the current value, including clearing an
+// already empty step, refreshes updated_at but records nothing, so repeating a
+// step doesn't wake subscribers. It returns ErrNotFound when no live connection
+// has id.
 func (s *service) SetConnectionSetupStep(ctx context.Context, id apid.ID, setupStep *cschema.SetupStep) error {
 	if id == apid.Nil {
 		return errors.New("connection id is required")
 	}
 
-	now := apctx.GetClock(ctx).Now()
-	dbResult, err := s.sq.
-		Update(ConnectionsTable).
-		Set("updated_at", now).
-		Set("setup_step_id", setupStep).
-		Where(sq.Eq{"id": id, "deleted_at": nil}).
-		RunWith(s.db).
-		Exec()
-	if err != nil {
+	err := s.setStateAndRecord(
+		ctx,
+		ConnectionsTable,
+		sq.Eq{"id": id, "deleted_at": nil},
+		"setup_step_id",
+		setupStep,
+		resourceChangeTarget{Kind: ResourceChangeKindConnection, ResourceId: id},
+	)
+	if err != nil && !errors.Is(err, ErrNotFound) {
 		return fmt.Errorf("failed to update connection setup step: %w", err)
 	}
-
-	affected, err := dbResult.RowsAffected()
-	if err != nil {
-		return fmt.Errorf("failed to update connection setup step: %w", err)
-	}
-
-	if affected == 0 {
-		return ErrNotFound
-	}
-
-	if affected > 1 {
-		return fmt.Errorf("multiple connections had setup step updated: %w", ErrViolation)
-	}
-
-	return nil
+	return err
 }
 
+// SetConnectionSetupError sets a live connection's setup error and records a state change
+// when the value changed. Setting the current value, including clearing an
+// already empty error, refreshes updated_at but records nothing, so no-op
+// writes such as a reauthorization clearing a missing error don't wake
+// subscribers. It returns ErrNotFound when no live connection has id.
 func (s *service) SetConnectionSetupError(ctx context.Context, id apid.ID, setupError *string) error {
 	if id == apid.Nil {
 		return errors.New("connection id is required")
 	}
 
-	now := apctx.GetClock(ctx).Now()
-	dbResult, err := s.sq.
-		Update(ConnectionsTable).
-		Set("updated_at", now).
-		Set("setup_error", setupError).
-		Where(sq.Eq{"id": id, "deleted_at": nil}).
-		RunWith(s.db).
-		Exec()
-	if err != nil {
+	err := s.setStateAndRecord(
+		ctx,
+		ConnectionsTable,
+		sq.Eq{"id": id, "deleted_at": nil},
+		"setup_error",
+		setupError,
+		resourceChangeTarget{Kind: ResourceChangeKindConnection, ResourceId: id},
+	)
+	if err != nil && !errors.Is(err, ErrNotFound) {
 		return fmt.Errorf("failed to update connection setup error: %w", err)
 	}
-
-	affected, err := dbResult.RowsAffected()
-	if err != nil {
-		return fmt.Errorf("failed to update connection setup error: %w", err)
-	}
-
-	if affected == 0 {
-		return ErrNotFound
-	}
-
-	if affected > 1 {
-		return fmt.Errorf("multiple connections had setup error updated: %w", ErrViolation)
-	}
-
-	return nil
+	return err
 }
 
+// SetConnectionEncryptedConfiguration sets a live connection's configuration and records a spec change.
+// It returns ErrNotFound when no live connection has id.
 func (s *service) SetConnectionEncryptedConfiguration(ctx context.Context, id apid.ID, encryptedConfig *encfield.EncryptedField) error {
 	if id == apid.Nil {
 		return errors.New("connection id is required")
 	}
 
 	now := apctx.GetClock(ctx).Now()
-	dbResult, err := s.sq.
-		Update(ConnectionsTable).
-		Set("updated_at", now).
-		Set("encrypted_configuration", encryptedConfig).
-		Set("encrypted_at", &now).
-		Where(sq.Eq{"id": id, "deleted_at": nil}).
-		RunWith(s.db).
-		Exec()
-	if err != nil {
+	err := s.updateLiveRowAndRecord(
+		ctx,
+		s.sq.Update(ConnectionsTable).
+			Set("updated_at", now).
+			Set("encrypted_configuration", encryptedConfig).
+			Set("encrypted_at", &now).
+			Where(sq.Eq{"id": id, "deleted_at": nil}),
+		resourceChangeTarget{
+			Kind:       ResourceChangeKindConnection,
+			ResourceId: id,
+			Aspects:    ResourceChangeAspectSpec,
+		},
+	)
+	if err != nil && !errors.Is(err, ErrNotFound) {
 		return fmt.Errorf("failed to update connection configuration: %w", err)
 	}
-
-	affected, err := dbResult.RowsAffected()
-	if err != nil {
-		return fmt.Errorf("failed to update connection configuration: %w", err)
-	}
-
-	if affected == 0 {
-		return ErrNotFound
-	}
-
-	if affected > 1 {
-		return fmt.Errorf("multiple connections had configuration updated: %w", ErrViolation)
-	}
-
-	return nil
+	return err
 }
 
 // ConnectionGenerationMigrationUpdate is the complete connection row replacement
@@ -766,9 +686,23 @@ func (s *service) UpdateConnectionForGenerationMigration(ctx context.Context, up
 			return fmt.Errorf("multiple connections updated during migration: %w", ErrViolation)
 		}
 
-		// Migration hooks and the new generation's labels can change the
-		// connection's effective labels; record only when they did.
-		if err := changes.recordLabelsChange(ResourceChangeKindConnection, existing.Id, existing.Namespace, existing.Labels, newLabels); err != nil {
+		// The migration rewrites the connection's generation, configuration,
+		// setup progress and health, so it records spec and state. Migration
+		// hooks and the new generation's labels can also change its effective
+		// labels and annotations; those are recorded only when they did.
+		aspects := ResourceChangeAspectSpec | ResourceChangeAspectState
+		if !labelsEqual(existing.Labels, newLabels) {
+			aspects |= ResourceChangeAspectLabels
+		}
+		if !maps.Equal(existing.Annotations, Annotations(update.Annotations)) {
+			aspects |= ResourceChangeAspectAnnotations
+		}
+		if err := changes.recordChange(
+			ResourceChangeKindConnection,
+			existing.Id,
+			existing.Namespace,
+			aspects,
+		); err != nil {
 			return err
 		}
 
@@ -1249,12 +1183,13 @@ func (s *service) UpdateConnectionAnnotations(
 
 	var result *Connection
 
-	err := s.transaction(ctx, func(tx *sql.Tx) error {
+	err := s.transactionWithResourceChanges(ctx, func(tx *sql.Tx, changes *resourceChangeRecorder) error {
 		var conn Connection
 		err := s.sq.
 			Select(conn.cols()...).
 			From(ConnectionsTable).
 			Where(sq.Eq{"id": id, "deleted_at": nil}).
+			Suffix(s.rowWriteLock()).
 			RunWith(tx).
 			QueryRow().
 			Scan(conn.fields()...)
@@ -1279,6 +1214,16 @@ func (s *service) UpdateConnectionAnnotations(
 			return err
 		}
 
+		if err := changes.recordAnnotationsChange(
+			ResourceChangeKindConnection,
+			id,
+			conn.Namespace,
+			conn.Annotations,
+			annotations,
+		); err != nil {
+			return err
+		}
+
 		conn.Annotations = annotations
 		conn.UpdatedAt = now
 		result = &conn
@@ -1293,7 +1238,11 @@ func (s *service) UpdateConnectionAnnotations(
 }
 
 // PutConnectionAnnotations adds or updates the specified annotations on a connection within a single transaction.
-func (s *service) PutConnectionAnnotations(ctx context.Context, id apid.ID, annotations map[string]string) (*Connection, error) {
+func (s *service) PutConnectionAnnotations(
+	ctx context.Context,
+	id apid.ID,
+	annotations map[string]string,
+) (*Connection, error) {
 	if id == apid.Nil {
 		return nil, errors.New("connection id is required")
 	}
@@ -1308,12 +1257,13 @@ func (s *service) PutConnectionAnnotations(ctx context.Context, id apid.ID, anno
 
 	var result *Connection
 
-	err := s.transaction(ctx, func(tx *sql.Tx) error {
+	err := s.transactionWithResourceChanges(ctx, func(tx *sql.Tx, changes *resourceChangeRecorder) error {
 		var conn Connection
 		err := s.sq.
 			Select(conn.cols()...).
 			From(ConnectionsTable).
 			Where(sq.Eq{"id": id, "deleted_at": nil}).
+			Suffix(s.rowWriteLock()).
 			RunWith(tx).
 			QueryRow().
 			Scan(conn.fields()...)
@@ -1335,6 +1285,16 @@ func (s *service) PutConnectionAnnotations(ctx context.Context, id apid.ID, anno
 			annotations,
 		)
 		if err != nil {
+			return err
+		}
+
+		if err := changes.recordAnnotationsChange(
+			ResourceChangeKindConnection,
+			id,
+			conn.Namespace,
+			conn.Annotations,
+			mergedAnnotations,
+		); err != nil {
 			return err
 		}
 
@@ -1368,12 +1328,13 @@ func (s *service) DeleteConnectionAnnotations(
 
 	var result *Connection
 
-	err := s.transaction(ctx, func(tx *sql.Tx) error {
+	err := s.transactionWithResourceChanges(ctx, func(tx *sql.Tx, changes *resourceChangeRecorder) error {
 		var conn Connection
 		err := s.sq.
 			Select(conn.cols()...).
 			From(ConnectionsTable).
 			Where(sq.Eq{"id": id, "deleted_at": nil}).
+			Suffix(s.rowWriteLock()).
 			RunWith(tx).
 			QueryRow().
 			Scan(conn.fields()...)
@@ -1395,6 +1356,16 @@ func (s *service) DeleteConnectionAnnotations(
 			keys,
 		)
 		if err != nil {
+			return err
+		}
+
+		if err := changes.recordAnnotationsChange(
+			ResourceChangeKindConnection,
+			id,
+			conn.Namespace,
+			conn.Annotations,
+			remainingAnnotations,
+		); err != nil {
 			return err
 		}
 

@@ -109,6 +109,19 @@ func (s *service) rowWriteLock() string {
 	return ""
 }
 
+// distinctFrom returns a predicate that holds when column's stored value differs
+// from value, treating NULL as an ordinary value: NULL differs from any non-null
+// value and equals NULL. Plain <> is unknown whenever either side is NULL, so it
+// cannot tell whether a nullable column such as a connection's setup error would
+// change.
+func (s *service) distinctFrom(column string, value any) sq.Sqlizer {
+	if s.cfg.GetProvider() == sconfig.DatabaseProviderPostgres {
+		return sq.Expr(column+" IS DISTINCT FROM ?", value)
+	}
+	// SQLite's IS NOT is its null-safe inequality.
+	return sq.Expr(column+" IS NOT ?", value)
+}
+
 // Copy returns a deep copy of the labels.
 func (l Labels) Copy() Labels {
 	if l == nil {
@@ -395,9 +408,10 @@ func InjectSelfImplicitLabels(
 // and write so a concurrent label mutation cannot be lost; SQLite serializes
 // the write transaction itself.
 //
-// changeKind names the resource change to record when the rename changes the
-// row's effective labels. Pass ResourceChangeKindUntracked for resources no
-// subscriber watches; nothing is recorded for them.
+// changeKind is the renamed resource's kind. A rename that changes the name
+// records a spec and labels change, since the name is part of the resource's
+// definition and is carried in an implicit label; renaming a resource to its
+// current name records nothing.
 func (s *service) updateResourceNameAndSelfLabels(
 	ctx context.Context,
 	table string,
@@ -448,7 +462,15 @@ func (s *service) updateResourceNameAndSelfLabels(
 
 		// The name is carried in an implicit label, so a real rename changes the
 		// effective labels; renaming to the current name changes nothing.
-		return changes.recordLabelsChange(changeKind, id, namespacePath, previous, labels)
+		if labelsEqual(previous, labels) {
+			return nil
+		}
+		return changes.recordChange(
+			changeKind,
+			id,
+			namespacePath,
+			ResourceChangeAspectSpec|ResourceChangeAspectLabels,
+		)
 	})
 }
 

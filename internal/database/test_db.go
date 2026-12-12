@@ -150,6 +150,7 @@ func mustApplyBlankSqliteTestDbConfig(t testing.TB, cfg config.C) (config.C, DB,
 	}); err != nil {
 		t.Fatalf("failed to create root namespace: %v", err)
 	}
+	mustClearResourceChanges(t, rawDb)
 
 	return cfg, db, rawDb
 }
@@ -239,8 +240,17 @@ func mustApplyBlankPostgresTestDbConfig(t testing.TB, cfg config.C) (config.C, D
 	}); err != nil {
 		t.Fatalf("failed to create root namespace: %v", err)
 	}
+	mustClearResourceChanges(t, rawDb)
 
 	return cfg, db, rawDb
+}
+
+// mustClearResourceChanges empties the resource change outbox, so tests start
+// without the change the root namespace's creation recorded.
+func mustClearResourceChanges(t testing.TB, rawDb *sql.DB) {
+	if _, err := rawDb.Exec("DELETE FROM " + ResourceChangesTable); err != nil {
+		t.Fatalf("failed to clear resource changes: %v", err)
+	}
 }
 
 func getEnvIntDefault(key string, fallback int) int {

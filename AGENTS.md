@@ -152,6 +152,7 @@ All services are coordinated through the `cmd/server` entrypoint using the servi
 
 - Two providers supported: **SQLite** (default for dev) and **PostgreSQL**. Schemas must stay in sync.
 - Per-package guide with deeper conventions: [`internal/database/AGENTS.md`](internal/database/AGENTS.md). Read it before touching migrations, models, or the DB interface.
+- **Every resource publishes resource change events.** Each write to a resource (actor, connection, connector, key, namespace, rate limit, ToolSet, Tool, or any new one) records its change in the `resource_changes` outbox in the same transaction, using the shared kinds and aspects, even when nothing subscribes to that kind yet. See "Resource Change Events" in [`internal/database/AGENTS.md`](internal/database/AGENTS.md).
 
 ### Auth
 
