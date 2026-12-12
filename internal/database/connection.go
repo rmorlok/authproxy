@@ -701,7 +701,12 @@ func (s *service) UpdateConnectionForGenerationMigration(ctx context.Context, up
 		if !maps.Equal(existing.Annotations, Annotations(update.Annotations)) {
 			aspects |= ResourceChangeAspectAnnotations
 		}
-		if err := changes.recordChange(ResourceChangeKindConnection, existing.Id, existing.Namespace, aspects); err != nil {
+		if err := changes.recordChange(
+			ResourceChangeKindConnection,
+			existing.Id,
+			existing.Namespace,
+			aspects,
+		); err != nil {
 			return err
 		}
 
@@ -1213,7 +1218,13 @@ func (s *service) UpdateConnectionAnnotations(
 			return err
 		}
 
-		if err := changes.recordAnnotationsChange(ResourceChangeKindConnection, id, conn.Namespace, conn.Annotations, annotations); err != nil {
+		if err := changes.recordAnnotationsChange(
+			ResourceChangeKindConnection,
+			id,
+			conn.Namespace,
+			conn.Annotations,
+			annotations,
+		); err != nil {
 			return err
 		}
 
@@ -1231,7 +1242,11 @@ func (s *service) UpdateConnectionAnnotations(
 }
 
 // PutConnectionAnnotations adds or updates the specified annotations on a connection within a single transaction.
-func (s *service) PutConnectionAnnotations(ctx context.Context, id apid.ID, annotations map[string]string) (*Connection, error) {
+func (s *service) PutConnectionAnnotations(
+	ctx context.Context,
+	id apid.ID,
+	annotations map[string]string,
+) (*Connection, error) {
 	if id == apid.Nil {
 		return nil, errors.New("connection id is required")
 	}
@@ -1277,7 +1292,13 @@ func (s *service) PutConnectionAnnotations(ctx context.Context, id apid.ID, anno
 			return err
 		}
 
-		if err := changes.recordAnnotationsChange(ResourceChangeKindConnection, id, conn.Namespace, conn.Annotations, mergedAnnotations); err != nil {
+		if err := changes.recordAnnotationsChange(
+			ResourceChangeKindConnection,
+			id,
+			conn.Namespace,
+			conn.Annotations,
+			mergedAnnotations,
+		); err != nil {
 			return err
 		}
 
@@ -1342,7 +1363,13 @@ func (s *service) DeleteConnectionAnnotations(
 			return err
 		}
 
-		if err := changes.recordAnnotationsChange(ResourceChangeKindConnection, id, conn.Namespace, conn.Annotations, remainingAnnotations); err != nil {
+		if err := changes.recordAnnotationsChange(
+			ResourceChangeKindConnection,
+			id,
+			conn.Namespace,
+			conn.Annotations,
+			remainingAnnotations,
+		); err != nil {
 			return err
 		}
 
