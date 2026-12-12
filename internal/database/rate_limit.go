@@ -329,7 +329,17 @@ func (s *service) UpdateRateLimitLabels(ctx context.Context, id apid.ID, labels 
 			return err
 		}
 
-		merged, now, err := s.replaceUserLabelsInTableTx(ctx, tx, RateLimitsTable, sq.Eq{"id": id, "deleted_at": nil}, rl.Labels, Labels(labels))
+		merged, now, err := s.replaceUserLabelsInTableTx(
+			ctx,
+			tx,
+			RateLimitsTable,
+			sq.Eq{
+				"id":         id,
+				"deleted_at": nil,
+			},
+			rl.Labels,
+			Labels(labels),
+		)
 		if err != nil {
 			return err
 		}
@@ -376,7 +386,17 @@ func (s *service) PutRateLimitLabels(ctx context.Context, id apid.ID, labels map
 			return err
 		}
 
-		mergedLabels, now, err := s.putLabelsInTableTx(ctx, tx, RateLimitsTable, sq.Eq{"id": id, "deleted_at": nil}, rl.Labels, labels)
+		mergedLabels, now, err := s.putLabelsInTableTx(
+			ctx,
+			tx,
+			RateLimitsTable,
+			sq.Eq{
+				"id":         id,
+				"deleted_at": nil,
+			},
+			rl.Labels,
+			labels,
+		)
 		if err != nil {
 			return err
 		}
@@ -423,7 +443,17 @@ func (s *service) DeleteRateLimitLabels(ctx context.Context, id apid.ID, keys []
 			return err
 		}
 
-		remainingLabels, now, err := s.deleteLabelsInTableTx(ctx, tx, RateLimitsTable, sq.Eq{"id": id, "deleted_at": nil}, rl.Labels, keys)
+		remainingLabels, now, err := s.deleteLabelsInTableTx(
+			ctx,
+			tx,
+			RateLimitsTable,
+			sq.Eq{
+				"id":         id,
+				"deleted_at": nil,
+			},
+			rl.Labels,
+			keys,
+		)
 		if err != nil {
 			return err
 		}
