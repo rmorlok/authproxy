@@ -42,20 +42,15 @@ func FullMockService(tb testing.TB, ctrl *gomock.Controller) (*service, *mockDb.
 	// factory swap it into authMethodFactories themselves.
 	s.authMethodFactories = s.buildAuthMethodFactories()
 
-	allowConnectionToolSetReconcile(ac)
+	// Wire the production subscribers so task and cron registration match a
+	// real service, but record published changes rather than queueing
+	// subscriber tasks on the mock asynq client.
+	registry, err := newChangeRegistry(ac, logger, s.changeSubscribers()...)
+	require.NoError(tb, err)
+	s.registry = registry
+	recordPublishedChanges(s)
 
 	return s, db, r, h, ac, encrypt
-}
-
-// allowConnectionToolSetReconcile lets a mock asynq client accept the ToolSet
-// membership pass that connection writes request. Tests of those writes are about
-// other behavior, so the pass may be enqueued any number of times without an
-// expectation of its own; other tasks still need one.
-func allowConnectionToolSetReconcile(ac *mockAsynq.MockClient) {
-	ac.EXPECT().
-		EnqueueContext(gomock.Any(), taskOfType(taskTypeReconcileConnectionToolSets), gomock.Any()).
-		Return(nil, nil).
-		AnyTimes()
 }
 
 // taskOfType matches an asynq task by its type name.

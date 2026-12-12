@@ -38,17 +38,16 @@ func setupVerifyTest(
 	encrypt := mockEncrypt.NewMockE(ctrl)
 	logger, _ := mockLog.NewTestLogger(t)
 
-	// Reaching configured requests a ToolSet membership pass.
-	ac := mockAsynq.NewMockClient(ctrl)
-	allowConnectionToolSetReconcile(ac)
-
+	// Reaching configured publishes a state change, which is recorded rather
+	// than queued.
 	svc := &service{
 		cfg:     nil,
 		db:      db,
 		encrypt: encrypt,
-		ac:      ac,
+		ac:      mockAsynq.NewMockClient(ctrl),
 		logger:  logger,
 	}
+	recordPublishedChanges(svc)
 
 	db.EXPECT().
 		GetConnection(gomock.Any(), connectionId).
