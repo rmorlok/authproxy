@@ -1,7 +1,6 @@
 package core
 
 import (
-	"context"
 	"errors"
 	"testing"
 
@@ -160,10 +159,11 @@ func connectionPatch(metadata meta.ObjectMetaPatch) *connectionschema.Connection
 	}
 }
 
-// TestConnectionChangesEnqueueToolSetReconcile checks which connection writes
-// request a pass, and that the request outlives a canceled caller.
-func TestConnectionChangesEnqueueToolSetReconcile(t *testing.T) {
+// TestConnectionChangesPublishChanges checks which connection writes publish a
+// change, and that each names only the connection and what changed.
+func TestConnectionChangesPublishChanges(t *testing.T) {
 	r := newToolSetReconcileTest(t)
+	published := recordPublishedChanges(r.service)
 
 	// Core connection writes load the connection's connector, so seed a real one.
 	connectorId := apid.New(apid.PrefixConnector)
@@ -186,34 +186,63 @@ func TestConnectionChangesEnqueueToolSetReconcile(t *testing.T) {
 	}))
 	connection, err := r.service.getConnection(r.ctx, connectionId)
 	require.NoError(t, err)
+	change := func(aspects ChangeAspects) ResourceChange {
+		return ResourceChange{Kind: ResourceKindConnection, ResourceId: connectionId, Namespace: "root.team_a", Aspects: aspects}
+	}
 
-	// Record whether each enqueue could still reach the queue.
-	enqueueErrs := []error{}
-	r.onEnqueue = func(ctx context.Context, _ *asynq.Task) { enqueueErrs = append(enqueueErrs, ctx.Err()) }
-	requested := func() int { return len(r.enqueuedOfType(taskTypeReconcileConnectionToolSets)) }
-
-	// Completing setup requests a pass naming the connection.
+	// Completing setup publishes a state change naming the connection.
 	require.NoError(t, connection.SetState(r.ctx, database.ConnectionStateConfigured))
-	require.Equal(t, 1, requested())
-	require.Contains(t, string(r.enqueuedOfType(taskTypeReconcileConnectionToolSets)[0].Payload()), connectionId.String())
+	require.Equal(t, []ResourceChange{change(AspectState)}, published.take())
 
-	// Name and annotation changes cannot affect selection, so they request nothing.
+	// Name and annotation changes publish nothing.
 	name := scommon.ResourceName("renamed")
 	annotations := map[string]string{"note": "changed"}
 	_, err = r.service.UpdateConnection(r.ctx, connectionId, connectionPatch(meta.ObjectMetaPatch{Name: &name, Annotations: &annotations}))
 	require.NoError(t, err)
-	require.Equal(t, 1, requested())
+	require.Empty(t, published.take())
 
-	// A label change requests another pass.
+	// A label change publishes a labels change.
 	labels := map[string]string{"provider": "calendar"}
 	_, err = r.service.UpdateConnection(r.ctx, connectionId, connectionPatch(meta.ObjectMetaPatch{Labels: &labels}))
 	require.NoError(t, err)
-	require.Equal(t, 2, requested())
+	require.Equal(t, []ResourceChange{change(AspectLabels)}, published.take())
 
-	// Every request was made on a context the queue could still use.
-	for _, err := range enqueueErrs {
-		require.NoError(t, err)
+	// Publishing queued no subscriber task, because the recorder replaced delivery.
+	require.Empty(t, *r.enqueued)
+}
+
+// TestToolSetChangeSubscriber covers the ToolSet subscriber's filter and handler.
+func TestToolSetChangeSubscriber(t *testing.T) {
+	r := newToolSetReconcileTest(t)
+	sub := &toolSetChangeSubscriber{s: r.service}
+	connectionChange := func(aspects ChangeAspects) ResourceChange {
+		return ResourceChange{Kind: ResourceKindConnection, ResourceId: apid.New(apid.PrefixConnection), Namespace: "root", Aspects: aspects}
 	}
+
+	// Connection creation, state, labels and deletion can change membership.
+	for _, aspects := range []ChangeAspects{AspectCreated, AspectState, AspectLabels, AspectDeleted, AspectSpec | AspectLabels} {
+		require.True(t, sub.Interested(connectionChange(aspects)), "aspects %d", aspects)
+	}
+
+	// A connection's spec alone, and other kinds' changes, cannot.
+	require.False(t, sub.Interested(connectionChange(AspectSpec)))
+	require.False(t, sub.Interested(ResourceChange{Kind: ResourceKindNamespace, Namespace: "root", Aspects: AspectLabels}))
+
+	// A change without a connection id can never succeed, so it skips retries.
+	err := sub.Handle(r.ctx, ResourceChange{Kind: ResourceKindConnection, Namespace: "root", Aspects: AspectState})
+	require.True(t, errors.Is(err, asynq.SkipRetry))
+
+	// A valid change runs the connection's membership pass.
+	id := r.toolSet(t, "calendar-tools", toolsetschema.ToolSetReleaseStatePrimary, toolTemplate("list"))
+	connection := r.connection(t, "root.team_a", "owner", database.ConnectionStateConfigured, map[string]string{"provider": "calendar"})
+	require.NoError(t, sub.Handle(r.ctx, ResourceChange{
+		Kind: ResourceKindConnection, ResourceId: connection.Id, Namespace: connection.Namespace, Aspects: AspectCreated,
+	}))
+	_, err = r.db.GetToolSetBindingForConnection(r.ctx, id, connection.Id)
+	require.NoError(t, err)
+
+	// The subscriber's sweep runs on the existing schedule.
+	require.Equal(t, toolSetSweepCronspec, sub.SweepCronspec())
 }
 
 // TestSweepToolSets covers the periodic repair fan-out.
@@ -238,28 +267,33 @@ func TestSweepToolSets(t *testing.T) {
 	require.Contains(t, swept[0]+swept[1], second.String())
 	require.NotContains(t, swept[0]+swept[1], deleted.String())
 
-	// The sweep's own task needs no payload, and runs through its handler.
+	// The subscriber's sweep runs the same fan-out.
 	*r.enqueued = nil
-	require.NoError(t, r.service.sweepToolSetsTask(r.ctx, newSweepToolSetsTask()))
+	require.NoError(t, (&toolSetChangeSubscriber{s: r.service}).Sweep(r.ctx))
 	require.Len(t, r.enqueuedOfType(taskTypeReconcileToolSet), 2)
 }
 
-// TestReconcileConnectionToolSetsTask covers payload handling in the asynq handler.
-func TestReconcileConnectionToolSetsTask(t *testing.T) {
+// TestLegacyToolSetTasks covers the handlers kept for tasks queued before the
+// change registry.
+func TestLegacyToolSetTasks(t *testing.T) {
 	r := newToolSetReconcileTest(t)
 
 	// Undecodable or empty payloads can never succeed, so they skip retries.
-	err := r.service.reconcileConnectionToolSetsTask(r.ctx, asynq.NewTask(taskTypeReconcileConnectionToolSets, []byte("{")))
+	err := r.service.legacyReconcileConnectionToolSetsTask(r.ctx, asynq.NewTask(legacyTaskTypeReconcileConnectionToolSets, []byte("{")))
 	require.True(t, errors.Is(err, asynq.SkipRetry))
-	err = r.service.reconcileConnectionToolSetsTask(r.ctx, asynq.NewTask(taskTypeReconcileConnectionToolSets, []byte(`{}`)))
+	err = r.service.legacyReconcileConnectionToolSetsTask(r.ctx, asynq.NewTask(legacyTaskTypeReconcileConnectionToolSets, []byte(`{}`)))
 	require.True(t, errors.Is(err, asynq.SkipRetry))
 
-	// A valid payload runs the pass.
+	// An old per-connection payload still runs the pass.
 	id := r.toolSet(t, "calendar-tools", toolsetschema.ToolSetReleaseStatePrimary, toolTemplate("list"))
 	connection := r.connection(t, "root.team_a", "owner", database.ConnectionStateConfigured, map[string]string{"provider": "calendar"})
-	task, err := newReconcileConnectionToolSetsTask(connection.Id)
-	require.NoError(t, err)
-	require.NoError(t, r.service.reconcileConnectionToolSetsTask(r.ctx, task))
+	payload := []byte(`{"connectionId":"` + connection.Id.String() + `"}`)
+	require.NoError(t, r.service.legacyReconcileConnectionToolSetsTask(r.ctx, asynq.NewTask(legacyTaskTypeReconcileConnectionToolSets, payload)))
 	_, err = r.db.GetToolSetBindingForConnection(r.ctx, id, connection.Id)
 	require.NoError(t, err)
+
+	// An old sweep task still fans out one pass per live ToolSet.
+	*r.enqueued = nil
+	require.NoError(t, r.service.legacySweepToolSetsTask(r.ctx, asynq.NewTask(legacyTaskTypeSweepToolSets, nil)))
+	require.Len(t, r.enqueuedOfType(taskTypeReconcileToolSet), 1)
 }

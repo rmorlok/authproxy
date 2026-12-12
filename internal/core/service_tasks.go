@@ -16,8 +16,14 @@ func (s *service) RegisterTasks(mux *asynq.ServeMux) {
 	mux.HandleFunc(taskTypeVerifyConnection, s.verifyConnection)
 	mux.HandleFunc(taskTypeProbeOutcomeCleanup, s.runProbeOutcomeCleanup)
 	mux.HandleFunc(taskTypeReconcileToolSet, s.reconcileToolSetTask)
-	mux.HandleFunc(taskTypeReconcileConnectionToolSets, s.reconcileConnectionToolSetsTask)
-	mux.HandleFunc(taskTypeSweepToolSets, s.sweepToolSetsTask)
+	if s.registry != nil {
+		s.registry.registerTasks(mux)
+	}
+
+	// Task types from before the change registry, kept so tasks queued by an
+	// older release still run. Remove them in a later release.
+	mux.HandleFunc(legacyTaskTypeReconcileConnectionToolSets, s.legacyReconcileConnectionToolSetsTask)
+	mux.HandleFunc(legacyTaskTypeSweepToolSets, s.legacySweepToolSetsTask)
 }
 
 func (s *service) GetCronTasks() []*asynq.PeriodicTaskConfig {
@@ -92,12 +98,11 @@ func (s *service) GetCronTasks() []*asynq.PeriodicTaskConfig {
 		})
 	}
 
-	// Periodic ToolSet membership repair. It fans out one pass per live ToolSet,
-	// catching events that were missed or that no code path raises.
-	periodTasks = append(periodTasks, &asynq.PeriodicTaskConfig{
-		Task:     newSweepToolSetsTask(),
-		Cronspec: toolSetSweepCronspec,
-	})
+	// Each change subscriber's sweep, such as the ToolSet membership repair,
+	// catching changes that were missed or that no code path publishes.
+	if s.registry != nil {
+		periodTasks = append(periodTasks, s.registry.cronTasks()...)
+	}
 
 	return periodTasks
 }

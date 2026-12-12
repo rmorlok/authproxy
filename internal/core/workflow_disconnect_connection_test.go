@@ -42,18 +42,18 @@ func TestWorkflowDisconnectConnection(t *testing.T) {
 		encrypt := mockEncrypt.NewMockE(ctrl)
 		logger, _ := mockLog.NewTestLogger(t)
 
-		// Marking the connection disconnected requests a ToolSet membership pass.
-		ac := mockAsynq.NewMockClient(ctrl)
-		allowConnectionToolSetReconcile(ac)
-
-		return &service{
+		// Marking the connection disconnected publishes a state change, which is
+		// recorded rather than queued.
+		svc := &service{
 			cfg:                 nil,
 			db:                  db,
 			encrypt:             encrypt,
-			ac:                  ac,
+			ac:                  mockAsynq.NewMockClient(ctrl),
 			logger:              logger,
 			authMethodFactories: map[cschema.AuthType]auth_methods.Factory{},
-		}, db, encrypt, ctrl
+		}
+		recordPublishedChanges(svc)
+		return svc, db, encrypt, ctrl
 	}
 
 	t.Run("successfully disconnect connection", func(t *testing.T) {

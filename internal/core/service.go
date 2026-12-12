@@ -2,6 +2,7 @@ package core
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
 
 	"github.com/cschleiden/go-workflows/client"
@@ -49,6 +50,14 @@ type service struct {
 	// returned auth_methods.Factory at the use site, guarded by the same
 	// auth-type check the caller already performs.
 	authMethodFactories map[cschema.AuthType]auth_methods.Factory
+
+	// registry holds the resource change subscribers and wires their tasks.
+	// Built once at NewCoreService from changeSubscribers.
+	registry *changeRegistry
+
+	// changes receives committed changes from producers. It is the registry in
+	// production; tests replace it with a recorder.
+	changes changePublisher
 }
 
 // Option configures optional dependencies on the core service. The
@@ -116,6 +125,19 @@ func NewCoreService(
 	}
 
 	s.authMethodFactories = s.buildAuthMethodFactories()
+
+	// The subscriber list is fixed in code, so an invalid one, such as two
+	// subscribers sharing a name, is a programming error that any test
+	// constructing the service catches.
+	registry, err := newChangeRegistry(s.ac, s.logger, s.changeSubscribers()...)
+	if err != nil {
+		panic(fmt.Sprintf("invalid resource change subscribers: %v", err))
+	}
+	s.registry = registry
+	if s.changes == nil {
+		s.changes = registry
+	}
+
 	return s
 }
 

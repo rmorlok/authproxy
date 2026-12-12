@@ -8,72 +8,100 @@ import (
 
 	"github.com/hibiken/asynq"
 	"github.com/rmorlok/authproxy/internal/apid"
-	"github.com/rmorlok/authproxy/internal/aplog"
 	"github.com/rmorlok/authproxy/internal/database"
 	"github.com/rmorlok/authproxy/internal/schema/resources/namespace"
 	"github.com/rmorlok/authproxy/internal/util/pagination"
 )
 
 const (
-	taskTypeReconcileConnectionToolSets = "core:reconcile_connection_toolsets"
-	taskTypeSweepToolSets               = "core:sweep_toolsets"
+	// toolSetSubscriberName names the ToolSet change subscriber. Its change
+	// tasks are core:resource_change:toolsets and its sweep is
+	// core:resource_change_sweep:toolsets.
+	toolSetSubscriberName = "toolsets"
 
 	// toolSetSweepCronspec is how often every live ToolSet is reconciled again,
-	// repairing membership that a missed or failed event left behind. Changes that
-	// raise no event of their own, such as labels a connection inherits from its
+	// repairing membership that a missed or failed change left behind. Changes
+	// that are not published yet, such as labels a connection inherits from its
 	// namespace or connector, also wait for this sweep.
 	toolSetSweepCronspec = "@hourly"
+
+	// legacyTaskTypeReconcileConnectionToolSets and legacyTaskTypeSweepToolSets
+	// are the task types used before the change registry. Their handlers stay
+	// registered for a release so already-queued tasks still run.
+	legacyTaskTypeReconcileConnectionToolSets = "core:reconcile_connection_toolsets"
+	legacyTaskTypeSweepToolSets               = "core:sweep_toolsets"
 )
 
-// reconcileConnectionToolSetsTaskPayload names the connection whose ToolSet
-// membership changed. Everything else is read when the task runs.
-type reconcileConnectionToolSetsTaskPayload struct {
+// toolSetChangeAspects are the connection changes that can alter which ToolSets
+// select a connection or whether its bindings can install.
+const toolSetChangeAspects = AspectCreated | AspectState | AspectLabels | AspectDeleted
+
+// toolSetChangeSubscriber keeps ToolSet bindings in step with connections. A
+// connection's change runs that connection's membership pass across every
+// ToolSet that could select it, and the sweep re-runs every ToolSet's pass.
+type toolSetChangeSubscriber struct {
+	s *service
+}
+
+var (
+	_ ChangeSubscriber = (*toolSetChangeSubscriber)(nil)
+	_ ChangeSweeper    = (*toolSetChangeSubscriber)(nil)
+)
+
+// Name returns the subscriber's stable task name.
+func (t *toolSetChangeSubscriber) Name() string {
+	return toolSetSubscriberName
+}
+
+// Interested reports whether c is a connection change that can affect ToolSet
+// membership: creation, state, effective labels or deletion.
+func (t *toolSetChangeSubscriber) Interested(c ResourceChange) bool {
+	return c.Kind == ResourceKindConnection && c.Aspects&toolSetChangeAspects != 0
+}
+
+// Handle runs the changed connection's membership pass. The pass reads current
+// state, so it is the same whichever aspect changed.
+func (t *toolSetChangeSubscriber) Handle(ctx context.Context, c ResourceChange) error {
+	if c.ResourceId.IsNil() {
+		return fmt.Errorf("toolset change subscriber: connection id not specified: %w", asynq.SkipRetry)
+	}
+	return t.s.reconcileConnectionToolSets(ctx, c.ResourceId)
+}
+
+// SweepCronspec returns how often the ToolSet sweep runs.
+func (t *toolSetChangeSubscriber) SweepCronspec() string {
+	return toolSetSweepCronspec
+}
+
+// Sweep requests a membership pass for every live ToolSet.
+func (t *toolSetChangeSubscriber) Sweep(ctx context.Context) error {
+	return t.s.sweepToolSets(ctx)
+}
+
+// legacyReconcileConnectionToolSetsTaskPayload is the payload of the
+// pre-registry per-connection task.
+type legacyReconcileConnectionToolSetsTaskPayload struct {
 	ConnectionId apid.ID `json:"connectionId"`
 }
 
-// newReconcileConnectionToolSetsTask builds the membership task for one connection.
-func newReconcileConnectionToolSetsTask(connectionId apid.ID) (*asynq.Task, error) {
-	payload, err := json.Marshal(reconcileConnectionToolSetsTaskPayload{ConnectionId: connectionId})
-	if err != nil {
-		return nil, err
-	}
-	return asynq.NewTask(taskTypeReconcileConnectionToolSets, payload), nil
-}
-
-// enqueueConnectionToolSetReconcile requests a membership pass after a
-// connection is created or its state or labels change. The change has already
-// committed, so the request does not depend on the caller's context staying live,
-// and a failure is logged for the periodic sweep to repair rather than failing
-// the caller. Duplicate tasks are allowed for the same reasons as ToolSet passes.
-func (s *service) enqueueConnectionToolSetReconcile(ctx context.Context, connectionId apid.ID) {
-	task, err := newReconcileConnectionToolSetsTask(connectionId)
-	if err != nil {
-		s.logger.Error("failed to build connection toolset reconcile task", "connection_id", connectionId, "error", err)
-		return
-	}
-	if _, err := s.ac.EnqueueContext(context.WithoutCancel(ctx), task); err != nil {
-		s.logger.Error("failed to enqueue connection toolset reconcile task", "connection_id", connectionId, "error", err)
-	}
-}
-
-// reconcileConnectionToolSetsTask is the asynq handler for one connection's pass.
-func (s *service) reconcileConnectionToolSetsTask(ctx context.Context, t *asynq.Task) error {
-	logger := aplog.NewBuilder(s.logger).
-		WithTask(t).
-		WithCtx(ctx).
-		Build()
-	logger.Info("reconcile connection toolsets task started")
-	defer logger.Info("reconcile connection toolsets task completed")
-
-	var p reconcileConnectionToolSetsTaskPayload
+// legacyReconcileConnectionToolSetsTask runs a per-connection task queued
+// before the change registry. Remove it with its task type.
+func (s *service) legacyReconcileConnectionToolSetsTask(ctx context.Context, t *asynq.Task) error {
+	var p legacyReconcileConnectionToolSetsTaskPayload
 	if err := json.Unmarshal(t.Payload(), &p); err != nil {
-		return fmt.Errorf("%s json.Unmarshal failed: %v: %w", taskTypeReconcileConnectionToolSets, err, asynq.SkipRetry)
+		return fmt.Errorf("%s json.Unmarshal failed: %v: %w", legacyTaskTypeReconcileConnectionToolSets, err, asynq.SkipRetry)
 	}
 	if p.ConnectionId.IsNil() {
-		return fmt.Errorf("%s connection id not specified: %w", taskTypeReconcileConnectionToolSets, asynq.SkipRetry)
+		return fmt.Errorf("%s connection id not specified: %w", legacyTaskTypeReconcileConnectionToolSets, asynq.SkipRetry)
 	}
 
 	return s.reconcileConnectionToolSets(ctx, p.ConnectionId)
+}
+
+// legacySweepToolSetsTask runs a sweep queued before the change registry.
+// Remove it with its task type.
+func (s *service) legacySweepToolSetsTask(ctx context.Context, _ *asynq.Task) error {
+	return s.sweepToolSets(ctx)
 }
 
 // reconcileConnectionToolSets brings one connection's bindings in line with every
@@ -171,24 +199,6 @@ func isToolSetBindableConnectionState(state database.ConnectionState) bool {
 		}
 	}
 	return false
-}
-
-// newSweepToolSetsTask builds the periodic repair task. It carries no payload
-// because each run covers every live ToolSet.
-func newSweepToolSetsTask() *asynq.Task {
-	return asynq.NewTask(taskTypeSweepToolSets, nil)
-}
-
-// sweepToolSetsTask is the asynq handler for the periodic repair sweep.
-func (s *service) sweepToolSetsTask(ctx context.Context, t *asynq.Task) error {
-	logger := aplog.NewBuilder(s.logger).
-		WithTask(t).
-		WithCtx(ctx).
-		Build()
-	logger.Info("sweep toolsets task started")
-	defer logger.Info("sweep toolsets task completed")
-
-	return s.sweepToolSets(ctx)
 }
 
 // sweepToolSets requests a membership pass for every live ToolSet. It only fans

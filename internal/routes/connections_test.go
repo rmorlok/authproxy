@@ -142,8 +142,8 @@ func TestConnections(t *testing.T) {
 		cfg, e := encrypt.NewTestEncryptService(cfg, db)
 		ctrl := gomock.NewController(t)
 		ac := asynqmock.NewMockClient(ctrl)
-		// Connection writes request ToolSet membership passes, which these route
-		// tests do not run.
+		// Connection writes publish changes that queue subscriber tasks, such as
+		// ToolSet membership passes, which these route tests do not run.
 		ac.EXPECT().EnqueueContext(gomock.Any(), gomock.Any(), gomock.Any()).Return(nil, nil).AnyTimes()
 		rs := mock.NewMockClient(ctrl)
 		rs.EXPECT().Incr(gomock.Any(), gomock.Any()).Return(redis.NewIntCmd(context.Background())).AnyTimes()
