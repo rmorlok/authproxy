@@ -269,7 +269,7 @@ func (s *service) CreateConnection(ctx context.Context, c *Connection) error {
 		return err
 	}
 
-	return s.transaction(ctx, func(tx *sql.Tx) error {
+	return s.transactionWithResourceChanges(ctx, func(tx *sql.Tx, changes *resourceChangeRecorder) error {
 		// Fetch parent labels for carry-forward materialization. Missing
 		// parents yield nil — the daily consistency checker reconciles any
 		// drift if the parent appears later.
@@ -322,7 +322,14 @@ func (s *service) CreateConnection(ctx context.Context, c *Connection) error {
 			return errors.New("failed to create connection; no rows inserted")
 		}
 
-		return nil
+		// A new connection is created with its first effective labels, so
+		// label-based subscribers see it as a labels change too.
+		return changes.recordChange(
+			ResourceChangeKindConnection,
+			cpy.Id,
+			cpy.Namespace,
+			ResourceChangeAspectCreated|ResourceChangeAspectLabels,
+		)
 	})
 }
 
@@ -358,42 +365,84 @@ func (s *service) UpdateConnectionName(ctx context.Context, id apid.ID, name sco
 		return nil, fmt.Errorf("invalid connection name: %w", err)
 	}
 
-	if err := s.updateResourceNameAndSelfLabels(ctx, ConnectionsTable, id, name); err != nil {
+	if err := s.updateResourceNameAndSelfLabels(
+		ctx,
+		ConnectionsTable,
+		id,
+		name,
+		ResourceChangeKindConnection,
+	); err != nil {
 		return nil, err
 	}
 	return s.GetConnection(ctx, id)
 }
 
+// DeleteConnection soft-deletes a connection and records a deleted change when
+// this call is the one that deleted it. Deleting an already deleted connection
+// still succeeds and refreshes its timestamps, as before, but records nothing.
+// It returns ErrNotFound when no connection has id.
 func (s *service) DeleteConnection(ctx context.Context, id apid.ID) error {
-	now := apctx.GetClock(ctx).Now()
-	dbResult, err := s.sq.
-		Update(ConnectionsTable).
-		Set("updated_at", now).
-		Set("deleted_at", now).
-		Where(sq.Eq{"id": id}).
-		RunWith(s.db).
-		Exec()
-	if err != nil {
-		return fmt.Errorf("failed to soft delete connection: %w", err)
-	}
+	return s.transactionWithResourceChanges(ctx, func(tx *sql.Tx, changes *resourceChangeRecorder) error {
+		now := apctx.GetClock(ctx).Now()
 
-	affected, err := dbResult.RowsAffected()
-	if err != nil {
-		return fmt.Errorf("failed to soft delete connection: %w", err)
-	}
+		// Delete a live row first, recording the deletion only if this call is
+		// the one that deleted it.
+		deleted, err := changes.updateOneAndRecord(
+			s.sq.Update(ConnectionsTable).
+				Set("updated_at", now).
+				Set("deleted_at", now).
+				Where(sq.Eq{"id": id, "deleted_at": nil}),
+			resourceChangeTarget{
+				Kind:       ResourceChangeKindConnection,
+				ResourceId: id,
+				Aspects:    ResourceChangeAspectDeleted,
+			},
+		)
+		if err != nil {
+			return fmt.Errorf("failed to soft delete connection: %w", err)
+		}
 
-	if affected == 0 {
-		return ErrNotFound
-	}
+		if deleted {
+			return nil
+		}
 
-	if affected > 1 {
-		return errors.New("multiple connections were soft deleted")
-	}
+		// No live row: keep the previous behavior of refreshing an already
+		// deleted row, and report a missing one.
+		dbResult, err := s.sq.
+			Update(ConnectionsTable).
+			Set("updated_at", now).
+			Set("deleted_at", now).
+			Where(sq.Eq{"id": id}).
+			RunWith(tx).
+			ExecContext(ctx)
+		if err != nil {
+			return fmt.Errorf("failed to soft delete connection: %w", err)
+		}
 
-	return nil
+		affected, err := dbResult.RowsAffected()
+		if err != nil {
+			return fmt.Errorf("failed to soft delete connection: %w", err)
+		}
+		if affected == 0 {
+			return ErrNotFound
+		}
+		if affected > 1 {
+			return errors.New("multiple connections were soft deleted")
+		}
+
+		return nil
+	})
 }
 
-func (s *service) SetConnectionState(ctx context.Context, id apid.ID, state ConnectionState) error {
+// SetConnectionState sets a live connection's lifecycle state and records a
+// state change only when the state actually changed. Setting the current state
+// again still refreshes updated_at, as before, but records nothing. It returns
+// ErrNotFound when no live connection has id.
+func (s *service) SetConnectionState(
+	ctx context.Context,
+	id apid.ID,
+	state ConnectionState,
+) error {
 	if id == apid.Nil {
 		return errors.New("connection id is required")
 	}
@@ -402,32 +451,55 @@ func (s *service) SetConnectionState(ctx context.Context, id apid.ID, state Conn
 		return errors.New("invalid connection state")
 	}
 
-	now := apctx.GetClock(ctx).Now()
-	dbResult, err := s.sq.
-		Update(ConnectionsTable).
-		Set("updated_at", now).
-		Set("state", state).
-		Where(sq.Eq{"id": id, "deleted_at": nil}).
-		RunWith(s.db).
-		Exec()
-	if err != nil {
-		return fmt.Errorf("failed to soft delete connection: %w", err)
-	}
+	return s.transactionWithResourceChanges(ctx, func(tx *sql.Tx, changes *resourceChangeRecorder) error {
+		now := apctx.GetClock(ctx).Now()
+		live := sq.Eq{"id": id, "deleted_at": nil}
 
-	affected, err := dbResult.RowsAffected()
-	if err != nil {
-		return fmt.Errorf("failed to soft delete connection: %w", err)
-	}
+		// Update only a row whose state differs, recording a state change only
+		// when it did.
+		changed, err := changes.updateOneAndRecord(
+			s.sq.Update(ConnectionsTable).
+				Set("updated_at", now).
+				Set("state", state).
+				Where(live).
+				Where(sq.NotEq{"state": state}),
+			resourceChangeTarget{
+				Kind:       ResourceChangeKindConnection,
+				ResourceId: id,
+				Aspects:    ResourceChangeAspectState,
+			},
+		)
+		if err != nil {
+			return fmt.Errorf("failed to set connection state: %w", err)
+		}
+		if changed {
+			return nil
+		}
 
-	if affected == 0 {
-		return ErrNotFound
-	}
+		// The state was already current, or the connection is missing.
+		dbResult, err := s.sq.
+			Update(ConnectionsTable).
+			Set("updated_at", now).
+			Where(live).
+			RunWith(tx).
+			ExecContext(ctx)
+		if err != nil {
+			return fmt.Errorf("failed to set connection state: %w", err)
+		}
 
-	if affected > 1 {
-		return fmt.Errorf("multiple connections had state updated: %w", ErrViolation)
-	}
+		affected, err := dbResult.RowsAffected()
+		if err != nil {
+			return fmt.Errorf("failed to set connection state: %w", err)
+		}
+		if affected == 0 {
+			return ErrNotFound
+		}
+		if affected > 1 {
+			return fmt.Errorf("multiple connections had state updated: %w", ErrViolation)
+		}
 
-	return nil
+		return nil
+	})
 }
 
 func (s *service) SetConnectionHealthState(ctx context.Context, id apid.ID, state ConnectionHealthState) error {
@@ -618,7 +690,7 @@ func (s *service) UpdateConnectionForGenerationMigration(ctx context.Context, up
 	}
 
 	var result *Connection
-	err := s.transaction(ctx, func(tx *sql.Tx) error {
+	err := s.transactionWithResourceChanges(ctx, func(tx *sql.Tx, changes *resourceChangeRecorder) error {
 		var existing Connection
 		err := s.sq.
 			Select(existing.cols()...).
@@ -689,6 +761,12 @@ func (s *service) UpdateConnectionForGenerationMigration(ctx context.Context, up
 		}
 		if affected > 1 {
 			return fmt.Errorf("multiple connections updated during migration: %w", ErrViolation)
+		}
+
+		// Migration hooks and the new generation's labels can change the
+		// connection's effective labels; record only when they did.
+		if err := changes.recordLabelsChange(ResourceChangeKindConnection, existing.Id, existing.Namespace, existing.Labels, newLabels); err != nil {
+			return err
 		}
 
 		existing.ConnectorId = update.ConnectorId
@@ -1019,7 +1097,7 @@ func (s *service) UpdateConnectionLabels(ctx context.Context, id apid.ID, labels
 
 	var result *Connection
 
-	err := s.transaction(ctx, func(tx *sql.Tx) error {
+	err := s.transactionWithResourceChanges(ctx, func(tx *sql.Tx, changes *resourceChangeRecorder) error {
 		// Get the current connection within the transaction
 		var conn Connection
 		err := s.sq.
@@ -1038,6 +1116,10 @@ func (s *service) UpdateConnectionLabels(ctx context.Context, id apid.ID, labels
 
 		merged, now, err := s.replaceUserLabelsInTableTx(ctx, tx, ConnectionsTable, sq.Eq{"id": id, "deleted_at": nil}, Labels(labels))
 		if err != nil {
+			return err
+		}
+		// conn.Labels still holds the labels read before this write.
+		if err := changes.recordLabelsChange(ResourceChangeKindConnection, conn.Id, conn.Namespace, conn.Labels, merged); err != nil {
 			return err
 		}
 
@@ -1071,7 +1153,7 @@ func (s *service) PutConnectionLabels(ctx context.Context, id apid.ID, labels ma
 
 	var result *Connection
 
-	err := s.transaction(ctx, func(tx *sql.Tx) error {
+	err := s.transactionWithResourceChanges(ctx, func(tx *sql.Tx, changes *resourceChangeRecorder) error {
 		// Get the current connection within the transaction
 		var conn Connection
 		err := s.sq.
@@ -1090,6 +1172,10 @@ func (s *service) PutConnectionLabels(ctx context.Context, id apid.ID, labels ma
 
 		mergedLabels, now, err := s.putLabelsInTableTx(ctx, tx, ConnectionsTable, sq.Eq{"id": id, "deleted_at": nil}, labels)
 		if err != nil {
+			return err
+		}
+		// conn.Labels still holds the labels read before this write.
+		if err := changes.recordLabelsChange(ResourceChangeKindConnection, conn.Id, conn.Namespace, conn.Labels, mergedLabels); err != nil {
 			return err
 		}
 
@@ -1267,7 +1353,7 @@ func (s *service) DeleteConnectionLabels(ctx context.Context, id apid.ID, keys [
 
 	var result *Connection
 
-	err := s.transaction(ctx, func(tx *sql.Tx) error {
+	err := s.transactionWithResourceChanges(ctx, func(tx *sql.Tx, changes *resourceChangeRecorder) error {
 		// Get the current connection within the transaction
 		var conn Connection
 		err := s.sq.
@@ -1286,6 +1372,17 @@ func (s *service) DeleteConnectionLabels(ctx context.Context, id apid.ID, keys [
 
 		remainingLabels, now, err := s.deleteLabelsInTableTx(ctx, tx, ConnectionsTable, sq.Eq{"id": id, "deleted_at": nil}, keys)
 		if err != nil {
+			return err
+		}
+
+		// conn.Labels still holds the labels read before this write.
+		if err := changes.recordLabelsChange(
+			ResourceChangeKindConnection,
+			conn.Id,
+			conn.Namespace,
+			conn.Labels,
+			remainingLabels,
+		); err != nil {
 			return err
 		}
 
@@ -1308,7 +1405,10 @@ func (s *service) ListConnectionsBuilder() ListConnectionsBuilder {
 	}
 }
 
-func (s *service) ListConnectionsFromCursor(ctx context.Context, cursor string) (ListConnectionsExecutor, error) {
+func (s *service) ListConnectionsFromCursor(
+	ctx context.Context,
+	cursor string,
+) (ListConnectionsExecutor, error) {
 	b := &listConnectionsFilters{
 		s: s,
 	}

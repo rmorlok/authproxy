@@ -343,11 +343,21 @@ func InjectNamespaceSelfImplicitLabels(path string, existing Labels) Labels {
 // BuildImplicitResourceLabels returns the three implicit identity labels for
 // an apid-keyed resource: apxy/<rt>/-/id, apxy/<rt>/-/name, and
 // apxy/<rt>/-/ns, where <rt> is derived from the resource's id prefix.
-func BuildImplicitResourceLabels(id apid.ID, name scommon.ResourceName, namespacePath string) Labels {
+func BuildImplicitResourceLabels(
+	id apid.ID,
+	name scommon.ResourceName,
+	namespacePath string,
+) Labels {
 	if id.IsNil() {
 		return nil
 	}
-	return BuildImplicitResourceLabelsForToken(ApidPrefixToLabelToken(id.Prefix()), string(id), name, namespacePath)
+
+	return BuildImplicitResourceLabelsForToken(
+		ApidPrefixToLabelToken(id.Prefix()),
+		string(id),
+		name,
+		namespacePath,
+	)
 }
 
 // InjectSelfImplicitLabels returns a copy of existing with the resource's own
@@ -355,7 +365,12 @@ func BuildImplicitResourceLabels(id apid.ID, name scommon.ResourceName, namespac
 // override any same-keyed entries already in existing (deeper-overrides-
 // shallower across the carry-forward chain). Callers pass this to the create
 // path so the row is persisted with the implicit identity labels in place.
-func InjectSelfImplicitLabels(id apid.ID, name scommon.ResourceName, namespacePath string, existing Labels) Labels {
+func InjectSelfImplicitLabels(
+	id apid.ID,
+	name scommon.ResourceName,
+	namespacePath string,
+	existing Labels,
+) Labels {
 	implicit := BuildImplicitResourceLabels(id, name, namespacePath)
 	if len(implicit) == 0 {
 		if existing == nil {
@@ -377,13 +392,18 @@ func InjectSelfImplicitLabels(id apid.ID, name scommon.ResourceName, namespacePa
 // and its self-implicit name label. PostgreSQL locks the row between the read
 // and write so a concurrent label mutation cannot be lost; SQLite serializes
 // the write transaction itself.
+//
+// changeKind names the resource change to record when the rename changes the
+// row's effective labels. Pass ResourceChangeKindUntracked for resources no
+// subscriber watches; nothing is recorded for them.
 func (s *service) updateResourceNameAndSelfLabels(
 	ctx context.Context,
 	table string,
 	id apid.ID,
 	name scommon.ResourceName,
+	changeKind ResourceChangeKind,
 ) error {
-	return s.transaction(ctx, func(tx *sql.Tx) error {
+	return s.transactionWithResourceChanges(ctx, func(tx *sql.Tx, changes *resourceChangeRecorder) error {
 		var namespacePath string
 		var labels Labels
 		query := s.sq.
@@ -400,6 +420,7 @@ func (s *service) updateResourceNameAndSelfLabels(
 			return fmt.Errorf("failed to read %s before rename: %w", table, err)
 		}
 
+		previous := labels
 		labels = InjectSelfImplicitLabels(id, name, namespacePath, labels)
 		result, err := s.sq.
 			Update(table).
@@ -422,7 +443,10 @@ func (s *service) updateResourceNameAndSelfLabels(
 		if affected > 1 {
 			return fmt.Errorf("multiple %s rows were renamed: %w", table, ErrViolation)
 		}
-		return nil
+
+		// The name is carried in an implicit label, so a real rename changes the
+		// effective labels; renaming to the current name changes nothing.
+		return changes.recordLabelsChange(changeKind, id, namespacePath, previous, labels)
 	})
 }
 

@@ -24,6 +24,15 @@ const ResourceChangesTable = "resource_changes"
 type ResourceChangeKind string
 
 const (
+	// ResourceChangeKindUntracked marks a resource whose changes are not
+	// recorded in the outbox, because no subscriber watches its kind yet.
+	// Shared write helpers take a kind so that tracked resources record their
+	// changes automatically; callers for untracked resources pass this value
+	// and the helper records nothing. It is the zero value and is never
+	// stored: validation rejects a record with this kind. Give the resource a
+	// real kind, and record its writes, when a subscriber needs its changes.
+	ResourceChangeKindUntracked ResourceChangeKind = ""
+
 	ResourceChangeKindConnection ResourceChangeKind = "connection"
 	ResourceChangeKindConnector  ResourceChangeKind = "connector"
 	ResourceChangeKindNamespace  ResourceChangeKind = "namespace"
@@ -85,7 +94,7 @@ type ResourceChangeRecord struct {
 
 // validate reports ErrInvalidResourceChange when r cannot be recorded.
 func (r ResourceChangeRecord) validate() error {
-	if r.Kind == "" {
+	if r.Kind == ResourceChangeKindUntracked {
 		return fmt.Errorf("%w: kind is required", ErrInvalidResourceChange)
 	}
 
@@ -242,6 +251,132 @@ func (r *resourceChangeRecorder) Record(change ResourceChangeRecord) error {
 	}
 	r.recorded = true
 	return nil
+}
+
+// resourceChangeTarget names the resource a conditional write may change and
+// the change to record when the write actually changes it.
+type resourceChangeTarget struct {
+	// Kind is the changed resource's kind.
+	Kind ResourceChangeKind
+
+	// ResourceId identifies the resource. It is empty for kinds keyed by path,
+	// such as namespaces.
+	ResourceId apid.ID
+
+	// NamespaceColumn is the column the write returns as the change's
+	// namespace. Empty means "namespace", which most tables use. The
+	// namespaces table sets "path", since a namespace's change carries its own
+	// path.
+	NamespaceColumn string
+
+	// Aspects says what the write changes.
+	Aspects ResourceChangeAspects
+}
+
+// updateOneAndRecord runs update in the recorder's transaction and, when it
+// updated a row, records target's change with that row's namespace. It
+// returns whether a row was updated. update must match at most one row; more
+// is reported as ErrViolation.
+//
+// It is for writes whose WHERE clause states the change, such as `deleted_at
+// IS NULL` for a delete or `state <> new` for a state change, so a row comes
+// back only when the write really changed something. Starting a transaction
+// with such a write takes SQLite's write lock before anything is read, and on
+// PostgreSQL the condition is re-evaluated against a concurrent writer that
+// commits first. Either way the comparison is against committed state, so a
+// real change is never skipped and a one-time change, such as a deletion, is
+// recorded once. The namespace comes back from the write itself, so recording
+// needs no extra read.
+//
+// When nothing was updated, callers decide what that means, such as running
+// an unconditional write to keep a no-op's side effects, or reporting
+// ErrNotFound.
+func (r *resourceChangeRecorder) updateOneAndRecord(
+	update sq.UpdateBuilder,
+	target resourceChangeTarget,
+) (bool, error) {
+	rows, err := update.
+		Suffix("RETURNING " + target.namespaceColumn()).
+		RunWith(r.tx).
+		QueryContext(r.ctx)
+	if err != nil {
+		return false, err
+	}
+	defer rows.Close()
+
+	var namespace string
+	updated := 0
+	for rows.Next() {
+		if err := rows.Scan(&namespace); err != nil {
+			return false, err
+		}
+		updated++
+	}
+	if err := rows.Err(); err != nil {
+		return false, err
+	}
+	if updated > 1 {
+		return false, fmt.Errorf("%s update matched %d rows: %w", target.Kind, updated, ErrViolation)
+	}
+	if updated == 0 {
+		return false, nil
+	}
+
+	// Close before recording so the insert doesn't run while this statement's
+	// result set is still open on the transaction's connection.
+	if err := rows.Close(); err != nil {
+		return false, err
+	}
+
+	return true, r.recordChange(target.Kind, target.ResourceId, namespace, target.Aspects)
+}
+
+// namespaceColumn returns the column holding the target's namespace,
+// defaulting to "namespace".
+func (t resourceChangeTarget) namespaceColumn() string {
+	if t.NamespaceColumn == "" {
+		return "namespace"
+	}
+	return t.NamespaceColumn
+}
+
+// recordChange records aspects for one resource in the recorder's transaction.
+// It records nothing for ResourceChangeKindUntracked, so shared write helpers
+// can call it for every resource and only tracked kinds reach the outbox.
+func (r *resourceChangeRecorder) recordChange(
+	kind ResourceChangeKind,
+	id apid.ID,
+	namespace string,
+	aspects ResourceChangeAspects,
+) error {
+	if kind == ResourceChangeKindUntracked {
+		return nil
+	}
+
+	return r.Record(ResourceChangeRecord{
+		Kind:       kind,
+		ResourceId: id,
+		Namespace:  namespace,
+		Aspects:    aspects,
+	})
+}
+
+// recordLabelsChange records a labels change for one resource only when its
+// effective labels differ between before and after. Effective labels include
+// the carried-forward and implicit apxy/ labels, because subscribers such as
+// ToolSet selectors can match on them. A write that leaves the labels as they
+// were, or a resource of an untracked kind, records nothing.
+func (r *resourceChangeRecorder) recordLabelsChange(
+	kind ResourceChangeKind,
+	id apid.ID,
+	namespace string,
+	before, after Labels,
+) error {
+	if labelsEqual(before, after) {
+		return nil
+	}
+
+	return r.recordChange(kind, id, namespace, ResourceChangeAspectLabels)
 }
 
 // transactionWithResourceChanges runs fn through transaction, handing it a
