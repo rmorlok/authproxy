@@ -319,6 +319,9 @@ func (s *service) recomputeConnectionLabelsTx(ctx context.Context, id apid.ID) (
 			Select(conn.cols()...).
 			From(ConnectionsTable).
 			Where(sq.Eq{"id": id, "deleted_at": nil}).
+			// Lock the row so a concurrent label write can't change it between
+			// this read and the comparison that decides whether to record.
+			Suffix(s.rowWriteLock()).
 			RunWith(tx).
 			QueryRow().
 			Scan(conn.fields()...)

@@ -691,11 +691,14 @@ func (s *service) UpdateConnectionForGenerationMigration(ctx context.Context, up
 
 	var result *Connection
 	err := s.transactionWithResourceChanges(ctx, func(tx *sql.Tx, changes *resourceChangeRecorder) error {
+		// Lock the row so the labels compared below for the outbox are the
+		// ones this update replaces.
 		var existing Connection
 		err := s.sq.
 			Select(existing.cols()...).
 			From(ConnectionsTable).
 			Where(sq.Eq{"id": update.Id, "deleted_at": nil}).
+			Suffix(s.rowWriteLock()).
 			RunWith(tx).
 			QueryRow().
 			Scan(existing.fields()...)
@@ -1104,6 +1107,7 @@ func (s *service) UpdateConnectionLabels(ctx context.Context, id apid.ID, labels
 			Select(conn.cols()...).
 			From(ConnectionsTable).
 			Where(sq.Eq{"id": id, "deleted_at": nil}).
+			Suffix(s.rowWriteLock()).
 			RunWith(tx).
 			QueryRow().
 			Scan(conn.fields()...)
@@ -1114,7 +1118,7 @@ func (s *service) UpdateConnectionLabels(ctx context.Context, id apid.ID, labels
 			return err
 		}
 
-		merged, now, err := s.replaceUserLabelsInTableTx(ctx, tx, ConnectionsTable, sq.Eq{"id": id, "deleted_at": nil}, Labels(labels))
+		merged, now, err := s.replaceUserLabelsInTableTx(ctx, tx, ConnectionsTable, sq.Eq{"id": id, "deleted_at": nil}, conn.Labels, Labels(labels))
 		if err != nil {
 			return err
 		}
@@ -1160,6 +1164,7 @@ func (s *service) PutConnectionLabels(ctx context.Context, id apid.ID, labels ma
 			Select(conn.cols()...).
 			From(ConnectionsTable).
 			Where(sq.Eq{"id": id, "deleted_at": nil}).
+			Suffix(s.rowWriteLock()).
 			RunWith(tx).
 			QueryRow().
 			Scan(conn.fields()...)
@@ -1170,7 +1175,7 @@ func (s *service) PutConnectionLabels(ctx context.Context, id apid.ID, labels ma
 			return err
 		}
 
-		mergedLabels, now, err := s.putLabelsInTableTx(ctx, tx, ConnectionsTable, sq.Eq{"id": id, "deleted_at": nil}, labels)
+		mergedLabels, now, err := s.putLabelsInTableTx(ctx, tx, ConnectionsTable, sq.Eq{"id": id, "deleted_at": nil}, conn.Labels, labels)
 		if err != nil {
 			return err
 		}
@@ -1360,6 +1365,7 @@ func (s *service) DeleteConnectionLabels(ctx context.Context, id apid.ID, keys [
 			Select(conn.cols()...).
 			From(ConnectionsTable).
 			Where(sq.Eq{"id": id, "deleted_at": nil}).
+			Suffix(s.rowWriteLock()).
 			RunWith(tx).
 			QueryRow().
 			Scan(conn.fields()...)
@@ -1370,7 +1376,7 @@ func (s *service) DeleteConnectionLabels(ctx context.Context, id apid.ID, keys [
 			return err
 		}
 
-		remainingLabels, now, err := s.deleteLabelsInTableTx(ctx, tx, ConnectionsTable, sq.Eq{"id": id, "deleted_at": nil}, keys)
+		remainingLabels, now, err := s.deleteLabelsInTableTx(ctx, tx, ConnectionsTable, sq.Eq{"id": id, "deleted_at": nil}, conn.Labels, keys)
 		if err != nil {
 			return err
 		}

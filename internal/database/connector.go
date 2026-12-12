@@ -238,6 +238,7 @@ func (s *service) UpdateConnectorLabels(
 			Select(connector.cols()...).
 			From(ConnectorsTable).
 			Where(sq.Eq{"id": id, "deleted_at": nil}).
+			Suffix(s.rowWriteLock()).
 			RunWith(tx).
 			QueryRowContext(ctx).
 			Scan(connector.fields()...)
@@ -253,6 +254,7 @@ func (s *service) UpdateConnectorLabels(
 			tx,
 			ConnectorsTable,
 			sq.Eq{"id": id, "deleted_at": nil},
+			connector.Labels,
 			labels,
 		)
 		if err != nil {

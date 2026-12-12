@@ -454,6 +454,7 @@ func (s *service) UpdateKeyLabels(ctx context.Context, id apid.ID, labels map[st
 			Select(ek.cols()...).
 			From(KeysTable).
 			Where(sq.Eq{"id": id, "deleted_at": nil}).
+			Suffix(s.rowWriteLock()).
 			RunWith(tx).QueryRow().
 			Scan(ek.fields()...)
 		if err != nil {
@@ -463,7 +464,7 @@ func (s *service) UpdateKeyLabels(ctx context.Context, id apid.ID, labels map[st
 			return err
 		}
 
-		merged, now, err := s.replaceUserLabelsInTableTx(ctx, tx, KeysTable, sq.Eq{"id": id, "deleted_at": nil}, Labels(labels))
+		merged, now, err := s.replaceUserLabelsInTableTx(ctx, tx, KeysTable, sq.Eq{"id": id, "deleted_at": nil}, ek.Labels, Labels(labels))
 		if err != nil {
 			return err
 		}
@@ -503,6 +504,7 @@ func (s *service) PutKeyLabels(ctx context.Context, id apid.ID, labels map[strin
 			Select(ek.cols()...).
 			From(KeysTable).
 			Where(sq.Eq{"id": id, "deleted_at": nil}).
+			Suffix(s.rowWriteLock()).
 			RunWith(tx).QueryRow().
 			Scan(ek.fields()...)
 		if err != nil {
@@ -512,7 +514,7 @@ func (s *service) PutKeyLabels(ctx context.Context, id apid.ID, labels map[strin
 			return err
 		}
 
-		mergedLabels, now, err := s.putLabelsInTableTx(ctx, tx, KeysTable, sq.Eq{"id": id, "deleted_at": nil}, labels)
+		mergedLabels, now, err := s.putLabelsInTableTx(ctx, tx, KeysTable, sq.Eq{"id": id, "deleted_at": nil}, ek.Labels, labels)
 		if err != nil {
 			return err
 		}
@@ -552,6 +554,7 @@ func (s *service) DeleteKeyLabels(ctx context.Context, id apid.ID, keys []string
 			Select(ek.cols()...).
 			From(KeysTable).
 			Where(sq.Eq{"id": id, "deleted_at": nil}).
+			Suffix(s.rowWriteLock()).
 			RunWith(tx).QueryRow().
 			Scan(ek.fields()...)
 		if err != nil {
@@ -561,7 +564,7 @@ func (s *service) DeleteKeyLabels(ctx context.Context, id apid.ID, keys []string
 			return err
 		}
 
-		remainingLabels, now, err := s.deleteLabelsInTableTx(ctx, tx, KeysTable, sq.Eq{"id": id, "deleted_at": nil}, keys)
+		remainingLabels, now, err := s.deleteLabelsInTableTx(ctx, tx, KeysTable, sq.Eq{"id": id, "deleted_at": nil}, ek.Labels, keys)
 		if err != nil {
 			return err
 		}

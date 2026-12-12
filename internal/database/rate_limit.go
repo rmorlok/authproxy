@@ -319,6 +319,7 @@ func (s *service) UpdateRateLimitLabels(ctx context.Context, id apid.ID, labels 
 			Select(rl.cols()...).
 			From(RateLimitsTable).
 			Where(sq.Eq{"id": id, "deleted_at": nil}).
+			Suffix(s.rowWriteLock()).
 			RunWith(tx).QueryRow().
 			Scan(rl.fields()...)
 		if err != nil {
@@ -328,7 +329,7 @@ func (s *service) UpdateRateLimitLabels(ctx context.Context, id apid.ID, labels 
 			return err
 		}
 
-		merged, now, err := s.replaceUserLabelsInTableTx(ctx, tx, RateLimitsTable, sq.Eq{"id": id, "deleted_at": nil}, Labels(labels))
+		merged, now, err := s.replaceUserLabelsInTableTx(ctx, tx, RateLimitsTable, sq.Eq{"id": id, "deleted_at": nil}, rl.Labels, Labels(labels))
 		if err != nil {
 			return err
 		}
@@ -365,6 +366,7 @@ func (s *service) PutRateLimitLabels(ctx context.Context, id apid.ID, labels map
 			Select(rl.cols()...).
 			From(RateLimitsTable).
 			Where(sq.Eq{"id": id, "deleted_at": nil}).
+			Suffix(s.rowWriteLock()).
 			RunWith(tx).QueryRow().
 			Scan(rl.fields()...)
 		if err != nil {
@@ -374,7 +376,7 @@ func (s *service) PutRateLimitLabels(ctx context.Context, id apid.ID, labels map
 			return err
 		}
 
-		mergedLabels, now, err := s.putLabelsInTableTx(ctx, tx, RateLimitsTable, sq.Eq{"id": id, "deleted_at": nil}, labels)
+		mergedLabels, now, err := s.putLabelsInTableTx(ctx, tx, RateLimitsTable, sq.Eq{"id": id, "deleted_at": nil}, rl.Labels, labels)
 		if err != nil {
 			return err
 		}
@@ -411,6 +413,7 @@ func (s *service) DeleteRateLimitLabels(ctx context.Context, id apid.ID, keys []
 			Select(rl.cols()...).
 			From(RateLimitsTable).
 			Where(sq.Eq{"id": id, "deleted_at": nil}).
+			Suffix(s.rowWriteLock()).
 			RunWith(tx).QueryRow().
 			Scan(rl.fields()...)
 		if err != nil {
@@ -420,7 +423,7 @@ func (s *service) DeleteRateLimitLabels(ctx context.Context, id apid.ID, keys []
 			return err
 		}
 
-		remainingLabels, now, err := s.deleteLabelsInTableTx(ctx, tx, RateLimitsTable, sq.Eq{"id": id, "deleted_at": nil}, keys)
+		remainingLabels, now, err := s.deleteLabelsInTableTx(ctx, tx, RateLimitsTable, sq.Eq{"id": id, "deleted_at": nil}, rl.Labels, keys)
 		if err != nil {
 			return err
 		}
