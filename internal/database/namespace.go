@@ -305,7 +305,11 @@ func (s *service) validateNamespaceKeyScope(ctx context.Context, runner sq.BaseR
 	return nil
 }
 
-func (s *service) createNamespace(ctx context.Context, changes *resourceChangeRecorder, ns *Namespace) error {
+func (s *service) createNamespace(
+	ctx context.Context,
+	changes *resourceChangeRecorder,
+	ns *Namespace,
+) error {
 	tx := changes.tx
 	ns.normalize()
 	prefixes := namespace.SplitPathToPrefixes(ns.Path)
@@ -315,7 +319,12 @@ func (s *service) createNamespace(ctx context.Context, changes *resourceChangeRe
 		parent, err := s.getNamespaceByPath(ctx, tx, prefixes[i])
 		if err != nil {
 			if errors.Is(err, ErrNotFound) {
-				return httperr.BadRequest("", httperr.WithPublicErr(fmt.Errorf("cannot create namespace '%s' because parent namespace '%s' does not exist or is deleted", ns.Path, prefixes[i])))
+				return httperr.BadRequest(
+					"", // msg
+					httperr.WithPublicErr(
+						fmt.Errorf("cannot create namespace '%s' because parent namespace '%s' does not exist or is deleted", ns.Path, prefixes[i]),
+					),
+				)
 			}
 			return err
 		}
@@ -468,6 +477,7 @@ func (s *service) DeleteNamespace(ctx context.Context, path string) error {
 		if err != nil {
 			return fmt.Errorf("failed to soft delete namespace: %w", err)
 		}
+
 		if deleted {
 			return nil
 		}
@@ -500,7 +510,11 @@ func (s *service) DeleteNamespace(ctx context.Context, path string) error {
 	})
 }
 
-func (s *service) SetNamespaceKeyId(ctx context.Context, path string, ekId *apid.ID) (*Namespace, error) {
+func (s *service) SetNamespaceKeyId(
+	ctx context.Context,
+	path string,
+	ekId *apid.ID,
+) (*Namespace, error) {
 	now := apctx.GetClock(ctx).Now()
 
 	err := s.transactionWithResourceChanges(ctx, func(tx *sql.Tx, changes *resourceChangeRecorder) error {
@@ -543,10 +557,16 @@ func (s *service) SetNamespaceState(ctx context.Context, path string, state Name
 	err := s.setStateAndRecord(
 		ctx,
 		NamespacesTable,
-		sq.Eq{"path": path, "deleted_at": nil},
-		"state",
+		sq.Eq{
+			"path":       path,
+			"deleted_at": nil,
+		},
+		"state", // column
 		state,
-		resourceChangeTarget{Kind: ResourceChangeKindNamespace, NamespaceColumn: "path"},
+		resourceChangeTarget{
+			Kind:            ResourceChangeKindNamespace,
+			NamespaceColumn: "path",
+		},
 	)
 	if errors.Is(err, ErrNotFound) {
 		return fmt.Errorf("failed to set namespace state: %w", err)
@@ -707,7 +727,8 @@ func (l *listNamespacesFilters) applyRestrictions(ctx context.Context) sq.Select
 	}
 
 	if l.PathPrefixVal != "" {
-		if len(l.PathPrefixVal) >= 2 && string(l.PathPrefixVal[len(l.PathPrefixVal)-1]) == namespace.PathSeparator {
+		if len(l.PathPrefixVal) >= 2 &&
+			string(l.PathPrefixVal[len(l.PathPrefixVal)-1]) == namespace.PathSeparator {
 			q = q.Where("(path = ? OR path LIKE ?)", l.PathPrefixVal[:len(l.PathPrefixVal)-2], l.PathPrefixVal+"%")
 		} else {
 			q = q.Where("(path = ? OR path LIKE ?)", l.PathPrefixVal, l.PathPrefixVal+namespace.PathSeparator+"%")
@@ -794,7 +815,10 @@ func (l *listNamespacesFilters) FetchPage(ctx context.Context) pagination.PageRe
 	return l.fetchPage(ctx)
 }
 
-func (l *listNamespacesFilters) Enumerate(ctx context.Context, callback pagination.EnumerateCallback[Namespace]) error {
+func (l *listNamespacesFilters) Enumerate(
+	ctx context.Context,
+	callback pagination.EnumerateCallback[Namespace],
+) error {
 	// Key order keeps writes made during the walk from moving its position.
 	l.listPaging.startEnumerate()
 
@@ -819,7 +843,11 @@ func (l *listNamespacesFilters) Enumerate(ctx context.Context, callback paginati
 // Unlike PutNamespaceLabels, this does a full replacement rather than a merge.
 // A change to the namespace's effective labels is recorded in the resource
 // change outbox in the same transaction, which drives carry-forward propagation.
-func (s *service) UpdateNamespaceLabels(ctx context.Context, path string, labels map[string]string) (*Namespace, error) {
+func (s *service) UpdateNamespaceLabels(
+	ctx context.Context,
+	path string,
+	labels map[string]string,
+) (*Namespace, error) {
 	if path == "" {
 		return nil, errors.New("namespace path is required")
 	}
@@ -855,7 +883,13 @@ func (s *service) UpdateNamespaceLabels(ctx context.Context, path string, labels
 
 		// Descendants carry this namespace's labels forward, so record the
 		// change for the label propagation subscriber.
-		if err := changes.recordLabelsChange(ResourceChangeKindNamespace, apid.Nil, path, ns.Labels, merged); err != nil {
+		if err := changes.recordLabelsChange(
+			ResourceChangeKindNamespace,
+			apid.Nil,
+			path,
+			ns.Labels,
+			merged,
+		); err != nil {
 			return err
 		}
 
@@ -914,7 +948,13 @@ func (s *service) PutNamespaceLabels(ctx context.Context, path string, labels ma
 
 		// Descendants carry this namespace's labels forward, so record the
 		// change for the label propagation subscriber.
-		if err := changes.recordLabelsChange(ResourceChangeKindNamespace, apid.Nil, path, ns.Labels, mergedLabels); err != nil {
+		if err := changes.recordLabelsChange(
+			ResourceChangeKindNamespace,
+			apid.Nil,
+			path,
+			ns.Labels,
+			mergedLabels,
+		); err != nil {
 			return err
 		}
 
@@ -1034,7 +1074,13 @@ func (s *service) UpdateNamespaceAnnotations(
 			return err
 		}
 
-		if err := changes.recordAnnotationsChange(ResourceChangeKindNamespace, apid.Nil, path, ns.Annotations, annotations); err != nil {
+		if err := changes.recordAnnotationsChange(
+			ResourceChangeKindNamespace,
+			apid.Nil,
+			path,
+			ns.Annotations,
+			annotations,
+		); err != nil {
 			return err
 		}
 
@@ -1144,7 +1190,13 @@ func (s *service) DeleteNamespaceAnnotations(
 			return err
 		}
 
-		if err := changes.recordAnnotationsChange(ResourceChangeKindNamespace, apid.Nil, path, ns.Annotations, remainingAnnotations); err != nil {
+		if err := changes.recordAnnotationsChange(
+			ResourceChangeKindNamespace,
+			apid.Nil,
+			path,
+			ns.Annotations,
+			remainingAnnotations,
+		); err != nil {
 			return err
 		}
 
@@ -1270,7 +1322,10 @@ func (s *service) ListNamespacesBuilder() ListNamespacesBuilder {
 	}
 }
 
-func (s *service) ListNamespacesFromCursor(ctx context.Context, cursor string) (ListNamespacesExecutor, error) {
+func (s *service) ListNamespacesFromCursor(
+	ctx context.Context,
+	cursor string,
+) (ListNamespacesExecutor, error) {
 	b := &listNamespacesFilters{
 		s: s,
 	}
