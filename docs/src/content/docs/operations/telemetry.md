@@ -52,6 +52,8 @@ Toggling a signal off while telemetry is enabled keeps the corresponding provide
 | Postgres / SQLite (`database/sql`) | `sql.conn.query`, `sql.rows`, … | client | semconv DB + `db.system` (`postgresql`, `sqlite`, `clickhouse`) |
 | Redis (`apredis`) | `redis.{command}` | client | semconv Redis + key (name only, never values) |
 | Asynq handlers + scheduler | `asynq.task {type}` and `asynq.scheduler.sync` | consumer / internal | `messaging.system=asynq`, `messaging.destination.name`, `messaging.message.id`, `authproxy.asynq.task_type`, `authproxy.asynq.retry_count`, `authproxy.asynq.max_retry` |
+| Resource change relay | `resource_changes.relay.drain` | internal | `authproxy.resource_change.relay.batches`, `.claimed`, `.merged`, `.marked` |
+| Resource change delivery | `resource_changes.deliver {subscriber}` | consumer | `authproxy.resource_change.subscriber`, `authproxy.resource_change.kind`; a child of the drain that dispatched it, linked to the `asynq.task` span |
 | OAuth2 lifecycle | `oauth2.token_exchange`, `oauth2.refresh`, `oauth2.revoke` | client | `authproxy.connector_id`, `authproxy.oauth2.operation` |
 
 Health and readiness endpoints (`/ping`, `/healthz`) are excluded from spans and metrics by default — configurable via `telemetry.http.excludedPaths`. **Token contents, refresh payloads, and other secrets are never captured as span attributes.**
@@ -81,6 +83,17 @@ Standard `db.client.connections.*` and per-command histograms emitted by the red
 
 - `authproxy.asynq.task.duration` — histogram (seconds). Dimensions: `authproxy.asynq.task_type`, `messaging.destination.name` (queue), `authproxy.asynq.result` (`success` / `error`).
 - `authproxy.asynq.queue.size` — observable gauge. Dimensions: `messaging.destination.name`. Polled via the Asynq Inspector on each metric collection.
+
+### Resource changes
+
+The worker that holds the resource change relay lock reports these. See [resource change events](/development/design/resource-change-events/).
+
+- `authproxy.resource_changes.pending` — observable gauge. Outbox rows not yet published to subscribers.
+- `authproxy.resource_changes.oldest_pending_age` — observable gauge (seconds). Age of the oldest unpublished row, or `0` when none are pending. A steady rise means the relay isn't keeping up or isn't running.
+- `authproxy.resource_changes.dispatches` — counter. Merged changes the relay dispatched to a subscriber. Dimensions: `authproxy.resource_change.subscriber`, `authproxy.resource_change.kind`, `authproxy.resource_change.dispatch_result`, one of:
+  - `queued`: a new subscriber task was queued.
+  - `deduplicated`: a redelivered change matched a task that was already queued or retained.
+  - `failed`: queueing failed, so the batch will be claimed again.
 
 ### OAuth2 lifecycle
 

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"go.opentelemetry.io/otel/codes"
 	"log/slog"
 	"strings"
 
@@ -90,6 +91,21 @@ type changeRegistry struct {
 	subscribers []ChangeSubscriber
 	ac          apasynq.Client
 	logger      *slog.Logger
+
+	// tel counts dispatches, carries the relay's trace context into
+	// subscriber tasks, and opens their delivery spans. Nil records nothing.
+	tel *changeTelemetry
+}
+
+// changeTaskPayload is the payload of a subscriber's change task. The change's
+// fields are embedded at the top level, so payloads queued before the trace
+// context was added still decode.
+type changeTaskPayload struct {
+	ResourceChange
+
+	// TraceContext is the dispatching drain's W3C trace context, so the
+	// subscriber's work joins the drain's trace. Empty when tracing is off.
+	TraceContext map[string]string `json:"traceContext,omitempty"`
 }
 
 // newChangeRegistry builds a registry for subscribers. It returns an error for
@@ -152,25 +168,32 @@ func (r *changeRegistry) dispatch(
 			asynq.TaskID("rc:"+dedupeKey+":"+sub.Name()),
 			asynq.Retention(relayTaskRetention),
 		)
-		if errors.Is(err, asynq.ErrTaskIDConflict) {
+		switch {
+		case errors.Is(err, asynq.ErrTaskIDConflict):
 			// An earlier dispatch of this change already reached the subscriber.
-			continue
-		}
-		if err != nil {
+			r.tel.recordDispatch(ctx, sub.Name(), c.Kind, dispatchDeduplicated)
+		case err != nil:
+			r.tel.recordDispatch(ctx, sub.Name(), c.Kind, dispatchFailed)
 			errs = append(errs, fmt.Errorf("subscriber %s: %w", sub.Name(), err))
+		default:
+			r.tel.recordDispatch(ctx, sub.Name(), c.Kind, dispatchQueued)
 		}
 	}
 	return errors.Join(errs...)
 }
 
-// enqueue queues c as sub's change task with opts.
+// enqueue queues c as sub's change task with opts, carrying ctx's trace
+// context so the subscriber's work joins the caller's trace.
 func (r *changeRegistry) enqueue(
 	ctx context.Context,
 	sub ChangeSubscriber,
 	c ResourceChange,
 	opts ...asynq.Option,
 ) error {
-	payload, err := json.Marshal(c)
+	payload, err := json.Marshal(changeTaskPayload{
+		ResourceChange: c,
+		TraceContext:   r.tel.injectTraceContext(ctx),
+	})
 	if err != nil {
 		return fmt.Errorf("encode resource change: %w", err)
 	}
@@ -213,10 +236,11 @@ func (r *changeRegistry) cronTasks() []*asynq.PeriodicTaskConfig {
 // dropped without retrying.
 func (r *changeRegistry) changeHandler(sub ChangeSubscriber) asynq.HandlerFunc {
 	return func(ctx context.Context, t *asynq.Task) error {
-		var c ResourceChange
-		if err := json.Unmarshal(t.Payload(), &c); err != nil {
+		var payload changeTaskPayload
+		if err := json.Unmarshal(t.Payload(), &payload); err != nil {
 			return fmt.Errorf("%s: invalid resource change payload: %v: %w", t.Type(), err, asynq.SkipRetry)
 		}
+		c := payload.ResourceChange
 		if c.Kind == database.ResourceChangeKindUntracked {
 			return fmt.Errorf("%s: resource change has no kind: %w", t.Type(), asynq.SkipRetry)
 		}
@@ -234,7 +258,16 @@ func (r *changeRegistry) changeHandler(sub ChangeSubscriber) asynq.HandlerFunc {
 			"aspects", uint32(c.Aspects),
 		)
 
-		return sub.Handle(ctx, c)
+		// Continue the trace of the drain that dispatched this change.
+		ctx, span := r.tel.startDelivery(ctx, payload.TraceContext, sub.Name(), c.Kind)
+		defer span.End()
+
+		err := sub.Handle(ctx, c)
+		if err != nil {
+			span.RecordError(err)
+			span.SetStatus(codes.Error, err.Error())
+		}
+		return err
 	}
 }
 

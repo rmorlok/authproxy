@@ -136,6 +136,15 @@ func NewCoreService(
 	}
 	s.registry = registry
 
+	// Telemetry is optional; a failure to create an instrument leaves the relay
+	// uninstrumented rather than failing startup.
+	tel, err := newChangeTelemetry(s.telProviders, s.telCfg)
+	if err != nil {
+		s.logger.Error("failed to set up resource change telemetry", "error", err)
+	} else {
+		s.registry.tel = tel
+	}
+
 	// Every process that writes through core wakes the relay after a commit
 	// that recorded a change, wherever the relay is running.
 	if s.db != nil {
