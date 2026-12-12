@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	sq "github.com/Masterminds/squirrel"
 	"github.com/rmorlok/authproxy/internal/apctx"
 	"github.com/rmorlok/authproxy/internal/apid"
 	"github.com/rmorlok/authproxy/internal/encfield"
@@ -277,4 +278,30 @@ func TestRolledBackConnectionWriteRecordsNothing(t *testing.T) {
 
 	// Neither the write nor its change remains.
 	require.Empty(t, f.drain(t))
+}
+
+// TestUpdateOneAndRecordRejectsMultipleRows checks the shared conditional-write
+// helper refuses an update that matched more than one row.
+func TestUpdateOneAndRecordRejectsMultipleRows(t *testing.T) {
+	f := newConnectionChangeFixture(t)
+
+	// An update keyed by namespace matches both connections in root.team, which
+	// the helper reports as a violation, rolling the write back.
+	err := f.s.transactionWithResourceChanges(f.ctx, func(_ *sql.Tx, changes *resourceChangeRecorder) error {
+		_, err := changes.updateOneAndRecord(
+			f.s.sq.Update(ConnectionsTable).
+				Set("state", ConnectionStateConfigured).
+				Where(sq.Eq{"namespace": "root.team"}),
+			connectionChangeTarget(f.conn, ResourceChangeAspectState))
+		return err
+	})
+	require.ErrorIs(t, err, ErrViolation)
+
+	// Nothing was recorded, and neither connection's state changed.
+	require.Empty(t, f.drain(t))
+	for _, id := range []apid.ID{f.conn, f.peer} {
+		conn, err := f.s.GetConnection(f.ctx, id)
+		require.NoError(t, err)
+		require.Equal(t, ConnectionStateSetup, conn.State)
+	}
 }

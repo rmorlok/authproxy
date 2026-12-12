@@ -384,21 +384,20 @@ func (s *service) DeleteConnection(ctx context.Context, id apid.ID) error {
 	return s.transactionWithResourceChanges(ctx, func(tx *sql.Tx, changes *resourceChangeRecorder) error {
 		now := apctx.GetClock(ctx).Now()
 
-		// Delete a live row first. Starting with a write takes SQLite's write
-		// lock before anything is read, and on PostgreSQL the deleted_at check
-		// is re-evaluated against a concurrent delete that commits first, so
-		// exactly one caller records the deletion.
-		namespace, deleted, err := s.updateConnectionReturningNamespace(ctx, tx,
+		// Delete a live row first, recording the deletion only if this call is
+		// the one that deleted it.
+		deleted, err := changes.updateOneAndRecord(
 			s.sq.Update(ConnectionsTable).
 				Set("updated_at", now).
 				Set("deleted_at", now).
-				Where(sq.Eq{"id": id, "deleted_at": nil}))
+				Where(sq.Eq{"id": id, "deleted_at": nil}),
+			connectionChangeTarget(id, ResourceChangeAspectDeleted))
 		if err != nil {
 			return fmt.Errorf("failed to soft delete connection: %w", err)
 		}
 
 		if deleted {
-			return changes.recordConnection(id, namespace, ResourceChangeAspectDeleted)
+			return nil
 		}
 
 		// No live row: keep the previous behavior of refreshing an already
@@ -450,20 +449,20 @@ func (s *service) SetConnectionState(
 		now := apctx.GetClock(ctx).Now()
 		live := sq.Eq{"id": id, "deleted_at": nil}
 
-		// Update only a row whose state differs. As in DeleteConnection, the
-		// write comes first so the comparison is against the committed state and
-		// a concurrent writer can't make this call skip a real change.
-		namespace, changed, err := s.updateConnectionReturningNamespace(ctx, tx,
+		// Update only a row whose state differs, recording a state change only
+		// when it did.
+		changed, err := changes.updateOneAndRecord(
 			s.sq.Update(ConnectionsTable).
 				Set("updated_at", now).
 				Set("state", state).
 				Where(live).
-				Where(sq.NotEq{"state": state}))
+				Where(sq.NotEq{"state": state}),
+			connectionChangeTarget(id, ResourceChangeAspectState))
 		if err != nil {
 			return fmt.Errorf("failed to set connection state: %w", err)
 		}
 		if changed {
-			return changes.recordConnection(id, namespace, ResourceChangeAspectState)
+			return nil
 		}
 
 		// The state was already current, or the connection is missing.
@@ -490,42 +489,6 @@ func (s *service) SetConnectionState(
 
 		return nil
 	})
-}
-
-// updateConnectionReturningNamespace runs update against at most one
-// connection and returns that connection's namespace and whether a row was
-// updated. Callers use the namespace to record the change without another read.
-func (s *service) updateConnectionReturningNamespace(
-	ctx context.Context,
-	tx *sql.Tx,
-	update sq.UpdateBuilder,
-) (string, bool, error) {
-	rows, err := update.
-		Suffix("RETURNING namespace").
-		RunWith(tx).
-		QueryContext(ctx)
-	if err != nil {
-		return "", false, err
-	}
-	defer rows.Close()
-
-	var namespace string
-	updated := 0
-	for rows.Next() {
-		if err := rows.Scan(&namespace); err != nil {
-			return "", false, err
-		}
-		updated++
-	}
-
-	if err := rows.Err(); err != nil {
-		return "", false, err
-	}
-	if updated > 1 {
-		return "", false, fmt.Errorf("multiple connections updated: %w", ErrViolation)
-	}
-
-	return namespace, updated == 1, nil
 }
 
 func (s *service) SetConnectionHealthState(ctx context.Context, id apid.ID, state ConnectionHealthState) error {

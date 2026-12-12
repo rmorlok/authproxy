@@ -16,6 +16,17 @@ func newConnectionChange(id apid.ID, namespace string, aspects ResourceChangeAsp
 	}
 }
 
+// connectionChangeTarget names a connection for updateOneAndRecord, which
+// records aspects with the namespace the update returns.
+func connectionChangeTarget(id apid.ID, aspects ResourceChangeAspects) resourceChangeTarget {
+	return resourceChangeTarget{
+		Kind:            ResourceChangeKindConnection,
+		ResourceId:      id,
+		NamespaceColumn: "namespace",
+		Aspects:         aspects,
+	}
+}
+
 // recordConnection records aspects for one connection in the recorder's
 // transaction.
 func (r *resourceChangeRecorder) recordConnection(id apid.ID, namespace string, aspects ResourceChangeAspects) error {

@@ -253,6 +253,84 @@ func (r *resourceChangeRecorder) Record(change ResourceChangeRecord) error {
 	return nil
 }
 
+// resourceChangeTarget names the resource a conditional write may change and
+// the change to record when the write actually changes it.
+type resourceChangeTarget struct {
+	// Kind is the changed resource's kind.
+	Kind ResourceChangeKind
+
+	// ResourceId identifies the resource. It is empty for kinds keyed by path,
+	// such as namespaces.
+	ResourceId apid.ID
+
+	// NamespaceColumn is the column the write returns as the change's
+	// namespace: "namespace" for most tables, and "path" for the namespaces
+	// table, whose changes carry the namespace's own path.
+	NamespaceColumn string
+
+	// Aspects says what the write changes.
+	Aspects ResourceChangeAspects
+}
+
+// updateOneAndRecord runs update in the recorder's transaction and, when it
+// updated a row, records target's change with that row's namespace. It
+// returns whether a row was updated. update must match at most one row; more
+// is reported as ErrViolation.
+//
+// It is for writes whose WHERE clause states the change, such as `deleted_at
+// IS NULL` for a delete or `state <> new` for a state change, so a row comes
+// back only when the write really changed something. Starting a transaction
+// with such a write takes SQLite's write lock before anything is read, and on
+// PostgreSQL the condition is re-evaluated against a concurrent writer that
+// commits first. Either way the comparison is against committed state, so a
+// real change is never skipped and a one-time change, such as a deletion, is
+// recorded once. The namespace comes back from the write itself, so recording
+// needs no extra read.
+//
+// When nothing was updated, callers decide what that means, such as running
+// an unconditional write to keep a no-op's side effects, or reporting
+// ErrNotFound.
+func (r *resourceChangeRecorder) updateOneAndRecord(update sq.UpdateBuilder, target resourceChangeTarget) (bool, error) {
+	rows, err := update.
+		Suffix("RETURNING " + target.NamespaceColumn).
+		RunWith(r.tx).
+		QueryContext(r.ctx)
+	if err != nil {
+		return false, err
+	}
+	defer rows.Close()
+
+	var namespace string
+	updated := 0
+	for rows.Next() {
+		if err := rows.Scan(&namespace); err != nil {
+			return false, err
+		}
+		updated++
+	}
+	if err := rows.Err(); err != nil {
+		return false, err
+	}
+	if updated > 1 {
+		return false, fmt.Errorf("%s update matched %d rows: %w", target.Kind, updated, ErrViolation)
+	}
+	if updated == 0 {
+		return false, nil
+	}
+
+	// Close before recording so the insert doesn't run while this statement's
+	// result set is still open on the transaction's connection.
+	if err := rows.Close(); err != nil {
+		return false, err
+	}
+	return true, r.Record(ResourceChangeRecord{
+		Kind:       target.Kind,
+		ResourceId: target.ResourceId,
+		Namespace:  namespace,
+		Aspects:    target.Aspects,
+	})
+}
+
 // transactionWithResourceChanges runs fn through transaction, handing it a
 // recorder whose Record writes changes in the same transaction as fn's writes.
 // Commit, rollback and panic handling are transaction's. After a successful
