@@ -374,7 +374,12 @@ func (s *service) UpdateToolSetConnectionSelector(
 
 		// Every accepted selector write is a spec change, matching the revision
 		// bump.
-		return changes.recordChange(ResourceChangeKindToolSet, result.Id, result.Namespace, ResourceChangeAspectSpec)
+		return changes.recordChange(
+			ResourceChangeKindToolSet,
+			result.Id,
+			result.Namespace,
+			ResourceChangeAspectSpec,
+		)
 	})
 	if errors.Is(err, sql.ErrNoRows) {
 		if _, readErr := s.GetToolSet(ctx, id); readErr != nil {
@@ -474,7 +479,12 @@ func (s *service) UpdateToolSetMetadata(
 			aspects |= ResourceChangeAspectAnnotations
 		}
 		if aspects != 0 {
-			if err := changes.recordChange(ResourceChangeKindToolSet, id, current.Namespace, aspects); err != nil {
+			if err := changes.recordChange(
+				ResourceChangeKindToolSet,
+				id,
+				current.Namespace,
+				aspects,
+			); err != nil {
 				return err
 			}
 		}
