@@ -343,11 +343,21 @@ func InjectNamespaceSelfImplicitLabels(path string, existing Labels) Labels {
 // BuildImplicitResourceLabels returns the three implicit identity labels for
 // an apid-keyed resource: apxy/<rt>/-/id, apxy/<rt>/-/name, and
 // apxy/<rt>/-/ns, where <rt> is derived from the resource's id prefix.
-func BuildImplicitResourceLabels(id apid.ID, name scommon.ResourceName, namespacePath string) Labels {
+func BuildImplicitResourceLabels(
+	id apid.ID,
+	name scommon.ResourceName,
+	namespacePath string,
+) Labels {
 	if id.IsNil() {
 		return nil
 	}
-	return BuildImplicitResourceLabelsForToken(ApidPrefixToLabelToken(id.Prefix()), string(id), name, namespacePath)
+
+	return BuildImplicitResourceLabelsForToken(
+		ApidPrefixToLabelToken(id.Prefix()),
+		string(id),
+		name,
+		namespacePath,
+	)
 }
 
 // InjectSelfImplicitLabels returns a copy of existing with the resource's own
@@ -355,7 +365,12 @@ func BuildImplicitResourceLabels(id apid.ID, name scommon.ResourceName, namespac
 // override any same-keyed entries already in existing (deeper-overrides-
 // shallower across the carry-forward chain). Callers pass this to the create
 // path so the row is persisted with the implicit identity labels in place.
-func InjectSelfImplicitLabels(id apid.ID, name scommon.ResourceName, namespacePath string, existing Labels) Labels {
+func InjectSelfImplicitLabels(
+	id apid.ID,
+	name scommon.ResourceName,
+	namespacePath string,
+	existing Labels,
+) Labels {
 	implicit := BuildImplicitResourceLabels(id, name, namespacePath)
 	if len(implicit) == 0 {
 		if existing == nil {
@@ -431,9 +446,11 @@ func (s *service) updateResourceNameAndSelfLabels(
 
 		// The name is carried in an implicit label, so a real rename changes the
 		// effective labels; renaming to the current name changes nothing.
-		if changeKind == ResourceChangeKindUntracked || labelsEqual(previous, labels) {
+		if changeKind == ResourceChangeKindUntracked ||
+			labelsEqual(previous, labels) {
 			return nil
 		}
+
 		return changes.Record(ResourceChangeRecord{
 			Kind:       changeKind,
 			ResourceId: id,

@@ -206,7 +206,13 @@ func (s *service) UpdateConnectorName(ctx context.Context, id apid.ID, name scom
 		return fmt.Errorf("invalid connector name: %w", err)
 	}
 
-	return s.updateResourceNameAndSelfLabels(ctx, ConnectorsTable, id, name, ResourceChangeKindUntracked)
+	return s.updateResourceNameAndSelfLabels(
+		ctx,
+		ConnectorsTable,
+		id,
+		name,
+		ResourceChangeKindUntracked,
+	)
 }
 
 // UpdateConnectorLabels replaces all user-owned labels on a logical connector

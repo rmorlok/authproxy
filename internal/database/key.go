@@ -340,9 +340,16 @@ func (s *service) UpdateKeyName(ctx context.Context, id apid.ID, name scommon.Re
 	if err := name.Validate(); err != nil {
 		return nil, fmt.Errorf("invalid key name: %w", err)
 	}
-	if err := s.updateResourceNameAndSelfLabels(ctx, KeysTable, id, name, ResourceChangeKindUntracked); err != nil {
+	if err := s.updateResourceNameAndSelfLabels(
+		ctx,
+		KeysTable,
+		id,
+		name,
+		ResourceChangeKindUntracked,
+	); err != nil {
 		return nil, err
 	}
+
 	return s.GetKey(ctx, id)
 }
 

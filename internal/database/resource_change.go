@@ -290,7 +290,10 @@ type resourceChangeTarget struct {
 // When nothing was updated, callers decide what that means, such as running
 // an unconditional write to keep a no-op's side effects, or reporting
 // ErrNotFound.
-func (r *resourceChangeRecorder) updateOneAndRecord(update sq.UpdateBuilder, target resourceChangeTarget) (bool, error) {
+func (r *resourceChangeRecorder) updateOneAndRecord(
+	update sq.UpdateBuilder,
+	target resourceChangeTarget,
+) (bool, error) {
 	rows, err := update.
 		Suffix("RETURNING " + target.NamespaceColumn).
 		RunWith(r.tx).
@@ -323,6 +326,7 @@ func (r *resourceChangeRecorder) updateOneAndRecord(update sq.UpdateBuilder, tar
 	if err := rows.Close(); err != nil {
 		return false, err
 	}
+
 	return true, r.Record(ResourceChangeRecord{
 		Kind:       target.Kind,
 		ResourceId: target.ResourceId,

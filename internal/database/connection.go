@@ -1363,8 +1363,14 @@ func (s *service) DeleteConnectionLabels(ctx context.Context, id apid.ID, keys [
 		if err != nil {
 			return err
 		}
+
 		// conn.Labels still holds the labels read before this write.
-		if err := changes.recordConnectionLabels(conn.Id, conn.Namespace, conn.Labels, remainingLabels); err != nil {
+		if err := changes.recordConnectionLabels(
+			conn.Id,
+			conn.Namespace,
+			conn.Labels,
+			remainingLabels,
+		); err != nil {
 			return err
 		}
 
@@ -1387,7 +1393,10 @@ func (s *service) ListConnectionsBuilder() ListConnectionsBuilder {
 	}
 }
 
-func (s *service) ListConnectionsFromCursor(ctx context.Context, cursor string) (ListConnectionsExecutor, error) {
+func (s *service) ListConnectionsFromCursor(
+	ctx context.Context,
+	cursor string,
+) (ListConnectionsExecutor, error) {
 	b := &listConnectionsFilters{
 		s: s,
 	}
