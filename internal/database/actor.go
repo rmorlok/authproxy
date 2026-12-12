@@ -337,7 +337,10 @@ func (s *service) GetActor(ctx context.Context, id apid.ID) (*Actor, error) {
 	return &result, nil
 }
 
-func (s *service) GetActorByExternalId(ctx context.Context, namespace, externalId string) (*Actor, error) {
+func (s *service) GetActorByExternalId(
+	ctx context.Context,
+	namespace, externalId string,
+) (*Actor, error) {
 	var result Actor
 	err := s.sq.
 		Select(result.cols()...).
@@ -507,6 +510,7 @@ func (s *service) UpsertActor(ctx context.Context, d IActorData) (*Actor, error)
 				if id == apid.Nil {
 					id = idGen.New(apid.PrefixActor)
 				}
+
 				newActor := Actor{
 					Id:        id,
 					CreatedAt: now,
@@ -514,18 +518,33 @@ func (s *service) UpsertActor(ctx context.Context, d IActorData) (*Actor, error)
 				}
 				newActor.setFromData(d)
 				newActor.normalize()
-				nsLabels, err := s.fetchLabelsForCarryForward(ctx, tx, NamespacesTable, sq.Eq{
-					"path":       newActor.Namespace,
-					"deleted_at": nil,
-				})
+				nsLabels, err := s.fetchLabelsForCarryForward(
+					ctx,
+					tx,
+					NamespacesTable,
+					sq.Eq{
+						"path":       newActor.Namespace,
+						"deleted_at": nil,
+					},
+				)
 				if err != nil {
 					return err
 				}
+
 				newActor.Labels = ApplyParentCarryForward(
 					newActor.Labels,
-					ParentCarryForward{Rt: NamespaceLabelToken, Labels: nsLabels},
+					ParentCarryForward{
+						Rt:     NamespaceLabelToken,
+						Labels: nsLabels,
+					},
 				)
-				newActor.Labels = InjectSelfImplicitLabels(newActor.Id, newActor.Name, newActor.Namespace, newActor.Labels)
+				newActor.Labels = InjectSelfImplicitLabels(
+					newActor.Id,
+					newActor.Name,
+					newActor.Namespace,
+					newActor.Labels,
+				)
+
 				validationErr := newActor.validate()
 				if validationErr != nil {
 					return validationErr
@@ -897,7 +916,11 @@ func (l *listActorsFilters) fetchPage(ctx context.Context) pagination.PageResult
 		results = append(results, &r)
 	}
 
-	page, hasMore, position := nextPage(&l.listPaging, results, func(a *Actor) string { return string(a.Id) })
+	page, hasMore, position := nextPage(
+		&l.listPaging,
+		results,
+		func(a *Actor) string { return string(a.Id) },
+	)
 
 	cursor := ""
 	if hasMore {
@@ -1003,7 +1026,13 @@ func (s *service) PutActorLabels(ctx context.Context, id apid.ID, labels map[str
 			return err
 		}
 
-		if err := changes.recordLabelsChange(ResourceChangeKindActor, id, actor.Namespace, actor.Labels, mergedLabels); err != nil {
+		if err := changes.recordLabelsChange(
+			ResourceChangeKindActor,
+			id,
+			actor.Namespace,
+			actor.Labels,
+			mergedLabels,
+		); err != nil {
 			return err
 		}
 
@@ -1020,9 +1049,13 @@ func (s *service) PutActorLabels(ctx context.Context, id apid.ID, labels map[str
 	return result, nil
 }
 
-// UpdateActorAnnotations replaces all annotations on an actor within a single transaction.
-// If annotations is nil, all annotations are removed.
-func (s *service) UpdateActorAnnotations(ctx context.Context, id apid.ID, annotations map[string]string) (*Actor, error) {
+// UpdateActorAnnotations replaces all annotations on an actor within a single
+// transaction. If annotations is nil, all annotations are removed.
+func (s *service) UpdateActorAnnotations(
+	ctx context.Context,
+	id apid.ID,
+	annotations map[string]string,
+) (*Actor, error) {
 	if id == apid.Nil {
 		return nil, errors.New("actor id is required")
 	}
@@ -1052,12 +1085,27 @@ func (s *service) UpdateActorAnnotations(ctx context.Context, id apid.ID, annota
 			return err
 		}
 
-		now, err := s.updateAnnotationsInTableTx(ctx, tx, ActorTable, sq.Eq{"id": id, "deleted_at": nil}, Annotations(annotations))
+		now, err := s.updateAnnotationsInTableTx(
+			ctx,
+			tx,
+			ActorTable,
+			sq.Eq{
+				"id":         id,
+				"deleted_at": nil,
+			},
+			Annotations(annotations),
+		)
 		if err != nil {
 			return err
 		}
 
-		if err := changes.recordAnnotationsChange(ResourceChangeKindActor, id, actor.Namespace, actor.Annotations, annotations); err != nil {
+		if err := changes.recordAnnotationsChange(
+			ResourceChangeKindActor,
+			id,
+			actor.Namespace,
+			actor.Annotations,
+			annotations,
+		); err != nil {
 			return err
 		}
 
@@ -1074,9 +1122,13 @@ func (s *service) UpdateActorAnnotations(ctx context.Context, id apid.ID, annota
 	return result, nil
 }
 
-// PutActorAnnotations adds or updates the specified annotations on an actor within a single transaction.
-// Existing annotations not in the provided map are preserved.
-func (s *service) PutActorAnnotations(ctx context.Context, id apid.ID, annotations map[string]string) (*Actor, error) {
+// PutActorAnnotations adds or updates the specified annotations on an actor within
+// a single transaction. Existing annotations not in the provided map are preserved.
+func (s *service) PutActorAnnotations(
+	ctx context.Context,
+	id apid.ID,
+	annotations map[string]string,
+) (*Actor, error) {
 	if id == apid.Nil {
 		return nil, errors.New("actor id is required")
 	}
@@ -1108,18 +1160,34 @@ func (s *service) PutActorAnnotations(ctx context.Context, id apid.ID, annotatio
 			return err
 		}
 
-		mergedAnnotations, now, err := s.putAnnotationsInTableTx(ctx, tx, ActorTable, sq.Eq{"id": id, "deleted_at": nil}, annotations)
+		mergedAnnotations, now, err := s.putAnnotationsInTableTx(
+			ctx,
+			tx,
+			ActorTable,
+			sq.Eq{
+				"id":         id,
+				"deleted_at": nil,
+			},
+			annotations,
+		)
 		if err != nil {
 			return err
 		}
 
-		if err := changes.recordAnnotationsChange(ResourceChangeKindActor, id, actor.Namespace, actor.Annotations, mergedAnnotations); err != nil {
+		if err := changes.recordAnnotationsChange(
+			ResourceChangeKindActor,
+			id,
+			actor.Namespace,
+			actor.Annotations,
+			mergedAnnotations,
+		); err != nil {
 			return err
 		}
 
 		actor.Annotations = mergedAnnotations
 		actor.UpdatedAt = now
 		result = &actor
+
 		return nil
 	})
 
@@ -1130,9 +1198,13 @@ func (s *service) PutActorAnnotations(ctx context.Context, id apid.ID, annotatio
 	return result, nil
 }
 
-// DeleteActorAnnotations removes the specified annotation keys from an actor within a single transaction.
-// Keys that don't exist are ignored.
-func (s *service) DeleteActorAnnotations(ctx context.Context, id apid.ID, keys []string) (*Actor, error) {
+// DeleteActorAnnotations removes the specified annotation keys from an actor
+// within a single transaction. Keys that don't exist are ignored.
+func (s *service) DeleteActorAnnotations(
+	ctx context.Context,
+	id apid.ID,
+	keys []string,
+) (*Actor, error) {
 	if id == apid.Nil {
 		return nil, errors.New("actor id is required")
 	}
@@ -1160,12 +1232,27 @@ func (s *service) DeleteActorAnnotations(ctx context.Context, id apid.ID, keys [
 			return err
 		}
 
-		remainingAnnotations, now, err := s.deleteAnnotationsInTableTx(ctx, tx, ActorTable, sq.Eq{"id": id, "deleted_at": nil}, keys)
+		remainingAnnotations, now, err := s.deleteAnnotationsInTableTx(
+			ctx,
+			tx,
+			ActorTable,
+			sq.Eq{
+				"id":         id,
+				"deleted_at": nil,
+			},
+			keys,
+		)
 		if err != nil {
 			return err
 		}
 
-		if err := changes.recordAnnotationsChange(ResourceChangeKindActor, id, actor.Namespace, actor.Annotations, remainingAnnotations); err != nil {
+		if err := changes.recordAnnotationsChange(
+			ResourceChangeKindActor,
+			id,
+			actor.Namespace,
+			actor.Annotations,
+			remainingAnnotations,
+		); err != nil {
 			return err
 		}
 
@@ -1231,7 +1318,13 @@ func (s *service) DeleteActorLabels(ctx context.Context, id apid.ID, keys []stri
 			return err
 		}
 
-		if err := changes.recordLabelsChange(ResourceChangeKindActor, id, actor.Namespace, actor.Labels, remainingLabels); err != nil {
+		if err := changes.recordLabelsChange(
+			ResourceChangeKindActor,
+			id,
+			actor.Namespace,
+			actor.Labels,
+			remainingLabels,
+		); err != nil {
 			return err
 		}
 
