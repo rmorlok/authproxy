@@ -484,25 +484,23 @@ func (s *service) SetConnectionHealthState(ctx context.Context, id apid.ID, stat
 	)
 }
 
-// SetConnectionSetupStep sets a live connection's setup step and records a state change.
-// It returns ErrNotFound when no live connection has id.
+// SetConnectionSetupStep sets a live connection's setup step and records a state change
+// when the value changed. Setting the current value, including clearing an
+// already empty step, refreshes updated_at but records nothing, so repeating a
+// step doesn't wake subscribers. It returns ErrNotFound when no live connection
+// has id.
 func (s *service) SetConnectionSetupStep(ctx context.Context, id apid.ID, setupStep *cschema.SetupStep) error {
 	if id == apid.Nil {
 		return errors.New("connection id is required")
 	}
 
-	now := apctx.GetClock(ctx).Now()
-	err := s.updateLiveRowAndRecord(
+	err := s.setStateAndRecord(
 		ctx,
-		s.sq.Update(ConnectionsTable).
-			Set("updated_at", now).
-			Set("setup_step_id", setupStep).
-			Where(sq.Eq{"id": id, "deleted_at": nil}),
-		resourceChangeTarget{
-			Kind:       ResourceChangeKindConnection,
-			ResourceId: id,
-			Aspects:    ResourceChangeAspectState,
-		},
+		ConnectionsTable,
+		sq.Eq{"id": id, "deleted_at": nil},
+		"setup_step_id",
+		setupStep,
+		resourceChangeTarget{Kind: ResourceChangeKindConnection, ResourceId: id},
 	)
 	if err != nil && !errors.Is(err, ErrNotFound) {
 		return fmt.Errorf("failed to update connection setup step: %w", err)
@@ -510,25 +508,23 @@ func (s *service) SetConnectionSetupStep(ctx context.Context, id apid.ID, setupS
 	return err
 }
 
-// SetConnectionSetupError sets a live connection's setup error and records a state change.
-// It returns ErrNotFound when no live connection has id.
+// SetConnectionSetupError sets a live connection's setup error and records a state change
+// when the value changed. Setting the current value, including clearing an
+// already empty error, refreshes updated_at but records nothing, so no-op
+// writes such as a reauthorization clearing a missing error don't wake
+// subscribers. It returns ErrNotFound when no live connection has id.
 func (s *service) SetConnectionSetupError(ctx context.Context, id apid.ID, setupError *string) error {
 	if id == apid.Nil {
 		return errors.New("connection id is required")
 	}
 
-	now := apctx.GetClock(ctx).Now()
-	err := s.updateLiveRowAndRecord(
+	err := s.setStateAndRecord(
 		ctx,
-		s.sq.Update(ConnectionsTable).
-			Set("updated_at", now).
-			Set("setup_error", setupError).
-			Where(sq.Eq{"id": id, "deleted_at": nil}),
-		resourceChangeTarget{
-			Kind:       ResourceChangeKindConnection,
-			ResourceId: id,
-			Aspects:    ResourceChangeAspectState,
-		},
+		ConnectionsTable,
+		sq.Eq{"id": id, "deleted_at": nil},
+		"setup_error",
+		setupError,
+		resourceChangeTarget{Kind: ResourceChangeKindConnection, ResourceId: id},
 	)
 	if err != nil && !errors.Is(err, ErrNotFound) {
 		return fmt.Errorf("failed to update connection setup error: %w", err)

@@ -7,6 +7,8 @@ import (
 
 	"github.com/rmorlok/authproxy/internal/apid"
 	"github.com/rmorlok/authproxy/internal/encfield"
+	aschema "github.com/rmorlok/authproxy/internal/schema/auth"
+	cschema "github.com/rmorlok/authproxy/internal/schema/resources/connectors"
 	toolsetschema "github.com/rmorlok/authproxy/internal/schema/resources/toolsets"
 	"github.com/stretchr/testify/require"
 )
@@ -61,15 +63,27 @@ func TestEveryResourceKindRecordsChanges(t *testing.T) {
 		require.NoError(t, f.s.CreateActor(f.ctx, &Actor{Id: id, Namespace: "root.team", ExternalId: "ext-1"}))
 		require.Equal(t, []ResourceChangeRecord{at(aCreated | aLabels)}, drain())
 
-		// An upsert that changes the actor's data and aLabels records both;
-		// upserting the same data again records nothing.
+		// An upsert that only changes labels records labels alone; upserting
+		// the same data again records nothing.
 		upsert := &Actor{Id: id, Namespace: "root.team", ExternalId: "ext-1", Labels: Labels{"team": "a"}}
 		_, err := f.s.UpsertActor(f.ctx, upsert)
 		require.NoError(t, err)
-		require.Equal(t, []ResourceChangeRecord{at(aSpec | aLabels)}, drain())
+		require.Equal(t, []ResourceChangeRecord{at(aLabels)}, drain())
 		_, err = f.s.UpsertActor(f.ctx, upsert)
 		require.NoError(t, err)
 		require.Empty(t, drain())
+
+		// An upsert that only changes annotations records annotations alone.
+		upsert.Annotations = Annotations{"source": "jwt"}
+		_, err = f.s.UpsertActor(f.ctx, upsert)
+		require.NoError(t, err)
+		require.Equal(t, []ResourceChangeRecord{at(aAnnotations)}, drain())
+
+		// Changing a definition field, such as permissions, records spec.
+		upsert.Permissions = []aschema.Permission{{Namespace: "root.team", Resources: []string{"connections"}, Verbs: []string{"list"}}}
+		_, err = f.s.UpsertActor(f.ctx, upsert)
+		require.NoError(t, err)
+		require.Equal(t, []ResourceChangeRecord{at(aSpec)}, drain())
 
 		// A rename, a label write and an annotation write each record their
 		// aspects; repeating the annotation write records nothing.
@@ -230,6 +244,20 @@ func TestEveryResourceKindRecordsChanges(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, []ResourceChangeRecord{at(aState), at(aAnnotations)}, drain())
 
+		// Upserting a new draft generation changes only the definition;
+		// upserting it again as primary promotes it, so it also changes state.
+		generation2 := &ConnectorWithDefinition{
+			Id:                  id,
+			Generation:          2,
+			Namespace:           "root.team",
+			State:               ConnectorGenerationStateDraft,
+			EncryptedDefinition: encfield.EncryptedField{ID: apid.MustParse("dek_test000000000001"), Data: "d2"},
+		}
+		require.NoError(t, f.s.UpsertConnectorGeneration(f.ctx, generation2))
+		generation2.State = ConnectorGenerationStatePrimary
+		require.NoError(t, f.s.UpsertConnectorGeneration(f.ctx, generation2))
+		require.Equal(t, []ResourceChangeRecord{at(aSpec), at(aSpec | aState)}, drain())
+
 		// Deleting records the deletion.
 		require.NoError(t, f.s.DeleteConnector(f.ctx, id))
 		require.Equal(t, []ResourceChangeRecord{at(aDeleted)}, drain())
@@ -242,13 +270,26 @@ func TestEveryResourceKindRecordsChanges(t *testing.T) {
 			return changeOf(ResourceChangeKindConnection, f.conn, "root.team", aspects)
 		}
 
-		// Health changes record aState once; setup progress records state.
+		// Health changes record state once.
 		require.NoError(t, f.s.SetConnectionHealthState(f.ctx, f.conn, ConnectionHealthStateUnhealthy))
 		require.NoError(t, f.s.SetConnectionHealthState(f.ctx, f.conn, ConnectionHealthStateUnhealthy))
+		require.Equal(t, []ResourceChangeRecord{at(aState)}, drain())
+
+		// Clearing a setup error that is already empty, as reauthorization
+		// does, records nothing; setting one records state once.
+		require.NoError(t, f.s.SetConnectionSetupError(f.ctx, f.conn, nil))
 		setupError := "failed"
 		require.NoError(t, f.s.SetConnectionSetupError(f.ctx, f.conn, &setupError))
+		require.NoError(t, f.s.SetConnectionSetupError(f.ctx, f.conn, &setupError))
+		require.Equal(t, []ResourceChangeRecord{at(aState)}, drain())
+
+		// Setup steps likewise record only real changes, including clearing.
+		step := cschema.SetupStepVerifyFailed
 		require.NoError(t, f.s.SetConnectionSetupStep(f.ctx, f.conn, nil))
-		require.Equal(t, []ResourceChangeRecord{at(aState), at(aState), at(aState)}, drain())
+		require.NoError(t, f.s.SetConnectionSetupStep(f.ctx, f.conn, &step))
+		require.NoError(t, f.s.SetConnectionSetupStep(f.ctx, f.conn, &step))
+		require.NoError(t, f.s.SetConnectionSetupStep(f.ctx, f.conn, nil))
+		require.Equal(t, []ResourceChangeRecord{at(aState), at(aState)}, drain())
 
 		// Configuration is spec; aAnnotations record only when they change.
 		require.NoError(t, f.s.SetConnectionEncryptedConfiguration(f.ctx, f.conn,
@@ -359,6 +400,36 @@ func TestEveryResourceKindRecordsChanges(t *testing.T) {
 		_, err = f.db.UpdateConnectionLabels(f.ctx, f.connection.Id, map[string]string{"env": "dev"})
 		require.NoError(t, err)
 		require.NoError(t, f.db.DeleteToolSetBinding(f.ctx, f.binding.Id, installed.Epoch, 1))
+		require.Equal(t, []ResourceChangeRecord{at(first, aDeleted)}, drainChanges(t, f.ctx, s, ResourceChangeKindTool))
+	})
+
+	t.Run("tools removed by a purge", func(t *testing.T) {
+		f := explicitInventoryForTest(t, 2)
+		s := f.db.(*service)
+		first, second := f.request.Tools[0].Tool, f.request.Tools[1].Tool
+		at := func(tool Tool, aspects ResourceChangeAspects) ResourceChangeRecord {
+			return changeOf(ResourceChangeKindTool, tool.Id, tool.Namespace, aspects)
+		}
+
+		// Install two Tools, then retire the second through a replacement, so
+		// it already recorded its deletion.
+		installed, err := f.db.InstallExplicitToolSetInventory(f.ctx, f.request)
+		require.NoError(t, err)
+		replacement := copyInventoryForTest(f.request)
+		replacement.Tools = replacement.Tools[:1]
+		replacement.ExpectedEpoch = installed.Epoch
+		_, err = f.db.ReplaceExplicitToolSetInventory(f.ctx, replacement, *installed.AppliedGeneration)
+		require.NoError(t, err)
+		require.Contains(t, drainChanges(t, f.ctx, s, ResourceChangeKindTool), at(second, aDeleted))
+
+		// Soft-deleting the connection leaves its first Tool live.
+		require.NoError(t, f.db.DeleteConnection(f.ctx, f.connection.Id))
+		drainChanges(t, f.ctx, s, ResourceChangeKindTool)
+
+		// Purging the connection cascades onto its Tools: the live one records
+		// its deletion, and the already deleted one records nothing more.
+		_, err = f.db.PurgeSoftDeletedRecords(f.ctx, time.Now().Add(24*time.Hour))
+		require.NoError(t, err)
 		require.Equal(t, []ResourceChangeRecord{at(first, aDeleted)}, drainChanges(t, f.ctx, s, ResourceChangeKindTool))
 	})
 }

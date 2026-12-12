@@ -109,6 +109,19 @@ func (s *service) rowWriteLock() string {
 	return ""
 }
 
+// distinctFrom returns a predicate that holds when column's stored value differs
+// from value, treating NULL as an ordinary value: NULL differs from any non-null
+// value and equals NULL. Plain <> is unknown whenever either side is NULL, so it
+// cannot tell whether a nullable column such as a connection's setup error would
+// change.
+func (s *service) distinctFrom(column string, value any) sq.Sqlizer {
+	if s.cfg.GetProvider() == sconfig.DatabaseProviderPostgres {
+		return sq.Expr(column+" IS DISTINCT FROM ?", value)
+	}
+	// SQLite's IS NOT is its null-safe inequality.
+	return sq.Expr(column+" IS NOT ?", value)
+}
+
 // Copy returns a deep copy of the labels.
 func (l Labels) Copy() Labels {
 	if l == nil {

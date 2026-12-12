@@ -269,8 +269,9 @@ func (s *service) GetConnectorGenerations(
 // UpsertConnectorGeneration creates or replaces a draft or primary generation of
 // a connector, creating the logical connector row on first use. Labels and
 // annotations on cv update the logical connector. The connector's change is
-// recorded in the resource change outbox in the same transaction; see
-// ensureConnectorForDefinition.
+// recorded in the resource change outbox in the same transaction: the aspects
+// from ensureConnectorForDefinition, plus State when an existing connector gets
+// a new primary generation.
 func (s *service) UpsertConnectorGeneration(ctx context.Context, cv *ConnectorWithDefinition) error {
 	if cv == nil {
 		return errors.New("connector generation is nil")
@@ -294,13 +295,14 @@ func (s *service) UpsertConnectorGeneration(ctx context.Context, cv *ConnectorWi
 		sqb := s.sq.RunWith(tx)
 		now := apctx.GetClock(ctx).Now()
 
-		if err := s.ensureConnectorForDefinition(ctx, tx, changes, cv); err != nil {
+		aspects, err := s.ensureConnectorForDefinition(ctx, tx, cv)
+		if err != nil {
 			return err
 		}
 
 		var existingState ConnectorGenerationState
 		var existingCreatedAt time.Time
-		err := sqb.
+		err = sqb.
 			Select("state").
 			From(ConnectorGenerationsTable).
 			Where(sq.Eq{"connector_id": cv.Id, "generation": cv.Generation, "deleted_at": nil}).
@@ -404,9 +406,17 @@ func (s *service) UpsertConnectorGeneration(ctx context.Context, cv *ConnectorWi
 				return err
 			}
 			s.logger.Debug("updated connector generations from primary to active", "count", count)
+
+			// Writing a primary generation of an existing connector promotes it,
+			// and demotes any previous primary, so the connector's lifecycle
+			// state changed alongside its definition. A new connector's Created
+			// already covers its first primary.
+			if aspects&ResourceChangeAspectCreated == 0 {
+				aspects |= ResourceChangeAspectState
+			}
 		}
 
-		return nil
+		return changes.recordChange(ResourceChangeKindConnector, cv.Id, cv.Namespace, aspects)
 	})
 }
 

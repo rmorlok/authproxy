@@ -1055,7 +1055,7 @@ func (s *service) UpdateNamespaceAnnotations(
 	var result *Namespace
 
 	err := s.transactionWithResourceChanges(ctx, func(tx *sql.Tx, changes *resourceChangeRecorder) error {
-		ns, err := s.getNamespaceByPath(ctx, tx, path)
+		ns, err := s.getNamespaceByPathForWrite(ctx, tx, path)
 		if err != nil {
 			return err
 		}
@@ -1118,7 +1118,7 @@ func (s *service) PutNamespaceAnnotations(
 	var result *Namespace
 
 	err := s.transactionWithResourceChanges(ctx, func(tx *sql.Tx, changes *resourceChangeRecorder) error {
-		ns, err := s.getNamespaceByPath(ctx, tx, path)
+		ns, err := s.getNamespaceByPathForWrite(ctx, tx, path)
 		if err != nil {
 			return err
 		}
@@ -1171,7 +1171,7 @@ func (s *service) DeleteNamespaceAnnotations(
 	var result *Namespace
 
 	err := s.transactionWithResourceChanges(ctx, func(tx *sql.Tx, changes *resourceChangeRecorder) error {
-		ns, err := s.getNamespaceByPath(ctx, tx, path)
+		ns, err := s.getNamespaceByPathForWrite(ctx, tx, path)
 		if err != nil {
 			return err
 		}

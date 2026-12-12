@@ -74,7 +74,10 @@ When you add a resource:
    that changes nothing, such as setting the current state or the same labels,
    records nothing. Storage bookkeeping, such as re-encryption under a new data
    encryption key, metadata-neutral lock writes and purging rows that are
-   already soft-deleted, is not a change.
+   already soft-deleted, is not a change. A hard delete that cascades onto a
+   resource that is still live must record that resource's `Deleted` first, as
+   `PurgeSoftDeletedRecords` does for Tools under a purged connection or
+   namespace.
 3. Run the write through `transactionWithResourceChanges` and record with the
    recorder it passes in. For a transaction you manage yourself, use
    `resourceChangeRecorderForTx` and call `committed()` only after a successful

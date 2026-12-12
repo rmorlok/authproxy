@@ -243,6 +243,16 @@ func (a *Actor) sameAsData(d IActorData) bool {
 	return true
 }
 
+// sameSpecAs reports whether a and other have the same definition: the fields
+// an upsert writes other than labels and annotations, which record their own
+// aspects. A difference here is what makes an actor upsert a Spec change.
+func (a *Actor) sameSpecAs(other *Actor) bool {
+	return a.Namespace == other.Namespace &&
+		a.ExternalId == other.ExternalId &&
+		slices.EqualFunc(a.Permissions, other.Permissions, func(p1, p2 aschema.Permission) bool { return p1.Equal(p2) }) &&
+		a.EncryptedKey.Equal(other.EncryptedKey)
+}
+
 func (a *Actor) GetId() apid.ID {
 	return a.Id
 }
@@ -497,6 +507,10 @@ func (s *service) UpsertActor(ctx context.Context, d IActorData) (*Actor, error)
 			Select(existingActor.cols()...).
 			From(ActorTable).
 			Where(lookupCond).
+			// Lock the row so a concurrent label or annotation write can't land
+			// between this read and the full-row rewrite below, which would
+			// overwrite it and compare against a stale snapshot.
+			Suffix(s.rowWriteLock()).
 			RunWith(tx).
 			QueryRow().
 			Scan(existingActor.fields()...)
@@ -583,10 +597,8 @@ func (s *service) UpsertActor(ctx context.Context, d IActorData) (*Actor, error)
 
 		needsUpdate := !existingActor.sameAsData(d)
 
-		// Snapshot what subscribers can see change, to record which aspects the
-		// update touched.
-		previousLabels := existingActor.Labels
-		previousAnnotations := existingActor.Annotations
+		// Snapshot the locked row, to record which aspects the update touched.
+		previous := existingActor
 		if needsUpdate {
 			// Preserve apxy/ system labels — setFromData replaces Labels
 			// wholesale with the data's labels. Snapshot the existing labels
@@ -627,22 +639,28 @@ func (s *service) UpsertActor(ctx context.Context, d IActorData) (*Actor, error)
 				return errors.New("failed to update actor; no rows updated")
 			}
 
-			// The upsert rewrote the actor from its data, so its spec may have
-			// changed; labels and annotations are recorded only when they did.
-			aspects := ResourceChangeAspectSpec
-			if !labelsEqual(previousLabels, existingActor.Labels) {
+			// Record each aspect only when the rewrite changed it, so an
+			// annotation-only upsert records Annotations alone.
+			var aspects ResourceChangeAspects
+			if !previous.sameSpecAs(&existingActor) {
+				aspects |= ResourceChangeAspectSpec
+			}
+			if !labelsEqual(previous.Labels, existingActor.Labels) {
 				aspects |= ResourceChangeAspectLabels
 			}
-			if !maps.Equal(previousAnnotations, existingActor.Annotations) {
+			if !maps.Equal(previous.Annotations, existingActor.Annotations) {
 				aspects |= ResourceChangeAspectAnnotations
 			}
-			if err := changes.recordChange(
-				ResourceChangeKindActor,
-				existingActor.Id,
-				existingActor.Namespace,
-				aspects,
-			); err != nil {
-				return err
+			// A rewrite that changed nothing visible records nothing.
+			if aspects != 0 {
+				if err := changes.recordChange(
+					ResourceChangeKindActor,
+					existingActor.Id,
+					existingActor.Namespace,
+					aspects,
+				); err != nil {
+					return err
+				}
 			}
 		}
 

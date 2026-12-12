@@ -363,9 +363,11 @@ func (r *resourceChangeRecorder) updateOneAndRecord(
 	return true, r.recordChange(target.Kind, target.ResourceId, namespace, target.Aspects)
 }
 
-// setStateAndRecord sets column, a non-null state column such as "state" or
-// "health_state", on the one live row matching live, recording a state change
-// for target only when the value actually changed.
+// setStateAndRecord sets column, a state column such as "state",
+// "health_state" or a nullable setup-progress column, on the one live row
+// matching live, recording a state change for target only when the value
+// actually changed. The comparison is null-safe, so setting NULL over NULL is
+// not a change.
 // Setting the current state again still refreshes updated_at but records
 // nothing. It returns ErrNotFound when no row matches live, and ErrViolation
 // when more than one does. target's Aspects are ignored; it always records
@@ -392,7 +394,7 @@ func (s *service) setStateAndRecord(
 				Set("updated_at", now).
 				Set(column, state).
 				Where(live).
-				Where(sq.NotEq{column: state}),
+				Where(s.distinctFrom(column, state)),
 			target,
 		)
 		if err != nil {
