@@ -194,7 +194,11 @@ func (r *changeRelay) relayBatch(ctx context.Context) (int, error) {
 	merged := mergeResourceChanges(claim.Changes)
 	var errs []error
 	for _, m := range merged {
-		if err := r.registry.dispatch(ctx, m.change, strconv.FormatInt(m.highestId, 10)); err != nil {
+		if err := r.registry.dispatch(
+			ctx,
+			m.change,
+			strconv.FormatInt(m.highestId, 10), // dedupe key
+		); err != nil {
 			errs = append(errs, fmt.Errorf("dispatch %s %s: %w", m.change.Kind, m.change.ResourceId, err))
 		}
 	}
@@ -209,17 +213,20 @@ func (r *changeRelay) relayBatch(ctx context.Context) (int, error) {
 	if marked < int64(len(claim.Changes)) {
 		// The lease lapsed and another claim took some rows; that claim delivers
 		// them, and task ids deduplicate what this one already dispatched.
-		r.logger.Warn("resource change claim lapsed before it was marked",
+		r.logger.Warn(
+			"resource change claim lapsed before it was marked",
 			"claimed", len(claim.Changes),
 			"marked", marked,
 		)
 	}
 
-	r.logger.Info("relayed resource changes",
+	r.logger.Info(
+		"relayed resource changes",
 		"claimed", len(claim.Changes),
 		"merged", len(merged),
 		"marked", marked,
 	)
+
 	return len(claim.Changes), nil
 }
 
@@ -263,6 +270,7 @@ func mergeResourceChanges(rows []database.ResourceChange) []mergedResourceChange
 			m.change.ActorId = row.ActorId
 		}
 	}
+
 	return merged
 }
 
@@ -278,8 +286,10 @@ func (s *service) wakeResourceChangeRelay() {
 	}
 	go func() {
 		defer s.relayWakeInFlight.Store(false)
+
 		ctx, cancel := context.WithTimeout(context.Background(), relayWakeTimeout)
 		defer cancel()
+
 		if err := s.r.Publish(ctx, ResourceChangeWakeChannel, "").Err(); err != nil {
 			s.logger.Debug("failed to wake resource change relay", "error", err)
 		}
