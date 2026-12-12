@@ -324,7 +324,8 @@ func (s *service) CreateConnection(ctx context.Context, c *Connection) error {
 
 		// A new connection is created with its first effective labels, so
 		// label-based subscribers see it as a labels change too.
-		return changes.recordConnection(
+		return changes.recordChange(
+			ResourceChangeKindConnection,
 			cpy.Id,
 			cpy.Namespace,
 			ResourceChangeAspectCreated|ResourceChangeAspectLabels,
@@ -391,7 +392,12 @@ func (s *service) DeleteConnection(ctx context.Context, id apid.ID) error {
 				Set("updated_at", now).
 				Set("deleted_at", now).
 				Where(sq.Eq{"id": id, "deleted_at": nil}),
-			connectionChangeTarget(id, ResourceChangeAspectDeleted))
+			resourceChangeTarget{
+				Kind:       ResourceChangeKindConnection,
+				ResourceId: id,
+				Aspects:    ResourceChangeAspectDeleted,
+			},
+		)
 		if err != nil {
 			return fmt.Errorf("failed to soft delete connection: %w", err)
 		}
@@ -457,7 +463,12 @@ func (s *service) SetConnectionState(
 				Set("state", state).
 				Where(live).
 				Where(sq.NotEq{"state": state}),
-			connectionChangeTarget(id, ResourceChangeAspectState))
+			resourceChangeTarget{
+				Kind:       ResourceChangeKindConnection,
+				ResourceId: id,
+				Aspects:    ResourceChangeAspectState,
+			},
+		)
 		if err != nil {
 			return fmt.Errorf("failed to set connection state: %w", err)
 		}
@@ -754,7 +765,7 @@ func (s *service) UpdateConnectionForGenerationMigration(ctx context.Context, up
 
 		// Migration hooks and the new generation's labels can change the
 		// connection's effective labels; record only when they did.
-		if err := changes.recordConnectionLabels(existing.Id, existing.Namespace, existing.Labels, newLabels); err != nil {
+		if err := changes.recordLabelsChange(ResourceChangeKindConnection, existing.Id, existing.Namespace, existing.Labels, newLabels); err != nil {
 			return err
 		}
 
@@ -1108,7 +1119,7 @@ func (s *service) UpdateConnectionLabels(ctx context.Context, id apid.ID, labels
 			return err
 		}
 		// conn.Labels still holds the labels read before this write.
-		if err := changes.recordConnectionLabels(conn.Id, conn.Namespace, conn.Labels, merged); err != nil {
+		if err := changes.recordLabelsChange(ResourceChangeKindConnection, conn.Id, conn.Namespace, conn.Labels, merged); err != nil {
 			return err
 		}
 
@@ -1164,7 +1175,7 @@ func (s *service) PutConnectionLabels(ctx context.Context, id apid.ID, labels ma
 			return err
 		}
 		// conn.Labels still holds the labels read before this write.
-		if err := changes.recordConnectionLabels(conn.Id, conn.Namespace, conn.Labels, mergedLabels); err != nil {
+		if err := changes.recordLabelsChange(ResourceChangeKindConnection, conn.Id, conn.Namespace, conn.Labels, mergedLabels); err != nil {
 			return err
 		}
 
@@ -1365,7 +1376,8 @@ func (s *service) DeleteConnectionLabels(ctx context.Context, id apid.ID, keys [
 		}
 
 		// conn.Labels still holds the labels read before this write.
-		if err := changes.recordConnectionLabels(
+		if err := changes.recordLabelsChange(
+			ResourceChangeKindConnection,
 			conn.Id,
 			conn.Namespace,
 			conn.Labels,

@@ -88,6 +88,17 @@ func (f *connectionChangeFixture) drain(t *testing.T) []ResourceChangeRecord {
 	return records
 }
 
+// connectionRecord builds the change record a connection write is expected to
+// record.
+func connectionRecord(id apid.ID, namespace string, aspects ResourceChangeAspects) ResourceChangeRecord {
+	return ResourceChangeRecord{
+		Kind:       ResourceChangeKindConnection,
+		ResourceId: id,
+		Namespace:  namespace,
+		Aspects:    aspects,
+	}
+}
+
 // TestConnectionWritesRecordChanges checks each connection write method records
 // exactly its aspects, and that writes changing nothing watched record nothing.
 func TestConnectionWritesRecordChanges(t *testing.T) {
@@ -100,7 +111,7 @@ func TestConnectionWritesRecordChanges(t *testing.T) {
 		// A new connection is both created and given its first labels.
 		f.create(t, id, "root.team")
 		require.Equal(t, []ResourceChangeRecord{
-			newConnectionChange(id, "root.team", ResourceChangeAspectCreated|labels),
+			connectionRecord(id, "root.team", ResourceChangeAspectCreated|labels),
 		}, f.drain(t))
 	})
 
@@ -110,7 +121,7 @@ func TestConnectionWritesRecordChanges(t *testing.T) {
 		// Moving to a new state records a state change.
 		require.NoError(t, f.s.SetConnectionState(f.ctx, f.conn, ConnectionStateConfigured))
 		require.Equal(t, []ResourceChangeRecord{
-			newConnectionChange(f.conn, "root.team", ResourceChangeAspectState),
+			connectionRecord(f.conn, "root.team", ResourceChangeAspectState),
 		}, f.drain(t))
 
 		// Setting the same state again succeeds but records nothing.
@@ -125,7 +136,7 @@ func TestConnectionWritesRecordChanges(t *testing.T) {
 
 	t.Run("user label writes record only when effective labels differ", func(t *testing.T) {
 		f := newConnectionChangeFixture(t)
-		changed := []ResourceChangeRecord{newConnectionChange(f.conn, "root.team", labels)}
+		changed := []ResourceChangeRecord{connectionRecord(f.conn, "root.team", labels)}
 
 		// Replace, put and delete each record a labels change when they change
 		// a label.
@@ -158,7 +169,7 @@ func TestConnectionWritesRecordChanges(t *testing.T) {
 		_, err := f.s.UpdateConnectionName(f.ctx, f.conn, "renamed")
 		require.NoError(t, err)
 		require.Equal(t, []ResourceChangeRecord{
-			newConnectionChange(f.conn, "root.team", labels),
+			connectionRecord(f.conn, "root.team", labels),
 		}, f.drain(t))
 
 		// Renaming to the current name changes nothing.
@@ -192,7 +203,7 @@ func TestConnectionWritesRecordChanges(t *testing.T) {
 		// Migration hooks that change user labels change the effective labels.
 		migrate(map[string]string{"env": "migrated"})
 		require.Equal(t, []ResourceChangeRecord{
-			newConnectionChange(f.conn, "root.team", labels),
+			connectionRecord(f.conn, "root.team", labels),
 		}, f.drain(t))
 
 		// A migration that keeps the labels records nothing.
@@ -206,7 +217,7 @@ func TestConnectionWritesRecordChanges(t *testing.T) {
 		// Deleting a live connection records the deletion.
 		require.NoError(t, f.s.DeleteConnection(f.ctx, f.conn))
 		require.Equal(t, []ResourceChangeRecord{
-			newConnectionChange(f.conn, "root.team", ResourceChangeAspectDeleted),
+			connectionRecord(f.conn, "root.team", ResourceChangeAspectDeleted),
 		}, f.drain(t))
 
 		// Deleting it again still succeeds, as before, but records nothing.
@@ -234,8 +245,8 @@ func TestParentRelabelsRecordConnectionChanges(t *testing.T) {
 
 		// Both connections in root.team changed; the one in root.other did not.
 		require.ElementsMatch(t, []ResourceChangeRecord{
-			newConnectionChange(f.conn, "root.team", ResourceChangeAspectLabels),
-			newConnectionChange(f.peer, "root.team", ResourceChangeAspectLabels),
+			connectionRecord(f.conn, "root.team", ResourceChangeAspectLabels),
+			connectionRecord(f.peer, "root.team", ResourceChangeAspectLabels),
 		}, f.drain(t))
 
 		// Running the propagation again finds nothing to correct.
@@ -254,9 +265,9 @@ func TestParentRelabelsRecordConnectionChanges(t *testing.T) {
 
 		// Every connection on the connector changed, whatever its namespace.
 		require.ElementsMatch(t, []ResourceChangeRecord{
-			newConnectionChange(f.conn, "root.team", ResourceChangeAspectLabels),
-			newConnectionChange(f.peer, "root.team", ResourceChangeAspectLabels),
-			newConnectionChange(f.other, "root.other", ResourceChangeAspectLabels),
+			connectionRecord(f.conn, "root.team", ResourceChangeAspectLabels),
+			connectionRecord(f.peer, "root.team", ResourceChangeAspectLabels),
+			connectionRecord(f.other, "root.other", ResourceChangeAspectLabels),
 		}, f.drain(t))
 	})
 }
@@ -269,7 +280,7 @@ func TestRolledBackConnectionWriteRecordsNothing(t *testing.T) {
 
 	// A write records a change and then fails, rolling the transaction back.
 	err := f.s.transactionWithResourceChanges(f.ctx, func(tx *sql.Tx, changes *resourceChangeRecorder) error {
-		if err := changes.recordConnection(f.conn, "root.team", ResourceChangeAspectState); err != nil {
+		if err := changes.recordChange(ResourceChangeKindConnection, f.conn, "root.team", ResourceChangeAspectState); err != nil {
 			return err
 		}
 		return errAbort
@@ -292,7 +303,7 @@ func TestUpdateOneAndRecordRejectsMultipleRows(t *testing.T) {
 			f.s.sq.Update(ConnectionsTable).
 				Set("state", ConnectionStateConfigured).
 				Where(sq.Eq{"namespace": "root.team"}),
-			connectionChangeTarget(f.conn, ResourceChangeAspectState))
+			resourceChangeTarget{Kind: ResourceChangeKindConnection, ResourceId: f.conn, Aspects: ResourceChangeAspectState})
 		return err
 	})
 	require.ErrorIs(t, err, ErrViolation)

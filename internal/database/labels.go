@@ -446,17 +446,7 @@ func (s *service) updateResourceNameAndSelfLabels(
 
 		// The name is carried in an implicit label, so a real rename changes the
 		// effective labels; renaming to the current name changes nothing.
-		if changeKind == ResourceChangeKindUntracked ||
-			labelsEqual(previous, labels) {
-			return nil
-		}
-
-		return changes.Record(ResourceChangeRecord{
-			Kind:       changeKind,
-			ResourceId: id,
-			Namespace:  namespacePath,
-			Aspects:    ResourceChangeAspectLabels,
-		})
+		return changes.recordLabelsChange(changeKind, id, namespacePath, previous, labels)
 	})
 }
 

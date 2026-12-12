@@ -360,7 +360,7 @@ func (s *service) recomputeConnectionLabelsTx(ctx context.Context, id apid.ID) (
 		}
 		// A corrected row is how namespace and connector relabels, and the
 		// daily reconciler, change a connection's effective labels.
-		return changes.recordConnection(conn.Id, conn.Namespace, ResourceChangeAspectLabels)
+		return changes.recordChange(ResourceChangeKindConnection, conn.Id, conn.Namespace, ResourceChangeAspectLabels)
 	})
 	return corrected, err
 }

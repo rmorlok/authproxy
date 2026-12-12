@@ -264,8 +264,9 @@ type resourceChangeTarget struct {
 	ResourceId apid.ID
 
 	// NamespaceColumn is the column the write returns as the change's
-	// namespace: "namespace" for most tables, and "path" for the namespaces
-	// table, whose changes carry the namespace's own path.
+	// namespace. Empty means "namespace", which most tables use. The
+	// namespaces table sets "path", since a namespace's change carries its own
+	// path.
 	NamespaceColumn string
 
 	// Aspects says what the write changes.
@@ -295,7 +296,7 @@ func (r *resourceChangeRecorder) updateOneAndRecord(
 	target resourceChangeTarget,
 ) (bool, error) {
 	rows, err := update.
-		Suffix("RETURNING " + target.NamespaceColumn).
+		Suffix("RETURNING " + target.namespaceColumn()).
 		RunWith(r.tx).
 		QueryContext(r.ctx)
 	if err != nil {
@@ -327,12 +328,55 @@ func (r *resourceChangeRecorder) updateOneAndRecord(
 		return false, err
 	}
 
-	return true, r.Record(ResourceChangeRecord{
-		Kind:       target.Kind,
-		ResourceId: target.ResourceId,
+	return true, r.recordChange(target.Kind, target.ResourceId, namespace, target.Aspects)
+}
+
+// namespaceColumn returns the column holding the target's namespace,
+// defaulting to "namespace".
+func (t resourceChangeTarget) namespaceColumn() string {
+	if t.NamespaceColumn == "" {
+		return "namespace"
+	}
+	return t.NamespaceColumn
+}
+
+// recordChange records aspects for one resource in the recorder's transaction.
+// It records nothing for ResourceChangeKindUntracked, so shared write helpers
+// can call it for every resource and only tracked kinds reach the outbox.
+func (r *resourceChangeRecorder) recordChange(
+	kind ResourceChangeKind,
+	id apid.ID,
+	namespace string,
+	aspects ResourceChangeAspects,
+) error {
+	if kind == ResourceChangeKindUntracked {
+		return nil
+	}
+
+	return r.Record(ResourceChangeRecord{
+		Kind:       kind,
+		ResourceId: id,
 		Namespace:  namespace,
-		Aspects:    target.Aspects,
+		Aspects:    aspects,
 	})
+}
+
+// recordLabelsChange records a labels change for one resource only when its
+// effective labels differ between before and after. Effective labels include
+// the carried-forward and implicit apxy/ labels, because subscribers such as
+// ToolSet selectors can match on them. A write that leaves the labels as they
+// were, or a resource of an untracked kind, records nothing.
+func (r *resourceChangeRecorder) recordLabelsChange(
+	kind ResourceChangeKind,
+	id apid.ID,
+	namespace string,
+	before, after Labels,
+) error {
+	if labelsEqual(before, after) {
+		return nil
+	}
+
+	return r.recordChange(kind, id, namespace, ResourceChangeAspectLabels)
 }
 
 // transactionWithResourceChanges runs fn through transaction, handing it a
