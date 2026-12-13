@@ -190,12 +190,26 @@ func TestToolSetChangeSubscriber(t *testing.T) {
 	// ToolSet creation, definition and state can change membership; its own
 	// labels, annotations and deletion cannot.
 	toolSetChange := func(aspects ChangeAspects) ResourceChange {
-		return ResourceChange{Kind: ResourceKindToolSet, ResourceId: id, Namespace: "root.team_a", Aspects: aspects}
+		return ResourceChange{
+			Kind:       ResourceKindToolSet,
+			ResourceId: id,
+			Namespace:  "root.team_a",
+			Aspects:    aspects,
+		}
 	}
-	for _, aspects := range []ChangeAspects{AspectCreated | AspectLabels, AspectSpec, AspectState, AspectSpec | AspectLabels} {
+	for _, aspects := range []ChangeAspects{
+		AspectCreated | AspectLabels,
+		AspectSpec,
+		AspectState,
+		AspectSpec | AspectLabels,
+	} {
 		require.True(t, sub.Interested(toolSetChange(aspects)), "aspects %d", aspects)
 	}
-	for _, aspects := range []ChangeAspects{AspectLabels, AspectAnnotations, AspectDeleted} {
+	for _, aspects := range []ChangeAspects{
+		AspectLabels,
+		AspectAnnotations,
+		AspectDeleted,
+	} {
 		require.False(t, sub.Interested(toolSetChange(aspects)), "aspects %d", aspects)
 	}
 
