@@ -18,8 +18,11 @@ func pendingToolSetValidationForTest(t *testing.T) (*toolSetInventoryFixture, To
 	storeToolSetValidationConnector(t, f, connector)
 	f.request.ExpectedConnector = &connector
 	return f, ToolSetBindingValidationAttempt{
-		BindingID: f.binding.Id, ExpectedEpoch: f.binding.Epoch, ExpectedSelectorRevision: f.toolSet.SelectorRevision,
-		Generation: f.request.Generation, Connector: connector,
+		BindingID:                f.binding.Id,
+		ExpectedEpoch:            f.binding.Epoch,
+		ExpectedSelectorRevision: f.toolSet.SelectorRevision,
+		Generation:               f.request.Generation,
+		Connector:                connector,
 	}
 }
 
@@ -28,8 +31,11 @@ func pendingToolSetValidationForTest(t *testing.T) (*toolSetInventoryFixture, To
 func storeToolSetValidationConnector(t *testing.T, f *toolSetInventoryFixture, connector ConnectorGenerationId) {
 	t.Helper()
 	require.NoError(t, f.db.UpsertConnectorGeneration(f.ctx, &ConnectorWithDefinition{
-		Id: connector.Id, Namespace: f.connection.Namespace, Generation: connector.Generation,
-		State: ConnectorGenerationStateDraft, EncryptedDefinition: f.request.Tools[0].EncryptedDefinition,
+		Id:                  connector.Id,
+		Namespace:           f.connection.Namespace,
+		Generation:          connector.Generation,
+		State:               ConnectorGenerationStateDraft,
+		EncryptedDefinition: f.request.Tools[0].EncryptedDefinition,
 	}))
 }
 
@@ -70,8 +76,10 @@ func TestToolSetBindingValidationFailureLifecycle(t *testing.T) {
 	secondAt := firstAt.Add(time.Hour)
 	secondCtx := apctx.WithFixedClock(f.ctx, secondAt)
 	listBinding := func() ToolSetBindingListing {
-		page := f.db.ListToolSetBindingsBuilder().ForConnectionId(f.connection.Id).
-			ForToolSetNamespaceMatchers([]string{f.toolSet.Namespace}).FetchPage(f.ctx)
+		page := f.db.ListToolSetBindingsBuilder().
+			ForConnectionId(f.connection.Id).
+			ForToolSetNamespaceMatchers([]string{f.toolSet.Namespace}).
+			FetchPage(f.ctx)
 		require.NoError(t, page.Error)
 		require.Len(t, page.Results, 1)
 		return page.Results[0]
@@ -143,8 +151,10 @@ func TestToolSetBindingListingWithoutPrimary(t *testing.T) {
 	require.NoError(t, err)
 
 	// The pending assignment is visible and the primary is absent.
-	page := db.ListToolSetBindingsBuilder().ForToolSetId(toolSet.Id).
-		ForToolSetNamespaceMatchers([]string{toolSet.Namespace}).FetchPage(ctx)
+	page := db.ListToolSetBindingsBuilder().
+		ForToolSetId(toolSet.Id).
+		ForToolSetNamespaceMatchers([]string{toolSet.Namespace}).
+		FetchPage(ctx)
 	require.NoError(t, page.Error)
 	require.Len(t, page.Results, 1)
 	require.Equal(t, binding.Id, page.Results[0].Id)

@@ -176,14 +176,23 @@ func (l *listToolSetBindingsFilters) FetchPage(ctx context.Context) pagination.P
 	}
 
 	var binding ToolSetBinding
-	columns := append(util.PrependStringToAll("b.", binding.cols()),
-		"c.namespace", "t.namespace", "t.name", "t.selector_revision", "g.generation",
-		"c.state", "c.connector_id", "c.connector_generation",
+	columns := append(
+		util.PrependStringToAll("b.", binding.cols()),
+		"c.namespace",
+		"t.namespace",
+		"t.name",
+		"t.selector_revision",
+		"g.generation",
+		"c.state",
+		"c.connector_id",
+		"c.connector_generation",
 	)
+
 	// A ToolSet has at most one live primary. Keep the release state literal
 	// so the join can use that partial unique index on both providers.
 	primaryJoin := ToolSetGenerationsTable + " g ON g.tool_set_id = t.id AND g.deleted_at IS NULL AND g.state = '" +
 		string(toolsetschema.ToolSetReleaseStatePrimary) + "'"
+
 	q := l.s.sq.
 		Select(columns...).
 		From(ToolSetBindingsTable + " b").
@@ -213,10 +222,16 @@ func (l *listToolSetBindingsFilters) FetchPage(ctx context.Context) pagination.P
 	items := []ToolSetBindingListing{}
 	for rows.Next() {
 		var item ToolSetBindingListing
-		destinations := append(item.fields(),
-			&item.ConnectionNamespace, &item.ToolSetNamespace, &item.ToolSetName,
-			&item.CurrentSelectorRevision, &item.CurrentPrimaryGeneration, &item.ConnectionState,
-			&item.ConnectionConnector.Id, &item.ConnectionConnector.Generation,
+		destinations := append(
+			item.fields(),
+			&item.ConnectionNamespace,
+			&item.ToolSetNamespace,
+			&item.ToolSetName,
+			&item.CurrentSelectorRevision,
+			&item.CurrentPrimaryGeneration,
+			&item.ConnectionState,
+			&item.ConnectionConnector.Id,
+			&item.ConnectionConnector.Generation,
 		)
 		if err := rows.Scan(destinations...); err != nil {
 			return pagination.PageResult[ToolSetBindingListing]{Error: err}
