@@ -64,7 +64,7 @@ These lists accept `orderBy=<field> [asc|desc]`, like other resource lists.
 `ConnectionToolSetBindingList` is returned by `GET /connections/{id}/toolsets`.
 Each item identifies one assignment by its connection and logical ToolSet
 references. `status.appliedGeneration` is absent until an inventory is installed,
-and the `Installed` condition is `False` with reason `InventoryPending` until then.
+and the `Installed` condition is `False` until then.
 The route does not report `Ready` or MCP catalog status yet, so those are omitted.
 Bindings page by ToolSet ID with a keyset cursor and have no `orderBy` option.
 
@@ -194,9 +194,10 @@ a replacement leaves the current inventory active until the new one commits.
 Poll the migration's task for its result.
 
 Before installation, `appliedGeneration` is absent and `Installed` reports
-`False` with reason `InventoryPending`. Condition types are extensible and
-unique within the binding. The schema also defines `Ready` for future execution
-readiness checks.
+`False`. Its reason is `InventoryPending`, or `TemplateValidationFailed` when
+the stored failure is still current. For a failed validation, `observedGeneration`
+is the attempted ToolSet release. Condition types are extensible and unique within
+the binding. The schema also defines `Ready` for future execution readiness checks.
 
 `metadata.namespace` is the connection namespace. If a reference includes a
 namespace, the connection reference must match it and the ToolSet reference must

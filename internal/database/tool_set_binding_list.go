@@ -9,6 +9,7 @@ import (
 	"github.com/rmorlok/authproxy/internal/apid"
 	"github.com/rmorlok/authproxy/internal/schema/common"
 	"github.com/rmorlok/authproxy/internal/schema/resources/namespace"
+	toolsetschema "github.com/rmorlok/authproxy/internal/schema/resources/toolsets"
 	"github.com/rmorlok/authproxy/internal/util"
 	"github.com/rmorlok/authproxy/internal/util/pagination"
 )
@@ -16,14 +17,23 @@ import (
 // MaxToolSetBindingListLimit bounds one page of ToolSet bindings.
 const MaxToolSetBindingListLimit = 100
 
-// ToolSetBindingListing is one live assignment with the parent identity a
-// management projection needs. The namespaces are read with the binding, so a
-// caller can authorize both parents without loading either one.
+// ToolSetBindingListing is one live assignment with the parent identity and
+// validation context a management projection needs. Both parents are read in
+// the binding query so authorization and validation use the same snapshot.
 type ToolSetBindingListing struct {
 	ToolSetBinding
 	ConnectionNamespace string
 	ToolSetNamespace    string
 	ToolSetName         common.ResourceName
+
+	// CurrentSelectorRevision is the parent ToolSet's current membership revision.
+	CurrentSelectorRevision uint64
+	// CurrentPrimaryGeneration is nil when the ToolSet has no live primary.
+	CurrentPrimaryGeneration *uint64
+	// ConnectionState is the parent connection's current lifecycle state.
+	ConnectionState ConnectionState
+	// ConnectionConnector identifies the connector version the connection uses.
+	ConnectionConnector ConnectorGenerationId
 }
 
 // ListToolSetBindingsExecutor runs a binding listing one page at a time or across
@@ -166,12 +176,20 @@ func (l *listToolSetBindingsFilters) FetchPage(ctx context.Context) pagination.P
 	}
 
 	var binding ToolSetBinding
-	columns := append(util.PrependStringToAll("b.", binding.cols()), "c.namespace", "t.namespace", "t.name")
+	columns := append(util.PrependStringToAll("b.", binding.cols()),
+		"c.namespace", "t.namespace", "t.name", "t.selector_revision", "g.generation",
+		"c.state", "c.connector_id", "c.connector_generation",
+	)
+	// A ToolSet has at most one live primary. Keep the release state literal
+	// so the join can use that partial unique index on both providers.
+	primaryJoin := ToolSetGenerationsTable + " g ON g.tool_set_id = t.id AND g.deleted_at IS NULL AND g.state = '" +
+		string(toolsetschema.ToolSetReleaseStatePrimary) + "'"
 	q := l.s.sq.
 		Select(columns...).
 		From(ToolSetBindingsTable + " b").
 		Join(ToolSetsTable + " t ON t.id = b.tool_set_id").
 		Join(ConnectionsTable + " c ON c.id = b.connection_id").
+		LeftJoin(primaryJoin).
 		Where(sq.Eq{
 			"b.deleted_at": nil,
 			"t.deleted_at": nil,
@@ -195,7 +213,11 @@ func (l *listToolSetBindingsFilters) FetchPage(ctx context.Context) pagination.P
 	items := []ToolSetBindingListing{}
 	for rows.Next() {
 		var item ToolSetBindingListing
-		destinations := append(item.fields(), &item.ConnectionNamespace, &item.ToolSetNamespace, &item.ToolSetName)
+		destinations := append(item.fields(),
+			&item.ConnectionNamespace, &item.ToolSetNamespace, &item.ToolSetName,
+			&item.CurrentSelectorRevision, &item.CurrentPrimaryGeneration, &item.ConnectionState,
+			&item.ConnectionConnector.Id, &item.ConnectionConnector.Generation,
+		)
 		if err := rows.Scan(destinations...); err != nil {
 			return pagination.PageResult[ToolSetBindingListing]{Error: err}
 		}

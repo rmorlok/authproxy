@@ -34,10 +34,8 @@ func (b *connectionToolSetBinding) GetToolSetNamespace() string {
 	return b.row.ToolSetNamespace
 }
 
-// GetResource projects the assignment without its internal binding ID, epoch, or
-// inventory revision. Installed is the only stored observation so far: Ready needs
-// a live connection check, and MCP catalog status has no storage until the MCP
-// importer lands, so both are omitted rather than guessed.
+// GetResource projects the assignment's installation status. A failed
+// validation is shown only while its inputs match the listing's snapshot.
 func (b *connectionToolSetBinding) GetResource() *schemaapi.ConnectionToolSetBinding {
 	resource := schemaapi.NewConnectionToolSetBinding(
 		b.row.ConnectionNamespace,
@@ -68,10 +66,31 @@ func (b *connectionToolSetBinding) GetResource() *schemaapi.ConnectionToolSetBin
 		installed.Status = meta.ConditionTrue
 		installed.ObservedGeneration = generation
 		installed.Reason = schemaapi.ToolSetBindingReasonInventoryInstalled
+	} else if failure := b.currentValidationFailure(); failure != nil {
+		installed.Reason = schemaapi.ToolSetBindingReasonTemplateValidationFailed
+		installed.ObservedGeneration = failure.Generation
+		installed.Message = "A ToolSet template failed validation for this connection."
 	}
 	resource.Status.Conditions = []meta.Condition{installed}
 
 	return resource
+}
+
+// currentValidationFailure returns a stored failure only for the current
+// primary, selector revision and connector generation of a configured
+// connection. Other pending bindings report generic InventoryPending.
+func (b *connectionToolSetBinding) currentValidationFailure() *database.ToolSetBindingValidationFailure {
+	failure := b.row.PendingValidationFailure
+	if failure == nil || b.row.CurrentPrimaryGeneration == nil || b.row.ConnectionState != database.ConnectionStateConfigured {
+		return nil
+	}
+	if failure.Generation != *b.row.CurrentPrimaryGeneration ||
+		failure.SelectorRevision != b.row.CurrentSelectorRevision ||
+		failure.ConnectorID != b.row.ConnectionConnector.Id ||
+		failure.ConnectorGeneration != b.row.ConnectionConnector.Generation {
+		return nil
+	}
+	return failure
 }
 
 // listConnectionToolSetBindingsWrapper adapts a database binding listing to

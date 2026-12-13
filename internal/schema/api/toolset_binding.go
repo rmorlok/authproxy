@@ -24,6 +24,11 @@ const (
 // assignment exists, but no complete generated inventory has been activated.
 const ToolSetBindingReasonInventoryPending = "InventoryPending"
 
+// ToolSetBindingReasonTemplateValidationFailed explains a false Installed
+// condition after the current primary's template failed validation for this
+// connection. ObservedGeneration identifies the failed ToolSet release.
+const ToolSetBindingReasonTemplateValidationFailed = "TemplateValidationFailed"
+
 // ToolSetBindingReasonInventoryInstalled explains a true Installed condition.
 const ToolSetBindingReasonInventoryInstalled = "InventoryInstalled"
 
