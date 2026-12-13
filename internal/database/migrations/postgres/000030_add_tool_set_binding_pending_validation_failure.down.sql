@@ -1,0 +1,1 @@
+alter table tool_set_bindings drop column pending_validation_failure;

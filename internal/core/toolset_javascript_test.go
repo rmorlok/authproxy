@@ -91,6 +91,10 @@ func TestToolSetJavaScriptReconciliation(t *testing.T) {
 	require.Nil(t, pending.AppliedGeneration)
 	require.Zero(t, pending.InventoryRevision)
 	require.Empty(t, r.generatedTools(t, pending))
+	require.NotNil(t, pending.PendingValidationFailure)
+	require.EqualValues(t, 1, pending.PendingValidationFailure.Generation)
+	require.Equal(t, bad.ConnectorId, pending.PendingValidationFailure.ConnectorID)
+	require.Equal(t, bad.ConnectorGeneration, pending.PendingValidationFailure.ConnectorGeneration)
 
 	// A connector migration supplies compatible helpers; its follow-up queues a fresh pass.
 	toolSetJavascriptConnector(t, r, bad, 2, `function selected() { return "supported"; }`)
@@ -109,6 +113,7 @@ func TestToolSetJavaScriptReconciliation(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, pending.Id, retried.Id)
 	require.Equal(t, uint64(1), *retried.AppliedGeneration)
+	require.Nil(t, retried.PendingValidationFailure)
 	require.Len(t, r.generatedTools(t, retried), 2)
 	unchanged, err := r.db.GetToolSetBindingForConnection(r.ctx, id, good.Id)
 	require.NoError(t, err)
@@ -274,6 +279,12 @@ func TestToolSetJavaScriptReconciliationRetriesDependencies(t *testing.T) {
 				require.NoError(t, err)
 				require.Nil(t, pending.AppliedGeneration)
 				require.Empty(t, r.generatedTools(t, pending))
+				// Only authored incompatibility becomes a stored validation failure.
+				if connection.Id == bad.Id {
+					require.NotNil(t, pending.PendingValidationFailure)
+				} else {
+					require.Nil(t, pending.PendingValidationFailure)
+				}
 			}
 
 			// Once storage recovers, the retry installs the delayed binding and completes.

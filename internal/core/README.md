@@ -63,10 +63,12 @@ bindings keep their generation when a new primary is published.
 
 Connector-generation migration schedules a fresh pass for pending bindings in a
 separate retryable workflow activity. Repairing the connector's helpers can then
-install those bindings without editing the ToolSet. The API currently reports
-`InventoryPending`; the specific validation failure is logged with the ToolSet,
-binding, and connection IDs. Persisted diagnostics and periodic repair are
-tracked in #953.
+install those bindings without editing the ToolSet. A daily reconciliation sweep
+also retries pending installations. While a binding is pending, storage records
+which ToolSet and connector generations failed validation and when the failure
+was first recorded. Successful installation clears that record. The API
+currently reports `InventoryPending`. Exposing the stored reason is tracked in
+#953.
 
 The prepared inventory captures the connector ID and generation used for
 validation. Storage locks and rechecks these before commit, so migration makes
