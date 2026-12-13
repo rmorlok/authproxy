@@ -112,7 +112,7 @@ func (s *service) RecordToolSetBindingValidationFailure(
 		if err != nil {
 			return fmt.Errorf("failed to record toolset binding validation failure: %w", err)
 		}
-		
+
 		return nil
 	})
 }

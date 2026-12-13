@@ -91,7 +91,13 @@ type ToolSetInventoryInstall struct {
 func (p ToolSetInventoryInstall) prepare(
 	ctx context.Context,
 ) ([]Tool, []*ToolRevision, error) {
-	if err := validateToolSetInventoryCapture(p.BindingId, p.ExpectedEpoch, p.ExpectedSelectorRevision, p.Generation, p.ExpectedConnector); err != nil {
+	if err := validateToolSetInventoryCapture(
+		p.BindingId,
+		p.ExpectedEpoch,
+		p.ExpectedSelectorRevision,
+		p.Generation,
+		p.ExpectedConnector,
+	); err != nil {
 		return nil, nil, err
 	}
 
