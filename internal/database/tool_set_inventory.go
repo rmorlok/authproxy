@@ -406,7 +406,13 @@ func (s *service) commitExplicitToolSetInventory(
 		return nil, ErrToolSetBindingInventoryConflict
 	}
 
-	if err := s.checkToolSetInventoryGeneration(ctx, tx, binding.ToolSetId, params.Generation, expectedGeneration != 0); err != nil {
+	if err := s.checkToolSetInventoryGeneration(
+		ctx,
+		tx,
+		binding.ToolSetId,
+		params.Generation,
+		expectedGeneration != 0, // allowActive
+	); err != nil {
 		return nil, err
 	}
 
