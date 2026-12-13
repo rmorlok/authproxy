@@ -150,7 +150,13 @@ func (s *service) UpdateToolSet(
 	if desired.Metadata.Name != logical.Name ||
 		!maps.Equal(currentUserLabels, desiredUserLabels) ||
 		!maps.Equal(map[string]string(logical.Annotations), desired.Metadata.Annotations) {
-		if logical, err = s.db.UpdateToolSetMetadata(ctx, id, desired.Metadata.Name, desiredUserLabels, desired.Metadata.Annotations); err != nil {
+		if logical, err = s.db.UpdateToolSetMetadata(
+			ctx,
+			id,
+			desired.Metadata.Name,
+			desiredUserLabels,
+			desired.Metadata.Annotations,
+		); err != nil {
 			return nil, mapToolSetDatabaseError(err)
 		}
 	}
@@ -161,12 +167,20 @@ func (s *service) UpdateToolSet(
 	}
 
 	if patch.Spec.HasConnectionSelector() {
-		selector := defaultToolSetSelector(*desired.Spec.ConnectionSelector, logical.Namespace)
+		selector := defaultToolSetSelector(
+			*desired.Spec.ConnectionSelector,
+			logical.Namespace,
+		)
 
 		// Identical selectors are skipped so a repeated apply does not advance the
 		// selector revision and restart membership work.
 		if !reflect.DeepEqual(selector, logical.ConnectionSelector) {
-			if logical, err = s.db.UpdateToolSetConnectionSelector(ctx, id, logical.SelectorRevision, selector); err != nil {
+			if logical, err = s.db.UpdateToolSetConnectionSelector(
+				ctx,
+				id,
+				logical.SelectorRevision,
+				selector,
+			); err != nil {
 				return nil, mapToolSetDatabaseError(err)
 			}
 			// The release step's view carries the logical record it read, so show
@@ -201,7 +215,11 @@ func (s *service) applyToolSetRelease(
 		return s.defaultToolSetView(ctx, logical)
 	}
 
-	draft, err := s.db.GetToolSetGenerationByState(ctx, logical.Id, toolsetschema.ToolSetReleaseStateDraft)
+	draft, err := s.db.GetToolSetGenerationByState(
+		ctx,
+		logical.Id,
+		toolsetschema.ToolSetReleaseStateDraft,
+	)
 	if errors.Is(err, database.ErrNotFound) {
 		// There is no draft to edit, so the new draft starts from the newest
 		// generation's definition unless the patch replaces it.
@@ -231,11 +249,20 @@ func (s *service) applyToolSetRelease(
 	if err != nil {
 		return nil, err
 	}
+
 	draftDesired, err := generationPatch(patch).ApplyTo(draftView.GetResource(), nil)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrInvalidArgument, err)
 	}
-	return s.writeToolSetDraft(ctx, logical, draft, &draftDesired.Spec.Definition, hasDefinition, draftDesired.Spec.Release.DesiredState)
+
+	return s.writeToolSetDraft(
+		ctx,
+		logical,
+		draft,
+		&draftDesired.Spec.Definition,
+		hasDefinition,
+		draftDesired.Spec.Release.DesiredState,
+	)
 }
 
 // CreateToolSetGeneration creates a draft from the newest generation, applying
