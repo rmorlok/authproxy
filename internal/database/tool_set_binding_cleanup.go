@@ -62,6 +62,7 @@ func (s *service) ListToolSetBindingsWithDeletedParent(
 	if !after.IsNil() {
 		query = query.Where(sq.Gt{"b.id": after})
 	}
+
 	rows, err := query.RunWith(s.db).QueryContext(ctx)
 	if err != nil {
 		return nil, err
@@ -79,5 +80,6 @@ func (s *service) ListToolSetBindingsWithDeletedParent(
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
+	
 	return page, nil
 }
