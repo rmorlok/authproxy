@@ -66,6 +66,9 @@ func (b *connectionToolSetBinding) GetResource() *schemaapi.ConnectionToolSetBin
 		installed.Status = meta.ConditionTrue
 		installed.ObservedGeneration = generation
 		installed.Reason = schemaapi.ToolSetBindingReasonInventoryInstalled
+	} else if b.row.ConnectionState != database.ConnectionStateConfigured {
+		installed.Reason = schemaapi.ToolSetBindingReasonConnectionNotReady
+		installed.Message = "The connection must be configured before the ToolSet inventory can be installed."
 	} else if failure := b.currentValidationFailure(); failure != nil {
 		installed.Reason = schemaapi.ToolSetBindingReasonTemplateValidationFailed
 		installed.ObservedGeneration = failure.Generation
@@ -76,12 +79,12 @@ func (b *connectionToolSetBinding) GetResource() *schemaapi.ConnectionToolSetBin
 	return resource
 }
 
-// currentValidationFailure returns a stored failure only for the current
-// primary, selector revision and connector generation of a configured
-// connection. Other pending bindings report generic InventoryPending.
+// currentValidationFailure checks the recorded validation inputs against the
+// current primary, selector revision, and connector generation. The caller
+// projects it for a configured connection awaiting its first installation.
 func (b *connectionToolSetBinding) currentValidationFailure() *database.ToolSetBindingValidationFailure {
 	failure := b.row.PendingValidationFailure
-	if failure == nil || b.row.CurrentPrimaryGeneration == nil || b.row.ConnectionState != database.ConnectionStateConfigured {
+	if failure == nil || b.row.CurrentPrimaryGeneration == nil {
 		return nil
 	}
 	if failure.Generation != *b.row.CurrentPrimaryGeneration ||

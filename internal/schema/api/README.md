@@ -194,10 +194,12 @@ a replacement leaves the current inventory active until the new one commits.
 Poll the migration's task for its result.
 
 Before installation, `appliedGeneration` is absent and `Installed` reports
-`False`. Its reason is `InventoryPending`, or `TemplateValidationFailed` when
-the stored failure is still current. For a failed validation, `observedGeneration`
-is the attempted ToolSet release. Condition types are extensible and unique within
-the binding. The schema also defines `Ready` for future execution readiness checks.
+`False`. A connection that still needs to reach the configured state reports
+`ConnectionNotReady`. A configured connection reports `TemplateValidationFailed`
+when the stored failure is still current and `InventoryPending` otherwise. For a
+failed validation, `observedGeneration` is the attempted ToolSet release. Condition
+types are extensible and unique within the binding. The schema also defines `Ready`
+for future execution readiness checks.
 
 `metadata.namespace` is the connection namespace. If a reference includes a
 namespace, the connection reference must match it and the ToolSet reference must

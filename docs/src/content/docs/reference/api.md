@@ -274,15 +274,17 @@ Inspect `status.conditions` on a binding for the `Installed` condition.
 
 | `status` | `reason` | Meaning |
 | --- | --- | --- |
-| `False` | `InventoryPending` | The binding is waiting for its first inventory. |
+| `False` | `InventoryPending` | The connection is configured and the binding is waiting for its first inventory. |
+| `False` | `ConnectionNotReady` | First installation requires a configured connection. Read the connection's state to check whether it needs setup, re-enabling, or reconnection. |
 | `False` | `TemplateValidationFailed` | A template in the current ToolSet primary failed validation for this connection. `observedGeneration` identifies the failed release. |
 | `True` | `InventoryInstalled` | The binding has an inventory at `status.appliedGeneration`. |
 
 A failure applies to the current selector revision and connector generation of
-a configured connection. When those inputs or the primary change, the pending
-binding returns to `InventoryPending` until validation records a failure for the
-new inputs or installation succeeds. The message describes the failure without
-including source code, configuration values, or exception text.
+a configured connection. While the connection is configured, a change to those
+inputs or to the primary returns the binding to `InventoryPending` until a new
+failure is recorded or installation succeeds. Validation failures use a fixed
+message. For installed bindings, `Installed` describes the inventory that is
+already present independently of the connection's current state.
 
 ## Actor resource shape
 

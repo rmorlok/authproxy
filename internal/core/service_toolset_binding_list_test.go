@@ -25,6 +25,7 @@ func TestConnectionToolSetBindingResource(t *testing.T) {
 			UpdatedAt:    updatedAt,
 		},
 		ConnectionNamespace: "root.acme.team",
+		ConnectionState:     database.ConnectionStateConfigured,
 		ToolSetNamespace:    "root.acme",
 		ToolSetName:         common.ResourceName("calendar-tools"),
 	}
@@ -48,6 +49,8 @@ func TestConnectionToolSetBindingResource(t *testing.T) {
 		installed := row
 		installed.AppliedGeneration = &generation
 		installed.InventoryRevision = 2
+		// Installation status describes the retained inventory even while the connection is disabled.
+		installed.ConnectionState = database.ConnectionStateDisabled
 
 		resource := (&connectionToolSetBinding{row: installed}).GetResource()
 		require.NoError(t, resource.Validate(nil))
@@ -118,7 +121,6 @@ func TestConnectionToolSetBindingValidationReason(t *testing.T) {
 		{"selector update", func(row *database.ToolSetBindingListing) { row.CurrentSelectorRevision++ }},
 		{"connector switch", func(row *database.ToolSetBindingListing) { row.ConnectionConnector.Id = apid.New(apid.PrefixConnector) }},
 		{"connector generation migration", func(row *database.ToolSetBindingListing) { row.ConnectionConnector.Generation++ }},
-		{"connection no longer configured", func(row *database.ToolSetBindingListing) { row.ConnectionState = database.ConnectionStateSetup }},
 	} {
 		t.Run(change.name, func(t *testing.T) {
 			// An observation for different inputs no longer explains the pending binding.
@@ -127,6 +129,24 @@ func TestConnectionToolSetBindingValidationReason(t *testing.T) {
 			resource := (&connectionToolSetBinding{row: stale}).GetResource()
 			require.Nil(t, resource.Status.AppliedGeneration)
 			require.Equal(t, []meta.Condition{base}, resource.Status.Conditions)
+		})
+	}
+
+	for _, state := range []database.ConnectionState{
+		database.ConnectionStateSetup, database.ConnectionStateDisabled,
+		database.ConnectionStateDisconnecting, database.ConnectionStateDisconnected,
+	} {
+		t.Run(string(state), func(t *testing.T) {
+			// Connection readiness takes precedence over a recorded validation failure.
+			unready := row
+			unready.ConnectionState = state
+			resource := (&connectionToolSetBinding{row: unready}).GetResource()
+			require.NoError(t, resource.Validate(nil))
+			require.Nil(t, resource.Status.AppliedGeneration)
+			want := base
+			want.Reason = schemaapi.ToolSetBindingReasonConnectionNotReady
+			want.Message = "The connection must be configured before the ToolSet inventory can be installed."
+			require.Equal(t, []meta.Condition{want}, resource.Status.Conditions)
 		})
 	}
 }

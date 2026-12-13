@@ -145,8 +145,29 @@ func TestConnectionToolSetBindings(t *testing.T) {
 		}
 		require.Empty(t, decodeBindingList(t, s.do(t, http.MethodGet, path, nil, connectionGet(calendar.Namespace))).Items)
 
+		// While the connection needs setup, readiness takes precedence over the stored failure.
+		readinessCtx := apctx.WithFixedClock(ctx, observedAt.Add(time.Hour))
+		require.NoError(t, s.Db.SetConnectionState(readinessCtx, calendar.Id, database.ConnectionStateSetup))
+		w = s.do(t, http.MethodGet, path, nil, permissions)
+		list = decodeBindingList(t, w)
+		require.Len(t, list.Items, 1)
+		status = list.Items[0].Status
+		require.NotNil(t, status)
+		require.Nil(t, status.AppliedGeneration)
+		require.Len(t, status.Conditions, 1)
+		blocked := status.Conditions[0]
+		require.Equal(t, schemaapi.ToolSetBindingConditionInstalled, blocked.Type)
+		require.Equal(t, meta.ConditionFalse, blocked.Status)
+		require.Zero(t, blocked.ObservedGeneration)
+		require.Equal(t, schemaapi.ToolSetBindingReasonConnectionNotReady, blocked.Reason)
+		require.Equal(t, "The connection must be configured before the ToolSet inventory can be installed.", blocked.Message)
+		require.NotContains(t, w.Body.String(), `"appliedGeneration"`)
+		require.NotContains(t, w.Body.String(), `"observedGeneration"`)
+
 		// Installing a complete inventory replaces the failure with the installed state.
-		_, err = s.Db.InstallExplicitToolSetInventory(apctx.WithFixedClock(ctx, observedAt.Add(time.Hour)), database.ToolSetInventoryInstall{
+		installCtx := apctx.WithFixedClock(ctx, observedAt.Add(2*time.Hour))
+		require.NoError(t, s.Db.SetConnectionState(installCtx, calendar.Id, database.ConnectionStateConfigured))
+		_, err = s.Db.InstallExplicitToolSetInventory(installCtx, database.ToolSetInventoryInstall{
 			BindingId: binding.Id, ExpectedEpoch: binding.Epoch, ExpectedSelectorRevision: toolSet.SelectorRevision,
 			Generation: primary.Generation, ExpectedConnector: &connector,
 		})
