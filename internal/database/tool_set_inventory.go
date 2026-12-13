@@ -373,7 +373,13 @@ func (s *service) commitExplicitToolSetInventory(
 	defer tx.Rollback()
 	changes := s.resourceChangeRecorderForTx(ctx, tx)
 
-	binding, err := s.lockToolSetInventoryBinding(ctx, tx, identity, params.ExpectedEpoch, params.ExpectedSelectorRevision)
+	binding, err := s.lockToolSetInventoryBinding(
+		ctx,
+		tx,
+		identity,
+		params.ExpectedEpoch,
+		params.ExpectedSelectorRevision,
+	)
 	if err != nil {
 		return nil, err
 	}
