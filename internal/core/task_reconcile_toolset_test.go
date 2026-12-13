@@ -550,7 +550,7 @@ func TestUpdateToolSetCombinedPatchReconcile(t *testing.T) {
 		require.Equal(t, "search", r.generatedTools(t, binding)[0].SourceKey)
 	})
 
-	t.Run("a failed publication leaves the selector unchanged", func(t *testing.T) {
+	t.Run("a competing selector update rolls back the publication", func(t *testing.T) {
 		r := newToolSetReconcileTest(t)
 		id := r.toolSet(t, "calendar-tools", toolsetschema.ToolSetReleaseStatePrimary, toolTemplate("list"))
 		matching := r.connection(t, "root.team_a", "calendar", database.ConnectionStateConfigured, calendar)
@@ -558,18 +558,23 @@ func TestUpdateToolSetCombinedPatchReconcile(t *testing.T) {
 		installed, err := r.db.GetToolSetBindingForConnection(r.ctx, id, matching.Id)
 		require.NoError(t, err)
 
-		// Fail the publication, which the patch now runs before the selector.
-		publishErr := errors.New("publication failed")
-		r.service.db = &failPublishDB{DB: r.db, err: publishErr}
+		// Another writer advances the selector revision after this patch read it
+		// but before its release commits.
+		r.service.db = &competingSelectorDB{DB: r.db, t: t}
 		_, err = r.service.UpdateToolSet(r.ctx, id, combinedPatch())
 		r.service.db = r.db
-		require.ErrorIs(t, err, publishErr)
+		require.ErrorIs(t, err, ErrToolSetConflict)
 
-		// The selector was never written, so delivering what did commit keeps
-		// the matching connection installed on generation 1.
-		stored, err := r.db.GetToolSet(r.ctx, id)
+		// Nothing in the release committed: generation 1 is still primary and
+		// no draft was created.
+		primary, err := r.db.GetToolSetGenerationByState(r.ctx, id, toolsetschema.ToolSetReleaseStatePrimary)
 		require.NoError(t, err)
-		require.Equal(t, calendar, stored.ConnectionSelector.MatchLabels)
+		require.Equal(t, uint64(1), primary.Generation)
+		_, err = r.db.GetToolSetGenerationByState(r.ctx, id, toolsetschema.ToolSetReleaseStateDraft)
+		require.ErrorIs(t, err, database.ErrNotFound)
+
+		// Delivering what did commit, the competing selector, keeps the
+		// matching connection pinned to generation 1.
 		r.deliverToolSetChanges(t)
 		unchanged, err := r.db.GetToolSetBindingForConnection(r.ctx, id, matching.Id)
 		require.NoError(t, err)
@@ -655,21 +660,35 @@ func (d *deliverOnCommitDB) PublishToolSetGeneration(
 	return row, err
 }
 
-// failPublishDB fails every publication without writing, as when the
-// generation's revision changed underneath the request.
-type failPublishDB struct {
-	database.DB
-	err error
+// WriteToolSetRelease commits through the real database, then delivers.
+func (d *deliverOnCommitDB) WriteToolSetRelease(
+	ctx context.Context,
+	id apid.ID,
+	w database.ToolSetReleaseWrite,
+) (*database.ToolSetReleaseResult, error) {
+	result, err := d.DB.WriteToolSetRelease(ctx, id, w)
+	d.afterCommit(err)
+	return result, err
 }
 
-// PublishToolSetGeneration returns the configured error.
-func (d *failPublishDB) PublishToolSetGeneration(
-	context.Context,
-	apid.ID,
-	uint64,
-	uint64,
-) (*database.ToolSetGeneration, error) {
-	return nil, d.err
+// competingSelectorDB commits another selector update immediately before each
+// release write, so the release carries a stale selector revision.
+type competingSelectorDB struct {
+	database.DB
+	t *testing.T
+}
+
+// WriteToolSetRelease advances the selector revision, then writes the release.
+func (d *competingSelectorDB) WriteToolSetRelease(
+	ctx context.Context,
+	id apid.ID,
+	w database.ToolSetReleaseWrite,
+) (*database.ToolSetReleaseResult, error) {
+	logical, err := d.DB.GetToolSet(ctx, id)
+	require.NoError(d.t, err)
+	_, err = d.DB.UpdateToolSetConnectionSelector(ctx, id, logical.SelectorRevision, logical.ConnectionSelector)
+	require.NoError(d.t, err)
+	return d.DB.WriteToolSetRelease(ctx, id, w)
 }
 
 // TestReconcileToolSetCheckpoints covers saving and resuming a pass's progress.

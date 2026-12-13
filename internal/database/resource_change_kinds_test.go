@@ -339,6 +339,37 @@ func TestEveryResourceKindRecordsChanges(t *testing.T) {
 		require.Equal(t, toolsetschema.ToolSetReleaseStatePrimary, published.State)
 		require.Equal(t, []ResourceChangeRecord{at(aSpec), at(aSpec), at(aState)}, drain())
 
+		// A release write replacing the selector, creating a draft and
+		// publishing it commits together and records one change.
+		current, err := f.s.GetToolSet(f.ctx, toolSet.Id)
+		require.NoError(t, err)
+		release, err := f.s.WriteToolSetRelease(f.ctx, toolSet.Id, ToolSetReleaseWrite{
+			Selector:                 &current.ConnectionSelector,
+			ExpectedSelectorRevision: current.SelectorRevision,
+			NewDraftDefinition:       &definition,
+			Publish:                  true,
+		})
+		require.NoError(t, err)
+		require.Equal(t, current.SelectorRevision+1, release.ToolSet.SelectorRevision)
+		require.Equal(t, toolsetschema.ToolSetReleaseStatePrimary, release.Generation.State)
+		require.Equal(t, []ResourceChangeRecord{at(aSpec | aState)}, drain())
+
+		// A stale selector revision rolls the whole release back: no draft is
+		// created and nothing is recorded.
+		_, err = f.s.WriteToolSetRelease(f.ctx, toolSet.Id, ToolSetReleaseWrite{
+			Selector:                 &current.ConnectionSelector,
+			ExpectedSelectorRevision: current.SelectorRevision,
+			NewDraftDefinition:       &definition,
+			Publish:                  true,
+		})
+		require.ErrorIs(t, err, ErrToolSetSelectorRevisionConflict)
+		_, err = f.s.GetToolSetGenerationByState(f.ctx, toolSet.Id, toolsetschema.ToolSetReleaseStateDraft)
+		require.ErrorIs(t, err, ErrNotFound)
+		primary, err := f.s.GetToolSetGenerationByState(f.ctx, toolSet.Id, toolsetschema.ToolSetReleaseStatePrimary)
+		require.NoError(t, err)
+		require.Equal(t, release.Generation.Generation, primary.Generation)
+		require.Empty(t, drain())
+
 		// Deleting records the deletion.
 		require.NoError(t, f.s.DeleteToolSet(f.ctx, toolSet.Id))
 		require.Equal(t, []ResourceChangeRecord{at(aDeleted)}, drain())

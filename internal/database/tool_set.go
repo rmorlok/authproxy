@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"maps"
 	"math"
-	"strings"
 	"time"
 
 	sq "github.com/Masterminds/squirrel"
@@ -330,68 +329,28 @@ func (s *service) UpdateToolSetConnectionSelector(
 	expectedRevision uint64,
 	selector toolsetschema.ConnectionSelector,
 ) (*ToolSet, error) {
-	if expectedRevision == 0 || expectedRevision >= math.MaxInt64 {
-		return nil, errors.New("expected selector revision must be positive and allow a signed 64-bit increment")
-	}
-
-	existing, err := s.GetToolSet(ctx, id)
-	if err != nil {
+	if err := validateToolSetSelectorRevision(expectedRevision); err != nil {
 		return nil, err
 	}
 
-	if existing.SelectorRevision != expectedRevision {
-		return nil, ErrToolSetSelectorRevisionConflict
-	}
-
-	if err := selector.ValidateForNamespace(
-		existing.Namespace,
-		nil, // validation context
-	); err != nil {
-		return nil, fmt.Errorf("invalid toolset connection selector: %w", err)
-	}
-
-	// The read above supplies immutable ownership for validation, not a lock.
-	// The conditional UPDATE provides the concurrency guarantee in both stores.
-	var result ToolSet
-	err = s.transactionWithResourceChanges(ctx, func(tx *sql.Tx, changes *resourceChangeRecorder) error {
-		err := s.sq.
-			Update(ToolSetsTable).
-			Set("connection_selector", toolSetSelectorDB(selector)).
-			Set("selector_revision", sq.Expr("selector_revision + 1")).
-			Set("updated_at", apctx.GetClock(ctx).Now()).
-			Where(sq.Eq{
-				"id":                id,
-				"selector_revision": expectedRevision,
-				"deleted_at":        nil,
-			}).
-			Suffix("RETURNING " + strings.Join(result.cols(), ", ")).
-			RunWith(tx).
-			QueryRowContext(ctx).
-			Scan(result.fields()...)
+	var result *ToolSet
+	err := s.transactionWithResourceChanges(ctx, func(tx *sql.Tx, changes *resourceChangeRecorder) error {
+		existing, err := s.getToolSet(ctx, tx, sq.Eq{"id": id})
 		if err != nil {
+			return err
+		}
+		if result, err = s.replaceToolSetSelectorTx(ctx, tx, existing, expectedRevision, selector); err != nil {
 			return err
 		}
 
 		// Every accepted selector write is a spec change, matching the revision
 		// bump.
-		return changes.recordChange(
-			ResourceChangeKindToolSet,
-			result.Id,
-			result.Namespace,
-			ResourceChangeAspectSpec,
-		)
+		return changes.recordChange(ResourceChangeKindToolSet, result.Id, result.Namespace, ResourceChangeAspectSpec)
 	})
-	if errors.Is(err, sql.ErrNoRows) {
-		if _, readErr := s.GetToolSet(ctx, id); readErr != nil {
-			return nil, readErr
-		}
-		return nil, ErrToolSetSelectorRevisionConflict
-	}
 	if err != nil {
 		return nil, err
 	}
-
-	return &result, nil
+	return result, nil
 }
 
 // UpdateToolSetMetadata replaces a live ToolSet's name, user labels, and

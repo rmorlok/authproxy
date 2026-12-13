@@ -479,12 +479,17 @@ ToolSet writes moved onto the outbox too:
 - **Spec is broad.** The database records a selector change, a rename and a
   draft edit all as `AspectSpec`, so renames and draft edits also run a pass
   that changes nothing. The pass is idempotent, so this only costs reads.
-- **Release before selector.** A patch that changes the selector and
-  publishes commits as separate writes, and a pass can now run between them.
-  `UpdateToolSet` therefore publishes first and writes the selector last, so a
-  pass never sees the new selector with the outgoing primary, which would pin
-  newly selected connections to it. A failed release step now leaves the
-  selector unchanged.
+- **One release write.** A pass can run after any commit, so a patch's
+  selector change, draft write and publication must not commit separately.
+  Committed apart, a pass between them could install the outgoing primary
+  under the new selector, or the new primary under the old one, and binding
+  pins would keep either. `WriteToolSetRelease` applies the selector revision
+  check, the selector, the draft write and the publication in one transaction
+  and records one change with `AspectSpec`, `AspectState` or both. A stale
+  selector or draft revision rolls back every part. Validation, compilation
+  and encryption happen before the transaction opens. `CreateToolSet` and the
+  generation endpoints use the same write, so a draft and its publication also
+  commit together.
 
 ## Failure behavior
 

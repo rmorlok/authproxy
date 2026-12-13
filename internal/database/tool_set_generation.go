@@ -4,13 +4,10 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"fmt"
 	"math"
-	"strings"
 	"time"
 
 	sq "github.com/Masterminds/squirrel"
-	"github.com/rmorlok/authproxy/internal/apctx"
 	"github.com/rmorlok/authproxy/internal/apid"
 	"github.com/rmorlok/authproxy/internal/encfield"
 	toolsetschema "github.com/rmorlok/authproxy/internal/schema/resources/toolsets"
@@ -197,76 +194,23 @@ func (s *service) CreateToolSetGeneration(
 	id apid.ID,
 	definition encfield.EncryptedField,
 ) (*ToolSetGeneration, error) {
-	now := apctx.GetNowMicrosecond(ctx)
+	var result *ToolSetGeneration
+	err := s.transactionWithResourceChanges(ctx, func(tx *sql.Tx, changes *resourceChangeRecorder) error {
+		toolSetNamespace, err := s.lockToolSetForGenerationWrite(ctx, tx, id)
+		if err != nil {
+			return err
+		}
+		if result, err = s.insertToolSetDraftTx(ctx, tx, id, definition); err != nil {
+			return err
+		}
 
-	result := ToolSetGeneration{
-		ToolSetId:           id,
-		Generation:          1,
-		State:               toolsetschema.ToolSetReleaseStateDraft,
-		EncryptedDefinition: definition,
-		Revision:            1,
-		CreatedAt:           now,
-		UpdatedAt:           now,
-		EncryptedAt:         &now,
-	}
-	if err := result.Validate(); err != nil {
-		return nil, err
-	}
-
-	tx, err := s.db.BeginTx(ctx, nil)
+		// A new draft generation is a change to the ToolSet's definition.
+		return changes.recordChange(ResourceChangeKindToolSet, id, toolSetNamespace, ResourceChangeAspectSpec)
+	})
 	if err != nil {
 		return nil, err
 	}
-	defer tx.Rollback()
-
-	changes := s.resourceChangeRecorderForTx(ctx, tx)
-	toolSetNamespace, err := s.lockToolSetForGenerationWrite(ctx, tx, id)
-	if err != nil {
-		return nil, err
-	}
-
-	var previous uint64
-	err = s.sq.
-		Select("COALESCE(MAX(generation), 0)").
-		From(ToolSetGenerationsTable).
-		Where(sq.Eq{"tool_set_id": id}).
-		RunWith(tx).
-		QueryRowContext(ctx).
-		Scan(&previous)
-	if err != nil {
-		return nil, err
-	}
-	if previous >= math.MaxInt64 {
-		return nil, errors.New("toolset generation number exhausted")
-	}
-	result.Generation = previous + 1
-
-	_, err = s.sq.
-		Insert(ToolSetGenerationsTable).
-		Columns(result.cols()...).
-		Values(result.values()...).
-		RunWith(tx).
-		ExecContext(ctx)
-	if err != nil {
-		return nil, wrapDatabaseMutationError("failed to create toolset generation", err)
-	}
-
-	// A new draft generation is a change to the ToolSet's definition.
-	if err := changes.recordChange(
-		ResourceChangeKindToolSet,
-		id,
-		toolSetNamespace,
-		ResourceChangeAspectSpec,
-	); err != nil {
-		return nil, err
-	}
-
-	if err := tx.Commit(); err != nil {
-		return nil, wrapDatabaseMutationError("failed to commit toolset generation", err)
-	}
-	changes.committed()
-
-	return &result, nil
+	return result, nil
 }
 
 // getToolSetGeneration reads one generation through a supplied runner. Conditions
@@ -355,68 +299,23 @@ func (s *service) UpdateToolSetGenerationDraft(
 		return nil, errors.New("encrypted toolset definition is required")
 	}
 
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return nil, err
-	}
-	defer tx.Rollback()
+	var result *ToolSetGeneration
+	err := s.transactionWithResourceChanges(ctx, func(tx *sql.Tx, changes *resourceChangeRecorder) error {
+		toolSetNamespace, err := s.lockToolSetForGenerationWrite(ctx, tx, id)
+		if err != nil {
+			return err
+		}
+		if result, err = s.replaceToolSetDraftTx(ctx, tx, id, generation, expectedRevision, definition); err != nil {
+			return err
+		}
 
-	changes := s.resourceChangeRecorderForTx(ctx, tx)
-	toolSetNamespace, err := s.lockToolSetForGenerationWrite(ctx, tx, id)
-	if err != nil {
-		return nil, err
-	}
-	current, err := s.getToolSetGeneration(ctx, tx, sq.Eq{
-		"g.tool_set_id": id,
-		"g.generation":  generation,
+		// Every accepted draft edit is a change to the ToolSet's definition.
+		return changes.recordChange(ResourceChangeKindToolSet, id, toolSetNamespace, ResourceChangeAspectSpec)
 	})
 	if err != nil {
 		return nil, err
 	}
-
-	if current.State != toolsetschema.ToolSetReleaseStateDraft ||
-		current.Revision != expectedRevision ||
-		expectedRevision == math.MaxInt64 {
-		return nil, ErrToolSetGenerationRevisionConflict
-	}
-
-	now := apctx.GetClock(ctx).Now()
-	var result ToolSetGeneration
-	err = s.sq.
-		Update(ToolSetGenerationsTable).
-		Set("encrypted_definition", definition).
-		Set("revision", sq.Expr("revision + 1")).
-		Set("updated_at", now).
-		Set("encrypted_at", now).
-		Where(sq.Eq{
-			"tool_set_id": id,
-			"generation":  generation,
-			"state":       toolsetschema.ToolSetReleaseStateDraft,
-			"revision":    expectedRevision,
-			"deleted_at":  nil,
-		}).
-		Suffix("RETURNING " + strings.Join(result.cols(), ", ")).
-		RunWith(tx).
-		QueryRowContext(ctx).
-		Scan(result.fields()...)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, ErrToolSetGenerationRevisionConflict
-	}
-	if err != nil {
-		return nil, fmt.Errorf("failed to update toolset draft: %w", err)
-	}
-
-	// Every accepted draft edit is a change to the ToolSet's definition.
-	if err := changes.recordChange(ResourceChangeKindToolSet, id, toolSetNamespace, ResourceChangeAspectSpec); err != nil {
-		return nil, err
-	}
-
-	if err := tx.Commit(); err != nil {
-		return nil, fmt.Errorf("failed to commit toolset draft: %w", err)
-	}
-	changes.committed()
-
-	return &result, nil
+	return result, nil
 }
 
 // PublishToolSetGeneration promotes exactly the draft revision validated by the
@@ -438,89 +337,22 @@ func (s *service) PublishToolSetGeneration(
 		return nil, err
 	}
 
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return nil, err
-	}
-	defer tx.Rollback()
+	var result *ToolSetGeneration
+	err := s.transactionWithResourceChanges(ctx, func(tx *sql.Tx, changes *resourceChangeRecorder) error {
+		toolSetNamespace, err := s.lockToolSetForGenerationWrite(ctx, tx, id)
+		if err != nil {
+			return err
+		}
+		if result, err = s.publishToolSetDraftTx(ctx, tx, id, generation, expectedRevision); err != nil {
+			return err
+		}
 
-	changes := s.resourceChangeRecorderForTx(ctx, tx)
-
-	toolSetNamespace, err := s.lockToolSetForGenerationWrite(ctx, tx, id)
-	if err != nil {
-		return nil, err
-	}
-
-	current, err := s.getToolSetGeneration(ctx, tx, sq.Eq{
-		"g.tool_set_id": id,
-		"g.generation":  generation,
+		// Publishing changes which generation is primary, as a connector
+		// generation's state change does for its connector.
+		return changes.recordChange(ResourceChangeKindToolSet, id, toolSetNamespace, ResourceChangeAspectState)
 	})
 	if err != nil {
 		return nil, err
 	}
-
-	if current.State != toolsetschema.ToolSetReleaseStateDraft ||
-		current.Revision != expectedRevision {
-		return nil, ErrToolSetGenerationRevisionConflict
-	}
-
-	// Release the unique primary slot before promoting the draft. Rollback
-	// restores the former primary if promotion or commit fails.
-	now := apctx.GetClock(ctx).Now()
-	_, err = s.sq.
-		Update(ToolSetGenerationsTable).
-		Set("state", toolsetschema.ToolSetReleaseStateActive).
-		Set("updated_at", now).
-		Where(sq.Eq{
-			"tool_set_id": id,
-			"state":       toolsetschema.ToolSetReleaseStatePrimary,
-			"deleted_at":  nil,
-		}).
-		RunWith(tx).
-		ExecContext(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("failed to demote previous toolset primary: %w", err)
-	}
-
-	var result ToolSetGeneration
-	err = s.sq.
-		Update(ToolSetGenerationsTable).
-		Set("state", toolsetschema.ToolSetReleaseStatePrimary).
-		Set("updated_at", now).
-		Where(sq.Eq{
-			"tool_set_id": id,
-			"generation":  generation,
-			"state":       toolsetschema.ToolSetReleaseStateDraft,
-			"revision":    expectedRevision,
-			"deleted_at":  nil,
-		}).
-		Suffix("RETURNING " + strings.Join(result.cols(), ", ")).
-		RunWith(tx).
-		QueryRowContext(ctx).
-		Scan(result.fields()...)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, ErrToolSetGenerationRevisionConflict
-	}
-	if err != nil {
-		return nil, fmt.Errorf("failed to publish toolset generation: %w", err)
-	}
-
-	// Publishing changes which generation is primary, as a connector
-	// generation's state change does for its connector.
-	if err := changes.recordChange(
-		ResourceChangeKindToolSet,
-		id,
-		toolSetNamespace,
-		ResourceChangeAspectState,
-	); err != nil {
-		return nil, err
-	}
-
-	if err := tx.Commit(); err != nil {
-		return nil, fmt.Errorf("failed to commit toolset publication: %w", err)
-	}
-
-	changes.committed()
-
-	return &result, nil
+	return result, nil
 }

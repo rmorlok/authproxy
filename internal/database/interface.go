@@ -175,6 +175,12 @@ type DB interface {
 	// imported source snapshot before publishing; bindings are not migrated here.
 	PublishToolSetGeneration(ctx context.Context, id apid.ID, generation uint64, expectedRevision uint64) (*ToolSetGeneration, error)
 
+	// WriteToolSetRelease applies an optional selector replacement, an optional
+	// new or edited draft, and an optional publication of that draft in one
+	// transaction, recording one ToolSet change for all of them. Any stale
+	// revision rolls back every part.
+	WriteToolSetRelease(ctx context.Context, id apid.ID, w ToolSetReleaseWrite) (*ToolSetReleaseResult, error)
+
 	// CreateToolSetBinding creates a pending assignment from the current matched
 	// selector snapshot. It does not install a generation or inventory.
 	CreateToolSetBinding(ctx context.Context, toolSetId apid.ID, connectionId apid.ID, expectedSelectorRevision uint64) (*ToolSetBinding, error)
