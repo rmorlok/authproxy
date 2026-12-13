@@ -468,6 +468,24 @@ Every resource records its changes, subscribed or not:
   resources, and `TestEveryResourceKindRecordsChanges` covers every kind's
   writes on both providers.
 
+ToolSet writes moved onto the outbox too:
+
+- **No direct triggers.** ToolSet create, update and publication no longer
+  queue `core:reconcile_toolset` after their commits. The `toolsets`
+  subscriber is also interested in ToolSet changes with `AspectCreated`,
+  `AspectSpec` or `AspectState`, and runs that ToolSet's pass
+  (`reconcileToolSet`). `enqueueToolSetReconcile` was removed. The sweep and
+  connector migration still queue `core:reconcile_toolset`.
+- **Spec is broad.** The database records a selector change, a rename and a
+  draft edit all as `AspectSpec`, so renames and draft edits also run a pass
+  that changes nothing. The pass is idempotent, so this only costs reads.
+- **Release before selector.** A patch that changes the selector and
+  publishes commits as separate writes, and a pass can now run between them.
+  `UpdateToolSet` therefore publishes first and writes the selector last, so a
+  pass never sees the new selector with the outgoing primary, which would pin
+  newly selected connections to it. A failed release step now leaves the
+  selector unchanged.
+
 ## Failure behavior
 
 | Failure | Result |

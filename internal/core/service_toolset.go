@@ -47,8 +47,10 @@ func (s *service) GetToolSetGeneration(
 // CreateToolSet validates and compiles the first generation before creating
 // anything, then creates the logical ToolSet and its generation-1 draft, and
 // publishes it when primary is requested. Server-owned status is rejected.
-// Reconciliation is requested either way: a draft-only ToolSet still records
-// which connections are waiting for a first primary.
+// Each write records its ToolSet change in the resource change outbox, and the
+// ToolSet change subscriber reconciles membership from those changes. A
+// draft-only ToolSet is reconciled too, recording which connections are waiting
+// for a first primary.
 func (s *service) CreateToolSet(
 	ctx context.Context,
 	resource *toolsetschema.ToolSet,
@@ -97,8 +99,6 @@ func (s *service) CreateToolSet(
 		}
 	}
 
-	s.enqueueToolSetReconcile(ctx, id)
-
 	return &ToolSet{logical: *logical, generation: *row, definition: candidate.Spec.Definition}, nil
 }
 
@@ -110,10 +110,14 @@ func (s *service) CreateToolSet(
 // ToolSet generation policy; pending drafts publish through the generation
 // endpoint, or by resending their definition with primary intent.
 //
-// A selector change and a publication in one patch commit as separate writes, so
-// a selector change only requests reconciliation once the whole patch finishes.
-// Requesting it sooner would let a worker install the outgoing primary on newly
-// selected connections, and pins keep them there after the publication.
+// Each write commits on its own and records its ToolSet change, and the ToolSet
+// change subscriber may run a membership pass as soon as any one of them
+// commits. The release step therefore runs before the selector write. Were the
+// selector written first, a pass between the two commits could install the
+// outgoing primary on newly selected connections, and binding pins would keep
+// it there after the publication. In this order every pass sees either the old
+// selector or the new primary. A release step that fails leaves the selector
+// unchanged.
 func (s *service) UpdateToolSet(
 	ctx context.Context,
 	id apid.ID,
@@ -151,14 +155,10 @@ func (s *service) UpdateToolSet(
 		}
 	}
 
-	// The selector write stands even if a later step fails, including because the
-	// request was canceled, so the pass must not depend on the request's context.
-	selectorChanged := false
-	defer func() {
-		if selectorChanged {
-			s.enqueueToolSetReconcile(context.WithoutCancel(ctx), id)
-		}
-	}()
+	view, err := s.applyToolSetRelease(ctx, patch, logical, current, desired)
+	if err != nil {
+		return nil, err
+	}
 
 	if patch.Spec.HasConnectionSelector() {
 		selector := defaultToolSetSelector(*desired.Spec.ConnectionSelector, logical.Namespace)
@@ -169,10 +169,30 @@ func (s *service) UpdateToolSet(
 			if logical, err = s.db.UpdateToolSetConnectionSelector(ctx, id, logical.SelectorRevision, selector); err != nil {
 				return nil, mapToolSetDatabaseError(err)
 			}
-			selectorChanged = true
+			// The release step's view carries the logical record it read, so show
+			// the selector this patch just wrote.
+			if updated, ok := view.(*ToolSet); ok {
+				updated.logical = *logical
+			}
 		}
 	}
 
+	return view, nil
+}
+
+// applyToolSetRelease applies the definition and release parts of an
+// UpdateToolSet patch and returns the view the patch responds with. Without a
+// definition or a release change, or with primary intent while a primary
+// already exists, it writes nothing and returns the default view. Otherwise it
+// edits the existing draft, or creates one from the newest generation, and
+// publishes it when primary is requested.
+func (s *service) applyToolSetRelease(
+	ctx context.Context,
+	patch *toolsetschema.ToolSetPatch,
+	logical *database.ToolSet,
+	current *ToolSet,
+	desired *toolsetschema.ToolSet,
+) (iface.ToolSet, error) {
 	hasDefinition := patch.Spec.HasDefinition()
 	hasDesiredState := patch.Spec.HasRelease() && patch.Spec.Release.HasDesiredState()
 	if !hasDefinition && (!hasDesiredState ||
@@ -181,7 +201,7 @@ func (s *service) UpdateToolSet(
 		return s.defaultToolSetView(ctx, logical)
 	}
 
-	draft, err := s.db.GetToolSetGenerationByState(ctx, id, toolsetschema.ToolSetReleaseStateDraft)
+	draft, err := s.db.GetToolSetGenerationByState(ctx, logical.Id, toolsetschema.ToolSetReleaseStateDraft)
 	if errors.Is(err, database.ErrNotFound) {
 		// There is no draft to edit, so the new draft starts from the newest
 		// generation's definition unless the patch replaces it.
@@ -412,7 +432,6 @@ func (s *service) createToolSetDraft(
 		); err != nil {
 			return nil, mapToolSetDatabaseError(err)
 		}
-		s.enqueueToolSetReconcile(ctx, logical.Id)
 	}
 	return &ToolSet{logical: *logical, generation: *row, definition: *definition}, nil
 }
@@ -458,7 +477,6 @@ func (s *service) writeToolSetDraft(
 		); err != nil {
 			return nil, mapToolSetDatabaseError(err)
 		}
-		s.enqueueToolSetReconcile(ctx, logical.Id)
 	}
 	return &ToolSet{logical: *logical, generation: *row, definition: *definition}, nil
 }

@@ -55,37 +55,17 @@ type reconcileToolSetTaskPayload struct {
 	ToolSetId apid.ID `json:"toolSetId"`
 }
 
-// newReconcileToolSetTask builds the membership task for one ToolSet.
+// newReconcileToolSetTask builds the membership task for one ToolSet. The sweep
+// and connector migration queue it; ToolSet writes reach the pass through the
+// ToolSet change subscriber instead. Duplicate tasks are deliberately allowed:
+// uniqueness could drop a request made while an older pass runs, and fencing
+// makes overlap safe.
 func newReconcileToolSetTask(toolSetId apid.ID) (*asynq.Task, error) {
 	payload, err := json.Marshal(reconcileToolSetTaskPayload{ToolSetId: toolSetId})
 	if err != nil {
 		return nil, err
 	}
 	return asynq.NewTask(taskTypeReconcileToolSet, payload), nil
-}
-
-// enqueueToolSetReconcile requests a membership pass after a ToolSet change.
-// Failures are logged rather than failing the management request, which has
-// already committed. Duplicate tasks are deliberately allowed: uniqueness could
-// drop a request made while an older pass runs, and fencing makes overlap safe.
-func (s *service) enqueueToolSetReconcile(ctx context.Context, toolSetId apid.ID) {
-	task, err := newReconcileToolSetTask(toolSetId)
-	if err != nil {
-		s.logger.Error(
-			"failed to build toolset reconcile task",
-			"toolset_id", toolSetId,
-			"error", err,
-		)
-		return
-	}
-
-	if _, err := s.ac.EnqueueContext(ctx, task); err != nil {
-		s.logger.Error(
-			"failed to enqueue toolset reconcile task",
-			"toolset_id", toolSetId,
-			"error", err,
-		)
-	}
 }
 
 // reconcileToolSetTask is the asynq handler for one ToolSet's membership pass.

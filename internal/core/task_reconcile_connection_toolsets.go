@@ -20,10 +20,10 @@ const (
 	toolSetSubscriberName = "toolsets"
 
 	// toolSetSweepCronspec is how often every live ToolSet is reconciled again.
-	// Connection changes, including labels inherited from a namespace or
-	// connector, reach ToolSets through the resource change outbox, so the sweep
-	// only repairs membership that a bug or a write that fails to record its
-	// change left behind.
+	// ToolSet and connection changes, including labels inherited from a
+	// namespace or connector, reach ToolSets through the resource change outbox,
+	// so the sweep only repairs membership that a bug or a write that fails to
+	// record its change left behind.
 	toolSetSweepCronspec = "@daily"
 )
 
@@ -31,9 +31,18 @@ const (
 // select a connection or whether its bindings can install.
 const toolSetChangeAspects = AspectCreated | AspectState | AspectLabels
 
-// toolSetChangeSubscriber keeps ToolSet bindings in step with connections. A
-// connection's change runs that connection's membership pass across every
-// ToolSet that could select it, and the sweep re-runs every ToolSet's pass.
+// toolSetOwnChangeAspects are the ToolSet changes that can alter its
+// membership or what its bindings install: creation, a definition change such
+// as a new selector, and a state change such as publishing a new primary.
+// Spec also covers renames and draft edits, which cost a pass that changes
+// nothing; the database cannot tell a selector write apart. The ToolSet's own
+// labels and annotations never affect which connections it selects.
+const toolSetOwnChangeAspects = AspectCreated | AspectSpec | AspectState
+
+// toolSetChangeSubscriber keeps ToolSet bindings in step with connections and
+// ToolSets. A connection's change runs that connection's membership pass across
+// every ToolSet that could select it, a ToolSet's change runs that ToolSet's
+// pass across every connection, and the sweep re-runs every ToolSet's pass.
 type toolSetChangeSubscriber struct {
 	s *service
 }
@@ -48,20 +57,32 @@ func (t *toolSetChangeSubscriber) Name() string {
 	return toolSetSubscriberName
 }
 
-// Interested reports whether c is a connection change that can affect ToolSet
-// membership: creation, state or effective labels. The binding cleanup
-// subscriber handles deletion.
+// Interested reports whether c can affect ToolSet membership: a connection's
+// creation, state or effective labels, or a ToolSet's creation, definition or
+// state. The binding cleanup subscriber handles deletion of either.
 func (t *toolSetChangeSubscriber) Interested(c ResourceChange) bool {
-	return c.Kind == ResourceKindConnection && c.Aspects&toolSetChangeAspects != 0
+	switch c.Kind {
+	case ResourceKindConnection:
+		return c.Aspects&toolSetChangeAspects != 0
+	case ResourceKindToolSet:
+		return c.Aspects&toolSetOwnChangeAspects != 0
+	default:
+		return false
+	}
 }
 
-// Handle runs the changed connection's membership pass. The pass reads current
-// state, so it is the same whichever aspect changed.
+// Handle runs the membership pass for the changed resource: the connection's
+// pass for a connection change, or the ToolSet's own pass for a ToolSet
+// change. Each pass reads current state, so it is the same whichever aspect
+// changed, and a pass for a deleted resource does nothing.
 func (t *toolSetChangeSubscriber) Handle(ctx context.Context, c ResourceChange) error {
 	if c.ResourceId.IsNil() {
-		return fmt.Errorf("toolset change subscriber: connection id not specified: %w", asynq.SkipRetry)
+		return fmt.Errorf("toolset change subscriber: %s id not specified: %w", c.Kind, asynq.SkipRetry)
 	}
 
+	if c.Kind == ResourceKindToolSet {
+		return t.s.reconcileToolSet(ctx, c.ResourceId)
+	}
 	return t.s.reconcileConnectionToolSets(ctx, c.ResourceId)
 }
 

@@ -462,6 +462,11 @@ deletion/disconnection, and ToolSet deletion. Add a periodic sweep to repair
 missed events. Reuse Asynq, Redis leadership, and injectable clocks; do not
 depend on in-memory event delivery for correctness.
 
+As built, these triggers are resource change events: ToolSet and connection
+writes record their changes in the transactional outbox, and the `toolsets`
+and `toolset_binding_cleanup` subscribers run the passes. See
+[Resource change events](/development/design/resource-change-events/).
+
 The membership reconciler performs these operations:
 
 1. Compute desired membership from the logical selector and current persisted
