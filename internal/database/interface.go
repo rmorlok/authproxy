@@ -207,6 +207,11 @@ type DB interface {
 	// and current selector snapshot. Deleted-parent cleanup ignores selector revision.
 	DeleteToolSetBinding(ctx context.Context, id apid.ID, expectedEpoch uint64, expectedSelectorRevision uint64) error
 
+	// ListToolSetBindingsWithDeletedParent pages live assignments of soft-deleted
+	// parents. A nil parent ID includes all deleted parents of the selected kind.
+	// Resume after the last binding ID to keep the walk stable during retirement.
+	ListToolSetBindingsWithDeletedParent(ctx context.Context, parentKind ResourceChangeKind, parentID, after apid.ID) ([]ToolSetBindingCleanupCandidate, error)
+
 	/*
 	 *  Standalone Tool identity and revision storage
 	 */

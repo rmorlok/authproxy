@@ -1768,6 +1768,21 @@ func (mr *MockDBMockRecorder) ListToolSetBindingsFromCursor(ctx, cursor interfac
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListToolSetBindingsFromCursor", reflect.TypeOf((*MockDB)(nil).ListToolSetBindingsFromCursor), ctx, cursor)
 }
 
+// ListToolSetBindingsWithDeletedParent mocks base method.
+func (m *MockDB) ListToolSetBindingsWithDeletedParent(ctx context.Context, parentKind database.ResourceChangeKind, parentID, after apid.ID) ([]database.ToolSetBindingCleanupCandidate, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "ListToolSetBindingsWithDeletedParent", ctx, parentKind, parentID, after)
+	ret0, _ := ret[0].([]database.ToolSetBindingCleanupCandidate)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// ListToolSetBindingsWithDeletedParent indicates an expected call of ListToolSetBindingsWithDeletedParent.
+func (mr *MockDBMockRecorder) ListToolSetBindingsWithDeletedParent(ctx, parentKind, parentID, after interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListToolSetBindingsWithDeletedParent", reflect.TypeOf((*MockDB)(nil).ListToolSetBindingsWithDeletedParent), ctx, parentKind, parentID, after)
+}
+
 // ListToolSetGenerationsBuilder mocks base method.
 func (m *MockDB) ListToolSetGenerationsBuilder() database.ListToolSetGenerationsBuilder {
 	m.ctrl.T.Helper()

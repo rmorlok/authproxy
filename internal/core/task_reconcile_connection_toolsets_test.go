@@ -164,13 +164,14 @@ func TestToolSetChangeSubscriber(t *testing.T) {
 		return ResourceChange{Kind: ResourceKindConnection, ResourceId: apid.New(apid.PrefixConnection), Namespace: "root", Aspects: aspects}
 	}
 
-	// Connection creation, state, labels and deletion can change membership.
-	for _, aspects := range []ChangeAspects{AspectCreated, AspectState, AspectLabels, AspectDeleted, AspectSpec | AspectLabels} {
+	// Connection creation, state and labels can change membership.
+	for _, aspects := range []ChangeAspects{AspectCreated, AspectState, AspectLabels, AspectSpec | AspectLabels} {
 		require.True(t, sub.Interested(connectionChange(aspects)), "aspects %d", aspects)
 	}
 
-	// A connection's spec alone, and other kinds' changes, cannot.
+	// Spec changes, deletions and changes to other kinds skip this pass.
 	require.False(t, sub.Interested(connectionChange(AspectSpec)))
+	require.False(t, sub.Interested(connectionChange(AspectDeleted)))
 	require.False(t, sub.Interested(ResourceChange{Kind: ResourceKindNamespace, Namespace: "root", Aspects: AspectLabels}))
 
 	// A change without a connection id can never succeed, so it skips retries.

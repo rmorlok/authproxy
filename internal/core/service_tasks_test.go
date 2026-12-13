@@ -73,14 +73,16 @@ func TestGetCronTasks_SchedulesOnlyEnabledPeriodicProbes(t *testing.T) {
 		DecryptString(gomock.Any(), encryptedDef).
 		Return(string(connJSON), nil)
 
-	// The enabled periodic probe, then the singleton cleanup and ToolSet sweep.
+	// The enabled periodic probe, probe cleanup and both ToolSet sweeps are scheduled.
 	tasks := svc.GetCronTasks()
-	require.Len(t, tasks, 3)
+	require.Len(t, tasks, 4)
 	assert.Equal(t, taskTypeProbe, tasks[0].Task.Type())
 	assert.Equal(t, "@every 1m0s", tasks[0].Cronspec)
 	assert.Equal(t, taskTypeProbeOutcomeCleanup, tasks[1].Task.Type())
 	assert.Equal(t, "core:resource_change_sweep:toolsets", tasks[2].Task.Type())
 	assert.Equal(t, toolSetSweepCronspec, tasks[2].Cronspec)
+	assert.Equal(t, "core:resource_change_sweep:toolset_binding_cleanup", tasks[3].Task.Type())
+	assert.Equal(t, "@hourly", tasks[3].Cronspec)
 }
 
 type staticListConnectionsBuilder struct {
