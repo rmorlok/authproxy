@@ -38,7 +38,8 @@ func (t *toolSetBindingCleanupSubscriber) Name() string {
 
 // Interested reports whether the change includes deletion of a binding parent.
 func (t *toolSetBindingCleanupSubscriber) Interested(c ResourceChange) bool {
-	return c.Aspects&AspectDeleted != 0 && (c.Kind == ResourceKindToolSet || c.Kind == ResourceKindConnection)
+	return c.Aspects&AspectDeleted != 0 &&
+		(c.Kind == ResourceKindToolSet || c.Kind == ResourceKindConnection)
 }
 
 // Handle retires the bindings of the one parent named by the change.
@@ -74,7 +75,11 @@ func (t *toolSetBindingCleanupSubscriber) Sweep(ctx context.Context) error {
 // retireBindings pages through live bindings of the deleted parent, or all
 // deleted parents of the given kind during a sweep. A failed binding stays
 // eligible for retry while later bindings can still be retired.
-func (t *toolSetBindingCleanupSubscriber) retireBindings(ctx context.Context, kind ResourceKind, id apid.ID) error {
+func (t *toolSetBindingCleanupSubscriber) retireBindings(
+	ctx context.Context,
+	kind ResourceKind,
+	id apid.ID,
+) error {
 	var after apid.ID
 	var scanErr, firstFailure error
 	failed := 0
