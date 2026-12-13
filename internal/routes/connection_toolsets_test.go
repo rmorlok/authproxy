@@ -8,11 +8,15 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"testing"
+	"time"
 
+	"github.com/rmorlok/authproxy/internal/apctx"
 	"github.com/rmorlok/authproxy/internal/apid"
+	"github.com/rmorlok/authproxy/internal/database"
 	schemaapi "github.com/rmorlok/authproxy/internal/schema/api"
 	aschema "github.com/rmorlok/authproxy/internal/schema/auth"
 	"github.com/rmorlok/authproxy/internal/schema/resources/meta"
+	toolsetschema "github.com/rmorlok/authproxy/internal/schema/resources/toolsets"
 	"github.com/stretchr/testify/require"
 )
 
@@ -94,6 +98,90 @@ func TestConnectionToolSetBindings(t *testing.T) {
 		require.Equal(t, schemaapi.ToolSetBindingConditionInstalled, binding.Status.Conditions[0].Type)
 		require.Equal(t, meta.ConditionFalse, binding.Status.Conditions[0].Status)
 		require.Equal(t, schemaapi.ToolSetBindingReasonInventoryPending, binding.Status.Conditions[0].Reason)
+	})
+
+	t.Run("reports a current template validation failure until installation", func(t *testing.T) {
+		s, connections := newToolsTestSetup(t)
+		calendar := connections["calendar"]
+		toolSetID := bindToolSet(t, s, calendar.Namespace, "calendar-tools", calendar.Id)
+		installToolJavascriptConnector(t, s, calendar, calendar.ConnectorGeneration,
+			`function lookup() { return true; }`, database.ConnectorGenerationStatePrimary)
+
+		// Record a validation failure with the same database operation as the worker.
+		ctx := t.Context()
+		toolSet, err := s.Db.GetToolSet(ctx, apid.ID(toolSetID))
+		require.NoError(t, err)
+		primary, err := s.Db.GetToolSetGenerationByState(ctx, toolSet.Id, toolsetschema.ToolSetReleaseStatePrimary)
+		require.NoError(t, err)
+		binding, err := s.Db.GetToolSetBindingForConnection(ctx, toolSet.Id, calendar.Id)
+		require.NoError(t, err)
+		observedAt := binding.CreatedAt.Truncate(time.Minute).Add(time.Hour + 123456789*time.Nanosecond)
+		connector := database.ConnectorGenerationId{Id: calendar.ConnectorId, Generation: calendar.ConnectorGeneration}
+		require.NoError(t, s.Db.RecordToolSetBindingValidationFailure(apctx.WithFixedClock(ctx, observedAt), database.ToolSetBindingValidationAttempt{
+			BindingID: binding.Id, ExpectedEpoch: binding.Epoch, ExpectedSelectorRevision: toolSet.SelectorRevision,
+			Generation: primary.Generation, Connector: connector,
+		}))
+
+		// The existing grants expose only the safe public condition for the binding.
+		path := "/connections/" + calendar.Id.String() + "/toolsets"
+		permissions := append(connectionGet(calendar.Namespace), toolSetGet(toolSet.Namespace, toolSetID)...)
+		w := s.do(t, http.MethodGet, path, nil, permissions)
+		list := decodeBindingList(t, w)
+		require.Len(t, list.Items, 1)
+		status := list.Items[0].Status
+		require.NotNil(t, status)
+		require.Nil(t, status.AppliedGeneration)
+		require.Len(t, status.Conditions, 1)
+		condition := status.Conditions[0]
+		require.Equal(t, schemaapi.ToolSetBindingConditionInstalled, condition.Type)
+		require.Equal(t, meta.ConditionFalse, condition.Status)
+		require.Equal(t, schemaapi.ToolSetBindingReasonTemplateValidationFailed, condition.Reason)
+		require.Equal(t, primary.Generation, condition.ObservedGeneration)
+		// Reporting the failure changed the reason while Installed stayed False.
+		require.True(t, binding.UpdatedAt.Equal(condition.LastTransitionTime))
+		require.Equal(t, "A ToolSet template failed validation for this connection.", condition.Message)
+		for _, privateValue := range []string{binding.Id.String(), connector.Id.String(), `"pendingValidationFailure"`, `"selectorRevision"`, `"connectorGeneration"`} {
+			require.NotContains(t, w.Body.String(), privateValue)
+		}
+		require.Empty(t, decodeBindingList(t, s.do(t, http.MethodGet, path, nil, connectionGet(calendar.Namespace))).Items)
+
+		// While the connection needs setup, readiness takes precedence over the stored failure.
+		readinessCtx := apctx.WithFixedClock(ctx, observedAt.Add(time.Hour))
+		require.NoError(t, s.Db.SetConnectionState(readinessCtx, calendar.Id, database.ConnectionStateSetup))
+		w = s.do(t, http.MethodGet, path, nil, permissions)
+		list = decodeBindingList(t, w)
+		require.Len(t, list.Items, 1)
+		status = list.Items[0].Status
+		require.NotNil(t, status)
+		require.Nil(t, status.AppliedGeneration)
+		require.Len(t, status.Conditions, 1)
+		blocked := status.Conditions[0]
+		require.Equal(t, schemaapi.ToolSetBindingConditionInstalled, blocked.Type)
+		require.Equal(t, meta.ConditionFalse, blocked.Status)
+		require.Zero(t, blocked.ObservedGeneration)
+		require.Equal(t, schemaapi.ToolSetBindingReasonConnectionNotReady, blocked.Reason)
+		require.Equal(t, "The connection must be configured before the ToolSet inventory can be installed.", blocked.Message)
+		require.NotContains(t, w.Body.String(), `"appliedGeneration"`)
+		require.NotContains(t, w.Body.String(), `"observedGeneration"`)
+
+		// Installing a complete inventory replaces the failure with the installed state.
+		installCtx := apctx.WithFixedClock(ctx, observedAt.Add(2*time.Hour))
+		require.NoError(t, s.Db.SetConnectionState(installCtx, calendar.Id, database.ConnectionStateConfigured))
+		_, err = s.Db.InstallExplicitToolSetInventory(installCtx, database.ToolSetInventoryInstall{
+			BindingId: binding.Id, ExpectedEpoch: binding.Epoch, ExpectedSelectorRevision: toolSet.SelectorRevision,
+			Generation: primary.Generation, ExpectedConnector: &connector,
+		})
+		require.NoError(t, err)
+		list = decodeBindingList(t, s.do(t, http.MethodGet, path, nil, permissions))
+		require.Len(t, list.Items, 1)
+		status = list.Items[0].Status
+		require.NotNil(t, status)
+		require.NotNil(t, status.AppliedGeneration)
+		require.Equal(t, primary.Generation, *status.AppliedGeneration)
+		require.Len(t, status.Conditions, 1)
+		require.Equal(t, meta.ConditionTrue, status.Conditions[0].Status)
+		require.Equal(t, schemaapi.ToolSetBindingReasonInventoryInstalled, status.Conditions[0].Reason)
+		require.Empty(t, status.Conditions[0].Message)
 	})
 
 	t.Run("lists only the addressed connection", func(t *testing.T) {
@@ -204,4 +292,3 @@ func TestConnectionToolSetBindings(t *testing.T) {
 		require.Empty(t, decodeBindingList(t, w).Items)
 	})
 }
-

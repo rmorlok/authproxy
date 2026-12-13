@@ -67,8 +67,8 @@ install those bindings without editing the ToolSet. A daily reconciliation sweep
 also retries pending installations. While a binding is pending, storage records
 which ToolSet and connector generations failed validation and when the failure
 was first recorded. Successful installation clears that record. The API
-currently reports `InventoryPending`. Exposing the stored reason is tracked in
-#953.
+reports `TemplateValidationFailed` while the observation matches the current
+selector, primary release, and configured connection's connector generation.
 
 The prepared inventory captures the connector ID and generation used for
 validation. Storage locks and rechecks these before commit, so migration makes

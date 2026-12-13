@@ -267,6 +267,25 @@ request events, task history, or other operational projections as if they were
 durable resources. See [connector migration notifications](/operations/connector-generation-migrations/#notifications)
 for the separate actor-specific notification projection and its view actions.
 
+## ToolSet binding installation status
+
+`GET /api/v1/connections/{id}/toolsets` returns the bindings visible to the caller.
+Inspect `status.conditions` on a binding for the `Installed` condition.
+
+| `status` | `reason` | Meaning |
+| --- | --- | --- |
+| `False` | `InventoryPending` | The connection is configured and the binding is waiting for its first inventory. |
+| `False` | `ConnectionNotReady` | First installation requires a configured connection. Read the connection's state to check whether it needs setup, re-enabling, or reconnection. |
+| `False` | `TemplateValidationFailed` | A template in the current ToolSet primary failed validation for this connection. `observedGeneration` identifies the failed release. |
+| `True` | `InventoryInstalled` | The binding has an inventory at `status.appliedGeneration`. |
+
+A failure applies to the current selector revision and connector generation of
+a configured connection. While the connection is configured, a change to those
+inputs or to the primary returns the binding to `InventoryPending` until a new
+failure is recorded or installation succeeds. Validation failures use a fixed
+message. For installed bindings, `Installed` describes the inventory that is
+already present independently of the connection's current state.
+
 ## Actor resource shape
 
 Actor create, read, update, and list operations use the
