@@ -2182,6 +2182,20 @@ func (mr *MockDBMockRecorder) ReconcileCarryForwardLabels(ctx, checkpointer, bat
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ReconcileCarryForwardLabels", reflect.TypeOf((*MockDB)(nil).ReconcileCarryForwardLabels), ctx, checkpointer, batchSize, limiter)
 }
 
+// RecordToolSetBindingValidationFailure mocks base method.
+func (m *MockDB) RecordToolSetBindingValidationFailure(ctx context.Context, attempt database.ToolSetBindingValidationAttempt) error {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "RecordToolSetBindingValidationFailure", ctx, attempt)
+	ret0, _ := ret[0].(error)
+	return ret0
+}
+
+// RecordToolSetBindingValidationFailure indicates an expected call of RecordToolSetBindingValidationFailure.
+func (mr *MockDBMockRecorder) RecordToolSetBindingValidationFailure(ctx, attempt interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "RecordToolSetBindingValidationFailure", reflect.TypeOf((*MockDB)(nil).RecordToolSetBindingValidationFailure), ctx, attempt)
+}
+
 // RefreshConnectionsForConnector mocks base method.
 func (m *MockDB) RefreshConnectionsForConnector(ctx context.Context, id apid.ID) error {
 	m.ctrl.T.Helper()

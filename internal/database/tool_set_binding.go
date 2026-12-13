@@ -3,6 +3,8 @@ package database
 import (
 	"context"
 	"database/sql"
+	"database/sql/driver"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"math"
@@ -54,6 +56,46 @@ type ToolSetBinding struct {
 	// InventoryOperationID is the internal receipt for the last committed
 	// inventory write. It is empty when that write did not supply an ID.
 	InventoryOperationID string
+	// PendingValidationFailure records an authored template validation failure
+	// for this pending binding. Nil means no failure is recorded.
+	PendingValidationFailure *ToolSetBindingValidationFailure
+}
+
+// ToolSetBindingValidationFailure captures the inputs that produced a
+// deterministic authored-template validation failure. It stores no error text.
+type ToolSetBindingValidationFailure struct {
+	// Generation is the ToolSet generation whose template failed validation.
+	Generation uint64 `json:"generation"`
+	// SelectorRevision is the ToolSet selector revision used for the binding.
+	SelectorRevision uint64 `json:"selectorRevision"`
+	// ConnectorID is the logical Connector used by the binding's connection.
+	ConnectorID apid.ID `json:"connectorId"`
+	// ConnectorGeneration is the Connector version used for validation.
+	ConnectorGeneration uint64 `json:"connectorGeneration"`
+	// ObservedAt is when the failure was first recorded for this input context.
+	ObservedAt time.Time `json:"observedAt"`
+}
+
+// Value stores the validation failure as JSON for either provider.
+func (f ToolSetBindingValidationFailure) Value() (driver.Value, error) {
+	data, err := json.Marshal(f)
+	return string(data), err
+}
+
+// Scan decodes either provider's JSON representation. The binding's nullable
+// pointer field handles SQL NULL directly.
+func (f *ToolSetBindingValidationFailure) Scan(src any) error {
+	var data []byte
+	switch value := src.(type) {
+	case string:
+		data = []byte(value)
+	case []byte:
+		data = value
+	default:
+		return fmt.Errorf("ToolSetBindingValidationFailure: cannot scan %T", src)
+	}
+
+	return json.Unmarshal(data, f)
 }
 
 // cols lists binding columns in migration order, matching fields and values.
@@ -69,6 +111,7 @@ func (b *ToolSetBinding) cols() []string {
 		"applied_generation",
 		"inventory_revision",
 		"inventory_operation_id",
+		"pending_validation_failure",
 	}
 }
 
@@ -85,6 +128,7 @@ func (b *ToolSetBinding) fields() []any {
 		&b.AppliedGeneration,
 		&b.InventoryRevision,
 		&b.InventoryOperationID,
+		&b.PendingValidationFailure,
 	}
 }
 
@@ -101,6 +145,7 @@ func (b *ToolSetBinding) values() []any {
 		b.AppliedGeneration,
 		b.InventoryRevision,
 		b.InventoryOperationID,
+		b.PendingValidationFailure,
 	}
 }
 

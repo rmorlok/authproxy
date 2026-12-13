@@ -398,7 +398,31 @@ func (s *service) reconcileToolSetConnection(
 			"generation", membership.plan.generation,
 			"error", err,
 		)
-		return nil
+		err = s.db.RecordToolSetBindingValidationFailure(ctx, database.ToolSetBindingValidationAttempt{
+			BindingID:                binding.Id,
+			ExpectedEpoch:            binding.Epoch,
+			ExpectedSelectorRevision: logical.SelectorRevision,
+			Generation:               membership.plan.generation,
+			Connector: database.ConnectorGenerationId{
+				Id:         connection.ConnectorId,
+				Generation: connection.ConnectorGeneration,
+			},
+		})
+		// A newer pass or parent change can invalidate the failed attempt by
+		// the time it reaches storage. Retry storage failures, not stale work.
+		switch {
+		case errors.Is(err, database.ErrNotFound),
+			errors.Is(err, database.ErrToolSetSelectorRevisionConflict),
+			errors.Is(err, database.ErrToolSetBindingMembershipConflict),
+			errors.Is(err, database.ErrToolSetBindingEpochConflict),
+			errors.Is(err, database.ErrToolSetBindingInventoryConflict),
+			errors.Is(err, database.ErrToolSetInventoryConnectionNotReady),
+			errors.Is(err, database.ErrToolSetInventoryConnectionChanged),
+			errors.Is(err, database.ErrToolSetInventoryGenerationConflict):
+			return nil
+		default:
+			return err
+		}
 	}
 	if err != nil {
 		return err

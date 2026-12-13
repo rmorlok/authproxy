@@ -91,31 +91,14 @@ type ToolSetInventoryInstall struct {
 func (p ToolSetInventoryInstall) prepare(
 	ctx context.Context,
 ) ([]Tool, []*ToolRevision, error) {
-	if err := validateToolSetBindingID(p.BindingId); err != nil {
+	if err := validateToolSetInventoryCapture(
+		p.BindingId,
+		p.ExpectedEpoch,
+		p.ExpectedSelectorRevision,
+		p.Generation,
+		p.ExpectedConnector,
+	); err != nil {
 		return nil, nil, err
-	}
-
-	if p.ExpectedEpoch == 0 || p.ExpectedEpoch >= math.MaxInt64 {
-		return nil, nil, errors.New("expected binding epoch must be positive and allow a signed 64-bit increment")
-	}
-
-	if err := validateBindingSelectorRevision(p.ExpectedSelectorRevision); err != nil {
-		return nil, nil, err
-	}
-
-	if p.Generation == 0 || p.Generation > math.MaxInt64 {
-		return nil, nil, errors.New("toolset inventory generation must be a positive signed 64-bit integer")
-	}
-	if expected := p.ExpectedConnector; expected != nil {
-		if expected.Id.IsNil() {
-			return nil, nil, errors.New("expected connector id is required")
-		}
-		if err := expected.Id.ValidatePrefix(apid.PrefixConnector); err != nil {
-			return nil, nil, fmt.Errorf("expected connector generation: %w", err)
-		}
-		if expected.Generation == 0 || expected.Generation > math.MaxInt64 {
-			return nil, nil, errors.New("expected connector generation must be a positive signed 64-bit integer")
-		}
 	}
 
 	tools := make([]Tool, 0, len(p.Tools))
@@ -172,6 +155,42 @@ func (p ToolSetInventoryInstall) prepare(
 	}
 
 	return tools, revisions, nil
+}
+
+// validateToolSetInventoryCapture validates the identities and counters used
+// to fence a prepared inventory or its validation outcome.
+func validateToolSetInventoryCapture(
+	bindingID apid.ID,
+	epoch, selectorRevision, generation uint64,
+	connector *ConnectorGenerationId,
+) error {
+	if err := validateToolSetBindingID(bindingID); err != nil {
+		return err
+	}
+
+	if epoch == 0 || epoch >= math.MaxInt64 {
+		return errors.New("expected binding epoch must be positive and allow a signed 64-bit increment")
+	}
+
+	if err := validateBindingSelectorRevision(selectorRevision); err != nil {
+		return err
+	}
+
+	if generation == 0 || generation > math.MaxInt64 {
+		return errors.New("toolset inventory generation must be a positive signed 64-bit integer")
+	}
+	if expected := connector; expected != nil {
+		if expected.Id.IsNil() {
+			return errors.New("expected connector id is required")
+		}
+		if err := expected.Id.ValidatePrefix(apid.PrefixConnector); err != nil {
+			return fmt.Errorf("expected connector generation: %w", err)
+		}
+		if expected.Generation == 0 || expected.Generation > math.MaxInt64 {
+			return errors.New("expected connector generation must be a positive signed 64-bit integer")
+		}
+	}
+	return nil
 }
 
 // toolSetInventoryNamespace checks readiness and both namespace parents after
@@ -354,34 +373,15 @@ func (s *service) commitExplicitToolSetInventory(
 	defer tx.Rollback()
 	changes := s.resourceChangeRecorderForTx(ctx, tx)
 
-	selectorRevision, selected, live, err := s.lockToolSetBindingMembership(
+	binding, err := s.lockToolSetInventoryBinding(
 		ctx,
 		tx,
-		identity.ToolSetId,
-		identity.ConnectionId,
+		identity,
+		params.ExpectedEpoch,
+		params.ExpectedSelectorRevision,
 	)
 	if err != nil {
 		return nil, err
-	}
-	if !live {
-		return nil, ErrNotFound
-	}
-
-	if selectorRevision != params.ExpectedSelectorRevision {
-		return nil, ErrToolSetSelectorRevisionConflict
-	}
-
-	if !selected {
-		return nil, ErrToolSetBindingMembershipConflict
-	}
-
-	binding, err := s.getToolSetBinding(ctx, tx, sq.Eq{"b.id": params.BindingId}, false)
-	if err != nil {
-		return nil, err
-	}
-
-	if binding.Epoch != params.ExpectedEpoch {
-		return nil, ErrToolSetBindingEpochConflict
 	}
 
 	if expectedGeneration == 0 {
@@ -412,27 +412,14 @@ func (s *service) commitExplicitToolSetInventory(
 		return nil, ErrToolSetBindingInventoryConflict
 	}
 
-	var state toolsetschema.ToolSetReleaseState
-	err = s.sq.
-		Select("state").
-		From(ToolSetGenerationsTable).
-		Where(sq.Eq{
-			"tool_set_id": binding.ToolSetId,
-			"generation":  params.Generation,
-			"deleted_at":  nil,
-		}).
-		RunWith(tx).
-		QueryRowContext(ctx).
-		Scan(&state)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, ErrNotFound
-	}
-	if err != nil {
+	if err := s.checkToolSetInventoryGeneration(
+		ctx,
+		tx,
+		binding.ToolSetId,
+		params.Generation,
+		expectedGeneration != 0, // allowActive
+	); err != nil {
 		return nil, err
-	}
-	if state != toolsetschema.ToolSetReleaseStatePrimary &&
-		(expectedGeneration == 0 || state != toolsetschema.ToolSetReleaseStateActive) {
-		return nil, ErrToolSetInventoryGenerationConflict
 	}
 
 	if err := resolveToolSetInventoryIdentities(
@@ -491,6 +478,7 @@ func (s *service) commitExplicitToolSetInventory(
 		Set("applied_generation", params.Generation).
 		Set("inventory_revision", sq.Expr("inventory_revision + 1")).
 		Set("inventory_operation_id", params.OperationID).
+		Set("pending_validation_failure", nil).
 		Set("epoch", sq.Expr("epoch + 1")).
 		Set("updated_at", apctx.GetClock(ctx).Now()).
 		Where(sq.Eq{
@@ -517,6 +505,81 @@ func (s *service) commitExplicitToolSetInventory(
 	changes.committed()
 
 	return &result, nil
+}
+
+// lockToolSetInventoryBinding locks the parents in membership order, checks
+// the current selector, and rereads the binding to validate the captured epoch.
+// Callers supply the immutable identity read before starting the transaction.
+func (s *service) lockToolSetInventoryBinding(
+	ctx context.Context,
+	tx *sql.Tx,
+	identity *ToolSetBinding,
+	epoch, expectedSelectorRevision uint64,
+) (*ToolSetBinding, error) {
+	selectorRevision, selected, live, err := s.lockToolSetBindingMembership(
+		ctx,
+		tx,
+		identity.ToolSetId,
+		identity.ConnectionId,
+	)
+	if err != nil {
+		return nil, err
+	}
+	if !live {
+		return nil, ErrNotFound
+	}
+
+	if selectorRevision != expectedSelectorRevision {
+		return nil, ErrToolSetSelectorRevisionConflict
+	}
+
+	if !selected {
+		return nil, ErrToolSetBindingMembershipConflict
+	}
+
+	binding, err := s.getToolSetBinding(ctx, tx, sq.Eq{"b.id": identity.Id}, false)
+	if err != nil {
+		return nil, err
+	}
+
+	if binding.Epoch != epoch {
+		return nil, ErrToolSetBindingEpochConflict
+	}
+	return binding, nil
+}
+
+// checkToolSetInventoryGeneration verifies eligibility while the logical
+// ToolSet is locked. Only a replacement may use an active nonprimary release.
+func (s *service) checkToolSetInventoryGeneration(
+	ctx context.Context,
+	tx *sql.Tx,
+	toolSetID apid.ID,
+	generation uint64,
+	allowActive bool,
+) error {
+	var state toolsetschema.ToolSetReleaseState
+	err := s.sq.
+		Select("state").
+		From(ToolSetGenerationsTable).
+		Where(sq.Eq{
+			"tool_set_id": toolSetID,
+			"generation":  generation,
+			"deleted_at":  nil,
+		}).
+		RunWith(tx).
+		QueryRowContext(ctx).
+		Scan(&state)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ErrNotFound
+	}
+	if err != nil {
+		return err
+	}
+	if state != toolsetschema.ToolSetReleaseStatePrimary &&
+		(!allowActive || state != toolsetschema.ToolSetReleaseStateActive) {
+		return ErrToolSetInventoryGenerationConflict
+	}
+	return nil
 }
 
 // recordToolSetInventoryChanges records the net change to each Tool an
