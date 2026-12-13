@@ -354,9 +354,18 @@ func (s *service) reconcileToolSetConnection(
 ) error {
 	logical := membership.logical
 
-	binding, err := s.db.GetToolSetBindingForConnection(ctx, logical.Id, connection.Id)
+	binding, err := s.db.GetToolSetBindingForConnection(
+		ctx,
+		logical.Id,
+		connection.Id,
+	)
 	if errors.Is(err, database.ErrNotFound) {
-		binding, err = s.db.CreateToolSetBinding(ctx, logical.Id, connection.Id, logical.SelectorRevision)
+		binding, err = s.db.CreateToolSetBinding(
+			ctx,
+			logical.Id,
+			connection.Id,
+			logical.SelectorRevision,
+		)
 		switch {
 		case errors.Is(err, database.ErrDuplicate):
 			// Another pass created it first, so continue from what that pass wrote.
