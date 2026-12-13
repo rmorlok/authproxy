@@ -7,6 +7,7 @@ import (
 
 	sq "github.com/Masterminds/squirrel"
 	"github.com/rmorlok/authproxy/internal/apid"
+	"github.com/rmorlok/authproxy/internal/schema/common"
 	"github.com/rmorlok/authproxy/internal/util"
 )
 
@@ -21,6 +22,9 @@ import (
 // not change a returned snapshot. Consumers must likewise avoid rereading the
 // active Tool or connection and mixing those new values with this revision.
 type ToolExecutionSnapshot struct {
+	// ToolName is the logical Tool's name at the time of the snapshot.
+	ToolName common.ResourceName
+
 	// Revision is the active Tool definition, including its schemas, aliases,
 	// and captured source generation. It belongs to Connection.Id.
 	Revision ToolRevision
@@ -40,10 +44,13 @@ type ToolExecutionSnapshot struct {
 	// Tool. It is apid.Nil for a standalone Tool; Revision.SourceGeneration
 	// supplies the corresponding ToolSet generation.
 	ToolSetId apid.ID
+	// ToolSetName is the owning ToolSet's current name, or empty for a
+	// standalone Tool.
+	ToolSetName common.ResourceName
 }
 
 // GetToolExecutionSnapshot returns one consistent active revision, connection,
-// pinned connector definition, and source identity. Missing or soft-deleted
+// pinned connector definition, and Tool and source identity. Missing or soft-deleted
 // records and namespaces return ErrNotFound. Generated Tools must also satisfy
 // the installed-binding checks used by GetCurrentToolRevision.
 //
@@ -60,10 +67,10 @@ func (s *service) GetToolExecutionSnapshot(ctx context.Context, id apid.ID) (*To
 	columns := util.PrependStringToAll("r.", result.Revision.cols())
 	columns = append(columns, util.PrependStringToAll("cxn.", result.Connection.cols())...)
 	columns = append(columns, connectorWithDefinitionSelectCols()...)
-	columns = append(columns, "source_binding.tool_set_id")
+	columns = append(columns, "t.name", "source_binding.tool_set_id", "COALESCE(source_tool_set.name, '')")
 	fields := append(result.Revision.fields(), result.Connection.fields()...)
 	fields = append(fields, result.Connector.fields()...)
-	fields = append(fields, &result.ToolSetId)
+	fields = append(fields, &result.ToolName, &result.ToolSetId, &result.ToolSetName)
 
 	// All mutable pointers and their dependent records are read by the same
 	// statement. Separate GetConnection/GetConnectorGeneration calls could
@@ -77,6 +84,7 @@ func (s *service) GetToolExecutionSnapshot(ctx context.Context, id apid.ID) (*To
 		Join(ConnectorGenerationsTable + " dv ON dv.connector_id = c.id AND dv.generation = cxn.connector_generation").
 		Join(NamespacesTable + " cn ON cn.path = c.namespace").
 		LeftJoin(ToolSetBindingsTable + " source_binding ON source_binding.id = t.binding_id").
+		LeftJoin(ToolSetsTable + " source_tool_set ON source_tool_set.id = source_binding.tool_set_id AND source_tool_set.deleted_at IS NULL").
 		Where(sq.Eq{
 			"t.id":           id,
 			"t.deleted_at":   nil,

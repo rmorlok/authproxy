@@ -1,0 +1,148 @@
+package core
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+
+	authcore "github.com/rmorlok/authproxy/internal/apauth/core"
+	"github.com/rmorlok/authproxy/internal/apid"
+	"github.com/rmorlok/authproxy/internal/schema/api"
+	connectionschema "github.com/rmorlok/authproxy/internal/schema/resources/connection"
+	toolschema "github.com/rmorlok/authproxy/internal/schema/resources/tools"
+)
+
+// maxToolDescriptorDescriptionRunes bounds the authored description shown to agents.
+const maxToolDescriptorDescriptionRunes = 512
+
+// describeTool returns usage metadata for the same captured revision and
+// connection that passed invocation authorization. It supports full schemas or
+// no schemas, with full as the default. Missing Tools and Tools without a
+// matching invocation grant both return ErrNotFound.
+func (s *service) describeTool(
+	ctx context.Context,
+	ra *authcore.RequestAuth,
+	id apid.ID,
+	detail api.ToolSchemaDetail,
+) (*api.ToolDescriptor, error) {
+	if ctx == nil {
+		return nil, fmt.Errorf("%w: tool descriptor context is required", ErrInvalidArgument)
+	}
+	if detail == "" {
+		detail = api.ToolSchemaDetailFull
+	}
+	if detail != api.ToolSchemaDetailNone && detail != api.ToolSchemaDetailFull {
+		return nil, fmt.Errorf("%w: tool descriptor schema detail must be none or full", ErrInvalidArgument)
+	}
+
+	authorized, err := s.authorizeToolInvocation(ctx, ra, id, nil)
+	if err != nil {
+		return nil, err
+	}
+	readiness, err := s.toolDescriptorReadiness(ctx, authorized)
+	if contextErr := ctx.Err(); contextErr != nil {
+		return nil, contextErr
+	}
+	if err != nil {
+		return nil, err
+	}
+
+	snapshot, definition := authorized.snapshot, &authorized.definition
+	descriptor := api.NewToolDescriptor()
+	descriptor.ToolID = snapshot.Revision.ToolId.String()
+	descriptor.Revision = snapshot.Revision.Revision
+	descriptor.Name = string(snapshot.ToolName)
+	descriptor.Description = toolDescriptorDescription(definition.Description)
+	descriptor.Connection = api.ToolConnectionIdentity{
+		ID:   snapshot.Connection.Id.String(),
+		Name: string(snapshot.Connection.Name),
+	}
+	if generation := snapshot.Revision.SourceGeneration; generation != nil {
+		descriptor.ToolSet = &api.ToolSetIdentity{
+			ID:         snapshot.ToolSetId.String(),
+			Name:       string(snapshot.ToolSetName),
+			Generation: *generation,
+		}
+	}
+
+	descriptor.Readiness = readiness
+	health := connectionschema.ConnectionHealthState(snapshot.Connection.HealthState)
+	if connectionschema.IsValidConnectionHealthState(health) {
+		descriptor.ConnectionHealth = &connectionschema.ConnectionHealthStatus{State: health}
+	}
+	descriptor.Hints = toolDescriptorHints(definition.Hints)
+	descriptor.Schema = detail
+	if detail == api.ToolSchemaDetailFull {
+		descriptor.InputSchema = slices.Clone(definition.InputSchema)
+		descriptor.OutputSchema = slices.Clone(definition.OutputSchema)
+	}
+	return descriptor, nil
+}
+
+// toolDescriptorReadiness checks only conditions known from the authorized
+// capture, with the same configured-connection and connector checks used
+// before invocation. It does not load credentials, configuration, or a client.
+func (s *service) toolDescriptorReadiness(ctx context.Context, authorized *authorizedToolInvocation) (api.ToolReadiness, error) {
+	definition := &authorized.definition
+	if (definition.ProxyHTTP == nil) == (definition.Javascript == nil) {
+		return api.ToolReadiness{
+			State:   api.ToolReadinessStateUnavailable,
+			Reason:  "UNSUPPORTED_CAPABILITY",
+			Message: "The Tool executor is not supported.",
+		}, nil
+	}
+
+	_, err := s.loadToolHTTPConnector(ctx, authorized.snapshot)
+	switch {
+	case err == nil:
+		return api.ToolReadiness{State: api.ToolReadinessStateReady}, nil
+	case errors.Is(err, errToolConnectionUnavailable):
+		return api.ToolReadiness{
+			State:   api.ToolReadinessStateUnavailable,
+			Reason:  "CONNECTION_UNAVAILABLE",
+			Message: "The Tool connection is not configured.",
+		}, nil
+	case errors.Is(err, ErrProxyNotImplemented):
+		return api.ToolReadiness{
+			State:   api.ToolReadinessStateUnavailable,
+			Reason:  "UNSUPPORTED_CAPABILITY",
+			Message: "The Tool connection does not support HTTP requests.",
+		}, nil
+	default:
+		return api.ToolReadiness{}, err
+	}
+}
+
+// toolDescriptorDescription returns a single line of bounded, rune-safe prose.
+func toolDescriptorDescription(description string) string {
+	line := strings.Join(strings.Fields(description), " ")
+	runes := 0
+	for offset := range line {
+		if runes == maxToolDescriptorDescriptionRunes {
+			return strings.TrimSpace(line[:offset])
+		}
+		runes++
+	}
+	return line
+}
+
+// toolDescriptorHints copies authored hints, retaining explicit false claims and
+// attributing each one to the administrator who supplied the definition.
+func toolDescriptorHints(hints *toolschema.BehavioralHints) *api.ToolDescriptorHints {
+	if hints == nil {
+		return nil
+	}
+	hint := func(value *bool) *api.ToolHint {
+		if value == nil {
+			return nil
+		}
+		return &api.ToolHint{Value: *value, Provenance: api.ToolHintProvenanceAdministrator}
+	}
+	return &api.ToolDescriptorHints{
+		ReadOnly:    hint(hints.ReadOnly),
+		Destructive: hint(hints.Destructive),
+		Idempotent:  hint(hints.Idempotent),
+	}
+}

@@ -115,3 +115,18 @@ diagnostics remain internal errors.
 
 This is an internal composition point. Public invocation still requires the
 schema-evaluation work bound tracked in [#948](https://github.com/rmorlok/authproxy/issues/948).
+
+## Tool descriptors
+
+The internal `describeTool` operation uses the same Tool verb check as invocation.
+For example, an actor and JWT that both grant `tool:contacts.read` on the bound
+connection can describe the Tool with that verb. The descriptor identifies the
+captured Tool revision and connection, and includes the installed ToolSet
+generation for a generated Tool.
+
+Full detail returns the captured input and output schemas. Use `none` for just
+the descriptor metadata. Descriptions are normalized to one line and capped at
+512 characters. Authored behavioral hints carry administrator provenance.
+Readiness checks the connection lifecycle and the pinned connector's HTTP
+support. Probe health is a separate observation, so an unhealthy connection
+can have a ready Tool.
