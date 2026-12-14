@@ -17,6 +17,7 @@ import (
 	"github.com/rmorlok/authproxy/internal/apredis"
 	"github.com/rmorlok/authproxy/internal/config"
 	"github.com/rmorlok/authproxy/internal/database"
+	"github.com/rmorlok/authproxy/internal/encfield"
 	"github.com/rmorlok/authproxy/internal/encrypt"
 	"github.com/rmorlok/authproxy/internal/httpf"
 	scommon "github.com/rmorlok/authproxy/internal/schema/common"
@@ -417,35 +418,90 @@ func TestReconcileToolSetMultipleToolSets(t *testing.T) {
 	require.NotEqual(t, r.generatedTools(t, firstBinding)[0].Id, r.generatedTools(t, secondBinding)[0].Id)
 }
 
-// TestToolSetChangesEnqueueReconcile checks which management writes request a pass.
-func TestToolSetChangesEnqueueReconcile(t *testing.T) {
+// deliverToolSetChanges stands in for the resource change relay: it claims every
+// pending outbox change, marks it published, and hands each one the ToolSet
+// change subscriber is interested in to that subscriber, as its task would. It
+// returns the ToolSet changes it saw, interesting or not, in outbox order.
+func (r *toolSetReconcileTest) deliverToolSetChanges(t *testing.T) []ResourceChange {
+	t.Helper()
+	claim, err := r.db.ClaimResourceChanges(r.ctx, 1000, time.Minute)
+	require.NoError(t, err)
+	_, err = r.db.MarkResourceChangesPublished(r.ctx, claim)
+	require.NoError(t, err)
+
+	sub := &toolSetChangeSubscriber{s: r.service}
+	var toolSetChanges []ResourceChange
+	for _, change := range claim.Changes {
+		if change.Kind == ResourceKindToolSet {
+			toolSetChanges = append(toolSetChanges, change.ResourceChangeRecord)
+		}
+		if sub.Interested(change.ResourceChangeRecord) {
+			require.NoError(t, sub.Handle(r.ctx, change.ResourceChangeRecord))
+		}
+	}
+	return toolSetChanges
+}
+
+// TestToolSetChangesReachSubscriber checks that ToolSet management writes reach
+// the membership pass through the outbox rather than queueing it directly, and
+// which of their changes the subscriber acts on.
+func TestToolSetChangesReachSubscriber(t *testing.T) {
 	r := newToolSetReconcileTest(t)
+	sub := &toolSetChangeSubscriber{s: r.service}
+	interesting := func(changes []ResourceChange) []bool {
+		var result []bool
+		for _, change := range changes {
+			result = append(result, sub.Interested(change))
+		}
+		return result
+	}
 
-	// Creating a ToolSet requests a pass even for a draft.
+	// Creating a draft-only ToolSet queues nothing directly; its creation and
+	// first draft reach the subscriber through the outbox.
 	id := r.toolSet(t, "calendar-tools", toolsetschema.ToolSetReleaseStateDraft, toolTemplate("list"))
-	require.Len(t, *r.enqueued, 1)
-	require.Equal(t, taskTypeReconcileToolSet, (*r.enqueued)[0].Type())
-	require.Contains(t, string((*r.enqueued)[0].Payload()), id.String())
+	require.Empty(t, r.enqueuedOfType(taskTypeReconcileToolSet))
+	created := r.deliverToolSetChanges(t)
+	require.Equal(t, []bool{true, true}, interesting(created))
+	require.Equal(t, id, created[0].ResourceId)
 
-	// Metadata changes do not affect membership.
+	// The pass that creation triggered already records the matching connection
+	// as waiting for a first primary.
+	connection := r.connection(t, "root.team_a", "calendar", database.ConnectionStateConfigured, map[string]string{"provider": "calendar"})
+	r.deliverToolSetChanges(t)
+	binding, err := r.db.GetToolSetBindingForConnection(r.ctx, id, connection.Id)
+	require.NoError(t, err)
+	require.Nil(t, binding.AppliedGeneration)
+
+	// Annotation changes do not affect membership, so the subscriber skips them.
 	annotations := map[string]string{"note": "changed"}
 	metadataPatch := toolsetschema.NewToolSetPatch()
 	metadataPatch.Metadata.Annotations = &annotations
-	_, err := r.service.UpdateToolSet(r.ctx, id, metadataPatch)
+	_, err = r.service.UpdateToolSet(r.ctx, id, metadataPatch)
 	require.NoError(t, err)
-	require.Len(t, *r.enqueued, 1)
+	require.Equal(t, []bool{false}, interesting(r.deliverToolSetChanges(t)))
 
-	// Selector changes and publication each request another pass.
+	// Publication is a state change, and its delivery installs the primary on
+	// the waiting binding.
+	_, err = r.service.UpdateToolSetGeneration(r.ctx, id, 1, releasePatch(toolsetschema.ToolSetReleaseStatePrimary, nil))
+	require.NoError(t, err)
+	require.Equal(t, []bool{true}, interesting(r.deliverToolSetChanges(t)))
+	binding, err = r.db.GetToolSetBindingForConnection(r.ctx, id, connection.Id)
+	require.NoError(t, err)
+	require.Equal(t, uint64(1), *binding.AppliedGeneration)
+
+	// A selector change is a spec change, and its delivery removes the binding
+	// of the connection that stopped matching.
 	_, err = r.service.UpdateToolSet(r.ctx, id, selectorPatch(toolsetschema.ConnectionSelector{
 		Namespace:   "root.team_a.**",
 		MatchLabels: map[string]string{"provider": "crm"},
 	}))
 	require.NoError(t, err)
-	require.Len(t, *r.enqueued, 2)
+	require.Equal(t, []bool{true}, interesting(r.deliverToolSetChanges(t)))
+	_, err = r.db.GetToolSetBindingForConnection(r.ctx, id, connection.Id)
+	require.ErrorIs(t, err, database.ErrNotFound)
 
-	_, err = r.service.UpdateToolSetGeneration(r.ctx, id, 1, releasePatch(toolsetschema.ToolSetReleaseStatePrimary, nil))
-	require.NoError(t, err)
-	require.Len(t, *r.enqueued, 3)
+	// None of these writes queued a pass directly.
+	require.Empty(t, r.enqueuedOfType(taskTypeReconcileToolSet))
 }
 
 // TestUpdateToolSetCombinedPatchReconcile covers one patch changing the selector
@@ -465,24 +521,27 @@ func TestUpdateToolSetCombinedPatchReconcile(t *testing.T) {
 		return patch
 	}
 
-	t.Run("a worker starting at any enqueue installs the new primary", func(t *testing.T) {
+	t.Run("a pass after any commit installs the new primary", func(t *testing.T) {
 		r := newToolSetReconcileTest(t)
 		id := r.toolSet(t, "calendar-tools", toolsetschema.ToolSetReleaseStatePrimary, toolTemplate("list"))
-		require.NoError(t, r.service.reconcileToolSet(r.ctx, id))
+		r.deliverToolSetChanges(t)
 
 		// The connection only matches once the patch's selector applies.
 		connection := r.connection(t, "root.team_a", "crm", database.ConnectionStateConfigured, crm)
+		r.deliverToolSetChanges(t)
 
-		// Finish a pass inside every enqueue, as the fastest possible worker would.
-		passes := 0
-		r.onEnqueue = func(ctx context.Context, _ *asynq.Task) {
-			passes++
-			require.NoError(t, r.service.reconcileToolSet(ctx, id))
-		}
+		// Deliver every change as soon as its write commits, as the fastest
+		// possible relay and worker would.
+		delivering := &deliverOnCommitDB{DB: r.db, deliver: func() { r.deliverToolSetChanges(t) }}
+		r.service.db = delivering
 		updated, err := r.service.UpdateToolSet(r.ctx, id, combinedPatch())
+		r.service.db = r.db
 		require.NoError(t, err)
 		require.Equal(t, uint64(2), updated.GetGeneration())
-		require.Positive(t, passes)
+		require.Positive(t, delivering.deliveries)
+
+		// The response shows the selector the patch wrote.
+		require.Equal(t, crm, updated.GetResource().Spec.ConnectionSelector.MatchLabels)
 
 		// No pass ran early enough to pin the connection to generation 1.
 		binding, err := r.db.GetToolSetBindingForConnection(r.ctx, id, connection.Id)
@@ -491,61 +550,145 @@ func TestUpdateToolSetCombinedPatchReconcile(t *testing.T) {
 		require.Equal(t, "search", r.generatedTools(t, binding)[0].SourceKey)
 	})
 
-	t.Run("a committed selector still reconciles when publication fails", func(t *testing.T) {
+	t.Run("a competing selector update rolls back the publication", func(t *testing.T) {
 		r := newToolSetReconcileTest(t)
 		id := r.toolSet(t, "calendar-tools", toolsetschema.ToolSetReleaseStatePrimary, toolTemplate("list"))
 		matching := r.connection(t, "root.team_a", "calendar", database.ConnectionStateConfigured, calendar)
-		require.NoError(t, r.service.reconcileToolSet(r.ctx, id))
-		dropped, err := r.db.GetToolSetBindingForConnection(r.ctx, id, matching.Id)
+		r.deliverToolSetChanges(t)
+		installed, err := r.db.GetToolSetBindingForConnection(r.ctx, id, matching.Id)
 		require.NoError(t, err)
 
-		// Cancel the request right after the selector commits, so everything the
-		// patch does next fails and the enqueue has only that canceled context.
-		ctx, cancel := context.WithCancel(r.ctx)
-		defer cancel()
-		r.service.db = &cancelAfterSelectorDB{DB: r.db, cancel: cancel}
-		var enqueueErr error
-		r.onEnqueue = func(ctx context.Context, _ *asynq.Task) { enqueueErr = ctx.Err() }
-		*r.enqueued = nil
-
-		_, err = r.service.UpdateToolSet(ctx, id, combinedPatch())
-		require.ErrorIs(t, err, context.Canceled)
-
-		// The update failed, but its selector stands and one pass was still requested
-		// on a context that can reach the queue.
-		stored, err := r.db.GetToolSet(r.ctx, id)
-		require.NoError(t, err)
-		require.Equal(t, crm, stored.ConnectionSelector.MatchLabels)
-		require.Len(t, *r.enqueued, 1)
-		require.NoError(t, enqueueErr)
-
-		// That pass applies the committed selector and removes the stale binding,
-		// which leaves generation 1 as the only one published.
+		// Another writer advances the selector revision after this patch read it
+		// but before its release commits.
+		r.service.db = &competingSelectorDB{DB: r.db, t: t}
+		_, err = r.service.UpdateToolSet(r.ctx, id, combinedPatch())
 		r.service.db = r.db
-		require.NoError(t, r.service.reconcileToolSet(r.ctx, id))
-		_, err = r.db.GetToolSetBindingForConnection(r.ctx, id, matching.Id)
+		require.ErrorIs(t, err, ErrToolSetConflict)
+
+		// Nothing in the release committed: generation 1 is still primary and
+		// no draft was created.
+		primary, err := r.db.GetToolSetGenerationByState(r.ctx, id, toolsetschema.ToolSetReleaseStatePrimary)
+		require.NoError(t, err)
+		require.Equal(t, uint64(1), primary.Generation)
+		_, err = r.db.GetToolSetGenerationByState(r.ctx, id, toolsetschema.ToolSetReleaseStateDraft)
 		require.ErrorIs(t, err, database.ErrNotFound)
-		require.Empty(t, r.generatedTools(t, dropped))
+
+		// Delivering what did commit, the competing selector, keeps the
+		// matching connection pinned to generation 1.
+		r.deliverToolSetChanges(t)
+		unchanged, err := r.db.GetToolSetBindingForConnection(r.ctx, id, matching.Id)
+		require.NoError(t, err)
+		require.Equal(t, installed.Epoch, unchanged.Epoch)
+		require.Equal(t, uint64(1), *unchanged.AppliedGeneration)
 	})
 }
 
-// cancelAfterSelectorDB cancels the request context once a selector update has
-// committed, simulating a client that goes away partway through a combined patch.
-type cancelAfterSelectorDB struct {
+// deliverOnCommitDB runs deliver after each ToolSet write commits, so a test can
+// see what a membership pass would do between the writes of one request.
+type deliverOnCommitDB struct {
 	database.DB
-	cancel context.CancelFunc
+	deliver    func()
+	deliveries int
 }
 
-// UpdateToolSetConnectionSelector commits through the real database, then cancels.
-func (d *cancelAfterSelectorDB) UpdateToolSetConnectionSelector(
+// afterCommit delivers pending changes when the write it follows succeeded.
+func (d *deliverOnCommitDB) afterCommit(err error) {
+	if err == nil {
+		d.deliveries++
+		d.deliver()
+	}
+}
+
+// UpdateToolSetMetadata commits through the real database, then delivers.
+func (d *deliverOnCommitDB) UpdateToolSetMetadata(
+	ctx context.Context,
+	id apid.ID,
+	name scommon.ResourceName,
+	labels map[string]string,
+	annotations map[string]string,
+) (*database.ToolSet, error) {
+	logical, err := d.DB.UpdateToolSetMetadata(ctx, id, name, labels, annotations)
+	d.afterCommit(err)
+	return logical, err
+}
+
+// UpdateToolSetConnectionSelector commits through the real database, then delivers.
+func (d *deliverOnCommitDB) UpdateToolSetConnectionSelector(
 	ctx context.Context,
 	id apid.ID,
 	expectedRevision uint64,
 	selector toolsetschema.ConnectionSelector,
 ) (*database.ToolSet, error) {
 	logical, err := d.DB.UpdateToolSetConnectionSelector(ctx, id, expectedRevision, selector)
-	d.cancel()
+	d.afterCommit(err)
 	return logical, err
+}
+
+// CreateToolSetGeneration commits through the real database, then delivers.
+func (d *deliverOnCommitDB) CreateToolSetGeneration(
+	ctx context.Context,
+	id apid.ID,
+	definition encfield.EncryptedField,
+) (*database.ToolSetGeneration, error) {
+	row, err := d.DB.CreateToolSetGeneration(ctx, id, definition)
+	d.afterCommit(err)
+	return row, err
+}
+
+// UpdateToolSetGenerationDraft commits through the real database, then delivers.
+func (d *deliverOnCommitDB) UpdateToolSetGenerationDraft(
+	ctx context.Context,
+	id apid.ID,
+	generation uint64,
+	expectedRevision uint64,
+	definition encfield.EncryptedField,
+) (*database.ToolSetGeneration, error) {
+	row, err := d.DB.UpdateToolSetGenerationDraft(ctx, id, generation, expectedRevision, definition)
+	d.afterCommit(err)
+	return row, err
+}
+
+// PublishToolSetGeneration commits through the real database, then delivers.
+func (d *deliverOnCommitDB) PublishToolSetGeneration(
+	ctx context.Context,
+	id apid.ID,
+	generation uint64,
+	expectedRevision uint64,
+) (*database.ToolSetGeneration, error) {
+	row, err := d.DB.PublishToolSetGeneration(ctx, id, generation, expectedRevision)
+	d.afterCommit(err)
+	return row, err
+}
+
+// WriteToolSetRelease commits through the real database, then delivers.
+func (d *deliverOnCommitDB) WriteToolSetRelease(
+	ctx context.Context,
+	id apid.ID,
+	w database.ToolSetReleaseWrite,
+) (*database.ToolSetReleaseResult, error) {
+	result, err := d.DB.WriteToolSetRelease(ctx, id, w)
+	d.afterCommit(err)
+	return result, err
+}
+
+// competingSelectorDB commits another selector update immediately before each
+// release write, so the release carries a stale selector revision.
+type competingSelectorDB struct {
+	database.DB
+	t *testing.T
+}
+
+// WriteToolSetRelease advances the selector revision, then writes the release.
+func (d *competingSelectorDB) WriteToolSetRelease(
+	ctx context.Context,
+	id apid.ID,
+	w database.ToolSetReleaseWrite,
+) (*database.ToolSetReleaseResult, error) {
+	logical, err := d.DB.GetToolSet(ctx, id)
+	require.NoError(d.t, err)
+	_, err = d.DB.UpdateToolSetConnectionSelector(ctx, id, logical.SelectorRevision, logical.ConnectionSelector)
+	require.NoError(d.t, err)
+	return d.DB.WriteToolSetRelease(ctx, id, w)
 }
 
 // TestReconcileToolSetCheckpoints covers saving and resuming a pass's progress.

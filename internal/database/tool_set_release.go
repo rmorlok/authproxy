@@ -1,0 +1,425 @@
+package database
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"math"
+	"strings"
+
+	sq "github.com/Masterminds/squirrel"
+	"github.com/rmorlok/authproxy/internal/apctx"
+	"github.com/rmorlok/authproxy/internal/apid"
+	"github.com/rmorlok/authproxy/internal/encfield"
+	toolsetschema "github.com/rmorlok/authproxy/internal/schema/resources/toolsets"
+)
+
+// ToolSetReleaseWrite describes a set of ToolSet writes that must commit
+// together: an optional selector replacement, an optional new or edited draft,
+// and an optional publication of that draft. Committing them in one
+// transaction means a membership pass, which can run after any commit, never
+// sees a new selector with the outgoing primary or a new primary with the
+// outgoing selector. Definitions must already be validated, compiled and
+// encrypted; this performs no decryption or compilation.
+type ToolSetReleaseWrite struct {
+	// Selector, when set, replaces the connection selector. The write fails
+	// with ErrToolSetSelectorRevisionConflict, changing nothing, unless the
+	// stored selector revision still equals ExpectedSelectorRevision.
+	Selector                 *toolsetschema.ConnectionSelector
+	ExpectedSelectorRevision uint64
+
+	// NewDraftDefinition, when set, creates a revision-one draft with this
+	// definition, as CreateToolSetGeneration does. It cannot be combined with
+	// DraftGeneration.
+	NewDraftDefinition *encfield.EncryptedField
+
+	// DraftGeneration and DraftRevision address an existing draft to edit or
+	// publish. The write conflicts unless that draft is still at DraftRevision.
+	DraftGeneration uint64
+	DraftRevision   uint64
+
+	// DraftDefinition, when set with DraftGeneration, replaces the addressed
+	// draft's definition, as UpdateToolSetGenerationDraft does.
+	DraftDefinition *encfield.EncryptedField
+
+	// Publish promotes the created or addressed draft to primary, demoting the
+	// previous primary, as PublishToolSetGeneration does.
+	Publish bool
+}
+
+// ToolSetReleaseResult is the state a ToolSetReleaseWrite committed.
+type ToolSetReleaseResult struct {
+	// ToolSet is the logical record after the write.
+	ToolSet *ToolSet
+
+	// Generation is the draft the write created, edited or published, or nil
+	// when it only replaced the selector.
+	Generation *ToolSetGeneration
+}
+
+// validate checks the write's shape before any transaction opens.
+func (w *ToolSetReleaseWrite) validate(id apid.ID) error {
+	if err := validateToolSetID(id); err != nil {
+		return err
+	}
+	if w.Selector != nil {
+		if err := validateToolSetSelectorRevision(w.ExpectedSelectorRevision); err != nil {
+			return err
+		}
+	}
+	if w.NewDraftDefinition != nil && w.DraftGeneration != 0 {
+		return errors.New("a toolset release write cannot both create and address a draft")
+	}
+	if w.NewDraftDefinition != nil && w.NewDraftDefinition.IsZero() {
+		return errors.New("encrypted toolset definition is required")
+	}
+	if w.DraftGeneration != 0 {
+		if err := validateToolSetGenerationAddress(id, w.DraftGeneration); err != nil {
+			return err
+		}
+		if err := validateToolSetGenerationRevision(w.DraftRevision); err != nil {
+			return err
+		}
+	}
+	if w.DraftDefinition != nil {
+		if w.DraftGeneration == 0 {
+			return errors.New("a replacement draft definition requires a draft generation")
+		}
+		if w.DraftDefinition.IsZero() {
+			return errors.New("encrypted toolset definition is required")
+		}
+	}
+	if w.Publish && w.NewDraftDefinition == nil && w.DraftGeneration == 0 {
+		return errors.New("publishing requires a created or addressed draft")
+	}
+	if w.Selector == nil && w.NewDraftDefinition == nil && w.DraftDefinition == nil && !w.Publish {
+		return errors.New("a toolset release write must change something")
+	}
+	return nil
+}
+
+// WriteToolSetRelease applies w to the live ToolSet id in one transaction and
+// records one ToolSet change covering everything it changed: Spec for a
+// selector or definition write and State for a publication. Any failure,
+// including a stale selector or draft revision, rolls back every part.
+func (s *service) WriteToolSetRelease(
+	ctx context.Context,
+	id apid.ID,
+	w ToolSetReleaseWrite,
+) (*ToolSetReleaseResult, error) {
+	if err := w.validate(id); err != nil {
+		return nil, err
+	}
+
+	result := &ToolSetReleaseResult{}
+	err := s.transactionWithResourceChanges(ctx, func(tx *sql.Tx, changes *resourceChangeRecorder) error {
+		// Lock the parent first, as every generation write does, so allocation,
+		// draft edits, publication and deletion serialize with this write.
+		if _, err := s.lockToolSetForGenerationWrite(ctx, tx, id); err != nil {
+			return err
+		}
+		logical, err := s.getToolSet(ctx, tx, sq.Eq{"id": id})
+		if err != nil {
+			return err
+		}
+
+		var aspects ResourceChangeAspects
+		if w.Selector != nil {
+			if logical, err = s.replaceToolSetSelectorTx(
+				ctx,
+				tx,
+				logical,
+				w.ExpectedSelectorRevision,
+				*w.Selector,
+			); err != nil {
+				return err
+			}
+			aspects |= ResourceChangeAspectSpec
+		}
+
+		generation, revision := w.DraftGeneration, w.DraftRevision
+		switch {
+		case w.NewDraftDefinition != nil:
+			if result.Generation, err = s.insertToolSetDraftTx(
+				ctx,
+				tx,
+				id,
+				*w.NewDraftDefinition,
+			); err != nil {
+				return err
+			}
+			generation, revision = result.Generation.Generation, result.Generation.Revision
+			aspects |= ResourceChangeAspectSpec
+		case w.DraftDefinition != nil:
+			if result.Generation, err = s.replaceToolSetDraftTx(
+				ctx,
+				tx,
+				id,
+				generation,
+				revision,
+				*w.DraftDefinition,
+			); err != nil {
+				return err
+			}
+			revision = result.Generation.Revision
+			aspects |= ResourceChangeAspectSpec
+		}
+
+		if w.Publish {
+			if result.Generation, err = s.publishToolSetDraftTx(
+				ctx,
+				tx,
+				id,
+				generation,
+				revision,
+			); err != nil {
+				return err
+			}
+			aspects |= ResourceChangeAspectState
+		}
+
+		result.ToolSet = logical
+		return changes.recordChange(
+			ResourceChangeKindToolSet,
+			id,
+			logical.Namespace,
+			aspects,
+		)
+	})
+	if err != nil {
+		return nil, err
+	}
+	
+	return result, nil
+}
+
+// validateToolSetSelectorRevision rejects an expected selector revision that
+// can never match or can no longer advance.
+func validateToolSetSelectorRevision(revision uint64) error {
+	if revision == 0 || revision >= math.MaxInt64 {
+		return errors.New("expected selector revision must be positive and allow a signed 64-bit increment")
+	}
+	return nil
+}
+
+// replaceToolSetSelectorTx replaces existing's connection selector within tx
+// when its selector revision still equals expectedRevision, advancing the
+// revision even for an identical policy. existing must be the live row read
+// within tx. It records nothing; the caller records the Spec change.
+func (s *service) replaceToolSetSelectorTx(
+	ctx context.Context,
+	tx *sql.Tx,
+	existing *ToolSet,
+	expectedRevision uint64,
+	selector toolsetschema.ConnectionSelector,
+) (*ToolSet, error) {
+	if existing.SelectorRevision != expectedRevision {
+		return nil, ErrToolSetSelectorRevisionConflict
+	}
+	if err := selector.ValidateForNamespace(
+		existing.Namespace,
+		nil, // validation context
+	); err != nil {
+		return nil, fmt.Errorf("invalid toolset connection selector: %w", err)
+	}
+
+	// The conditional UPDATE is the concurrency guarantee when the caller has
+	// not locked the row.
+	var result ToolSet
+	err := s.sq.
+		Update(ToolSetsTable).
+		Set("connection_selector", toolSetSelectorDB(selector)).
+		Set("selector_revision", sq.Expr("selector_revision + 1")).
+		Set("updated_at", apctx.GetClock(ctx).Now()).
+		Where(sq.Eq{
+			"id":                existing.Id,
+			"selector_revision": expectedRevision,
+			"deleted_at":        nil,
+		}).
+		Suffix("RETURNING " + strings.Join(result.cols(), ", ")).
+		RunWith(tx).
+		QueryRowContext(ctx).
+		Scan(result.fields()...)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrToolSetSelectorRevisionConflict
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &result, nil
+}
+
+// insertToolSetDraftTx creates a revision-one draft under the ToolSet id within
+// tx, allocating the next number across all historical rows, including
+// tombstones. An existing live draft returns ErrDuplicate. The caller must hold
+// lockToolSetForGenerationWrite and records the change.
+func (s *service) insertToolSetDraftTx(
+	ctx context.Context,
+	tx *sql.Tx,
+	id apid.ID,
+	definition encfield.EncryptedField,
+) (*ToolSetGeneration, error) {
+	now := apctx.GetNowMicrosecond(ctx)
+	result := ToolSetGeneration{
+		ToolSetId:           id,
+		Generation:          1,
+		State:               toolsetschema.ToolSetReleaseStateDraft,
+		EncryptedDefinition: definition,
+		Revision:            1,
+		CreatedAt:           now,
+		UpdatedAt:           now,
+		EncryptedAt:         &now,
+	}
+	if err := result.Validate(); err != nil {
+		return nil, err
+	}
+
+	var previous uint64
+	err := s.sq.
+		Select("COALESCE(MAX(generation), 0)").
+		From(ToolSetGenerationsTable).
+		Where(sq.Eq{"tool_set_id": id}).
+		RunWith(tx).
+		QueryRowContext(ctx).
+		Scan(&previous)
+	if err != nil {
+		return nil, err
+	}
+	if previous >= math.MaxInt64 {
+		return nil, errors.New("toolset generation number exhausted")
+	}
+	result.Generation = previous + 1
+
+	_, err = s.sq.
+		Insert(ToolSetGenerationsTable).
+		Columns(result.cols()...).
+		Values(result.values()...).
+		RunWith(tx).
+		ExecContext(ctx)
+	if err != nil {
+		return nil, wrapDatabaseMutationError("failed to create toolset generation", err)
+	}
+	return &result, nil
+}
+
+// replaceToolSetDraftTx replaces the definition of the draft at generation
+// within tx, only if it is still at expectedRevision, and advances its
+// revision. A published or stale draft returns
+// ErrToolSetGenerationRevisionConflict. The caller must hold
+// lockToolSetForGenerationWrite and records the change.
+func (s *service) replaceToolSetDraftTx(
+	ctx context.Context,
+	tx *sql.Tx,
+	id apid.ID,
+	generation uint64,
+	expectedRevision uint64,
+	definition encfield.EncryptedField,
+) (*ToolSetGeneration, error) {
+	current, err := s.getToolSetGeneration(ctx, tx, sq.Eq{
+		"g.tool_set_id": id,
+		"g.generation":  generation,
+	})
+	if err != nil {
+		return nil, err
+	}
+	if current.State != toolsetschema.ToolSetReleaseStateDraft ||
+		current.Revision != expectedRevision ||
+		expectedRevision == math.MaxInt64 {
+		return nil, ErrToolSetGenerationRevisionConflict
+	}
+
+	now := apctx.GetClock(ctx).Now()
+	var result ToolSetGeneration
+	err = s.sq.
+		Update(ToolSetGenerationsTable).
+		Set("encrypted_definition", definition).
+		Set("revision", sq.Expr("revision + 1")).
+		Set("updated_at", now).
+		Set("encrypted_at", now).
+		Where(sq.Eq{
+			"tool_set_id": id,
+			"generation":  generation,
+			"state":       toolsetschema.ToolSetReleaseStateDraft,
+			"revision":    expectedRevision,
+			"deleted_at":  nil,
+		}).
+		Suffix("RETURNING " + strings.Join(result.cols(), ", ")).
+		RunWith(tx).
+		QueryRowContext(ctx).
+		Scan(result.fields()...)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrToolSetGenerationRevisionConflict
+	}
+	if err != nil {
+		return nil, fmt.Errorf("failed to update toolset draft: %w", err)
+	}
+	return &result, nil
+}
+
+// publishToolSetDraftTx promotes the draft at generation to primary within tx,
+// only if it is still at expectedRevision, and demotes the previous primary to
+// active. A published or stale draft returns
+// ErrToolSetGenerationRevisionConflict. The caller must hold
+// lockToolSetForGenerationWrite and records the change.
+func (s *service) publishToolSetDraftTx(
+	ctx context.Context,
+	tx *sql.Tx,
+	id apid.ID,
+	generation uint64,
+	expectedRevision uint64,
+) (*ToolSetGeneration, error) {
+	current, err := s.getToolSetGeneration(ctx, tx, sq.Eq{
+		"g.tool_set_id": id,
+		"g.generation":  generation,
+	})
+	if err != nil {
+		return nil, err
+	}
+	if current.State != toolsetschema.ToolSetReleaseStateDraft ||
+		current.Revision != expectedRevision {
+		return nil, ErrToolSetGenerationRevisionConflict
+	}
+
+	// Release the unique primary slot before promoting the draft. Rollback
+	// restores the former primary if promotion or commit fails.
+	now := apctx.GetClock(ctx).Now()
+	_, err = s.sq.
+		Update(ToolSetGenerationsTable).
+		Set("state", toolsetschema.ToolSetReleaseStateActive).
+		Set("updated_at", now).
+		Where(sq.Eq{
+			"tool_set_id": id,
+			"state":       toolsetschema.ToolSetReleaseStatePrimary,
+			"deleted_at":  nil,
+		}).
+		RunWith(tx).
+		ExecContext(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("failed to demote previous toolset primary: %w", err)
+	}
+
+	var result ToolSetGeneration
+	err = s.sq.
+		Update(ToolSetGenerationsTable).
+		Set("state", toolsetschema.ToolSetReleaseStatePrimary).
+		Set("updated_at", now).
+		Where(sq.Eq{
+			"tool_set_id": id,
+			"generation":  generation,
+			"state":       toolsetschema.ToolSetReleaseStateDraft,
+			"revision":    expectedRevision,
+			"deleted_at":  nil,
+		}).
+		Suffix("RETURNING " + strings.Join(result.cols(), ", ")).
+		RunWith(tx).
+		QueryRowContext(ctx).
+		Scan(result.fields()...)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrToolSetGenerationRevisionConflict
+	}
+	if err != nil {
+		return nil, fmt.Errorf("failed to publish toolset generation: %w", err)
+	}
+	return &result, nil
+}

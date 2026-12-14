@@ -187,6 +187,39 @@ func TestToolSetChangeSubscriber(t *testing.T) {
 	_, err = r.db.GetToolSetBindingForConnection(r.ctx, id, connection.Id)
 	require.NoError(t, err)
 
+	// ToolSet creation, definition and state can change membership; its own
+	// labels, annotations and deletion cannot.
+	toolSetChange := func(aspects ChangeAspects) ResourceChange {
+		return ResourceChange{
+			Kind:       ResourceKindToolSet,
+			ResourceId: id,
+			Namespace:  "root.team_a",
+			Aspects:    aspects,
+		}
+	}
+	for _, aspects := range []ChangeAspects{
+		AspectCreated | AspectLabels,
+		AspectSpec,
+		AspectState,
+		AspectSpec | AspectLabels,
+	} {
+		require.True(t, sub.Interested(toolSetChange(aspects)), "aspects %d", aspects)
+	}
+	for _, aspects := range []ChangeAspects{
+		AspectLabels,
+		AspectAnnotations,
+		AspectDeleted,
+	} {
+		require.False(t, sub.Interested(toolSetChange(aspects)), "aspects %d", aspects)
+	}
+
+	// A ToolSet change runs that ToolSet's pass, which binds a connection the
+	// connection-side pass has not seen.
+	other := r.connection(t, "root.team_a", "other", database.ConnectionStateConfigured, map[string]string{"provider": "calendar"})
+	require.NoError(t, sub.Handle(r.ctx, toolSetChange(AspectSpec)))
+	_, err = r.db.GetToolSetBindingForConnection(r.ctx, id, other.Id)
+	require.NoError(t, err)
+
 	// The subscriber's sweep runs on the existing schedule.
 	require.Equal(t, toolSetSweepCronspec, sub.SweepCronspec())
 }

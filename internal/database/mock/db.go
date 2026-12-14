@@ -2967,3 +2967,18 @@ func (mr *MockDBMockRecorder) UpsertNotification(ctx, upsert interface{}) *gomoc
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "UpsertNotification", reflect.TypeOf((*MockDB)(nil).UpsertNotification), ctx, upsert)
 }
+
+// WriteToolSetRelease mocks base method.
+func (m *MockDB) WriteToolSetRelease(ctx context.Context, id apid.ID, w database.ToolSetReleaseWrite) (*database.ToolSetReleaseResult, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "WriteToolSetRelease", ctx, id, w)
+	ret0, _ := ret[0].(*database.ToolSetReleaseResult)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// WriteToolSetRelease indicates an expected call of WriteToolSetRelease.
+func (mr *MockDBMockRecorder) WriteToolSetRelease(ctx, id, w interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "WriteToolSetRelease", reflect.TypeOf((*MockDB)(nil).WriteToolSetRelease), ctx, id, w)
+}

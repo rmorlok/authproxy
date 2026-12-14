@@ -468,6 +468,29 @@ Every resource records its changes, subscribed or not:
   resources, and `TestEveryResourceKindRecordsChanges` covers every kind's
   writes on both providers.
 
+ToolSet writes moved onto the outbox too:
+
+- **No direct triggers.** ToolSet create, update and publication no longer
+  queue `core:reconcile_toolset` after their commits. The `toolsets`
+  subscriber is also interested in ToolSet changes with `AspectCreated`,
+  `AspectSpec` or `AspectState`, and runs that ToolSet's pass
+  (`reconcileToolSet`). `enqueueToolSetReconcile` was removed. The sweep and
+  connector migration still queue `core:reconcile_toolset`.
+- **Spec is broad.** The database records a selector change, a rename and a
+  draft edit all as `AspectSpec`, so renames and draft edits also run a pass
+  that changes nothing. The pass is idempotent, so this only costs reads.
+- **One release write.** A pass can run after any commit, so a patch's
+  selector change, draft write and publication must not commit separately.
+  Committed apart, a pass between them could install the outgoing primary
+  under the new selector, or the new primary under the old one, and binding
+  pins would keep either. `WriteToolSetRelease` applies the selector revision
+  check, the selector, the draft write and the publication in one transaction
+  and records one change with `AspectSpec`, `AspectState` or both. A stale
+  selector or draft revision rolls back every part. Validation, compilation
+  and encryption happen before the transaction opens. `CreateToolSet` and the
+  generation endpoints use the same write, so a draft and its publication also
+  commit together.
+
 ## Failure behavior
 
 | Failure | Result |
