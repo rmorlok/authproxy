@@ -215,6 +215,7 @@ func GetGinServer(
 	routesRateLimits.Register(api)
 	routesTools.Register(api)
 	routesToolSets.Register(api)
+	common_routes.NewAgentToolsRoutes(authService, dm.GetCoreService()).Register(api)
 	routesRequestEvents.Register(api)
 	routesActors.Register(api)
 	routesTaskMonitoring.Register(api)

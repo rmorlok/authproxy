@@ -8,6 +8,7 @@ import (
 	authcore "github.com/rmorlok/authproxy/internal/apauth/core"
 	"github.com/rmorlok/authproxy/internal/apid"
 	"github.com/rmorlok/authproxy/internal/database"
+	schemaapi "github.com/rmorlok/authproxy/internal/schema/api"
 	scommon "github.com/rmorlok/authproxy/internal/schema/common"
 	cfgschema "github.com/rmorlok/authproxy/internal/schema/config"
 	actorschema "github.com/rmorlok/authproxy/internal/schema/resources/actor"
@@ -697,6 +698,11 @@ type C interface {
 
 	// GetTool returns the management view of a live standalone or generated Tool.
 	GetTool(ctx context.Context, id apid.ID) (Tool, error)
+
+	// DescribeTool returns the usage descriptor for a Tool on which the request
+	// has an effective invocation grant. Missing and denied Tools both return
+	// ErrNotFound. An empty detail selects the full captured schemas.
+	DescribeTool(ctx context.Context, ra *authcore.RequestAuth, id apid.ID, detail schemaapi.ToolSchemaDetail) (*schemaapi.ToolDescriptor, error)
 
 	// CreateTool resolves the connection, compiles the definition, and publishes
 	// revision 1 of a new standalone Tool. Generated ownership cannot be created.

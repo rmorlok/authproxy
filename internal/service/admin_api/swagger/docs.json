@@ -572,6 +572,81 @@
                 ]
             }
         },
+        "/agent/tools/{id}": {
+            "get": {
+                "description": "Return one Tool's authorized usage descriptor. Denied and missing Tools both return 404.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "agent"
+                ],
+                "summary": "Describe a permitted Tool",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Tool ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "enum": [
+                            "none",
+                            "full"
+                        ],
+                        "type": "string",
+                        "default": "full",
+                        "description": "Schema detail",
+                        "name": "schema",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/openapi.ToolDescriptorJson"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/routes.ErrorResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/routes.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/routes.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/routes.ErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/routes.ErrorResponse"
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ]
+            }
+        },
         "/connections": {
             "get": {
                 "description": "List connections with optional filtering and pagination. Results are ordered by id unless orderBy is set.",
@@ -6798,6 +6873,107 @@
                 }
             }
         },
+        "api.ToolConnectionIdentity": {
+            "type": "object",
+            "properties": {
+                "id": {
+                    "type": "string"
+                },
+                "name": {
+                    "type": "string"
+                }
+            }
+        },
+        "api.ToolDescriptorHints": {
+            "type": "object",
+            "properties": {
+                "destructive": {
+                    "$ref": "#/definitions/api.ToolHint"
+                },
+                "idempotent": {
+                    "$ref": "#/definitions/api.ToolHint"
+                },
+                "readOnly": {
+                    "$ref": "#/definitions/api.ToolHint"
+                }
+            }
+        },
+        "api.ToolHint": {
+            "type": "object",
+            "properties": {
+                "provenance": {
+                    "$ref": "#/definitions/api.ToolHintProvenance"
+                },
+                "value": {
+                    "type": "boolean"
+                }
+            }
+        },
+        "api.ToolHintProvenance": {
+            "type": "string",
+            "enum": [
+                "administrator",
+                "provider"
+            ],
+            "x-enum-varnames": [
+                "ToolHintProvenanceAdministrator",
+                "ToolHintProvenanceProvider"
+            ]
+        },
+        "api.ToolReadiness": {
+            "type": "object",
+            "properties": {
+                "message": {
+                    "type": "string"
+                },
+                "reason": {
+                    "type": "string"
+                },
+                "state": {
+                    "$ref": "#/definitions/api.ToolReadinessState"
+                }
+            }
+        },
+        "api.ToolReadinessState": {
+            "type": "string",
+            "enum": [
+                "ready",
+                "unavailable",
+                "unknown"
+            ],
+            "x-enum-varnames": [
+                "ToolReadinessStateReady",
+                "ToolReadinessStateUnavailable",
+                "ToolReadinessStateUnknown"
+            ]
+        },
+        "api.ToolSchemaDetail": {
+            "type": "string",
+            "enum": [
+                "none",
+                "compact",
+                "full"
+            ],
+            "x-enum-varnames": [
+                "ToolSchemaDetailNone",
+                "ToolSchemaDetailCompact",
+                "ToolSchemaDetailFull"
+            ]
+        },
+        "api.ToolSetIdentity": {
+            "type": "object",
+            "properties": {
+                "generation": {
+                    "type": "integer"
+                },
+                "id": {
+                    "type": "string"
+                },
+                "name": {
+                    "type": "string"
+                }
+            }
+        },
         "auth.Permission": {
             "type": "object",
             "properties": {
@@ -9204,6 +9380,76 @@
                     ]
                 },
                 "type": {
+                    "type": "string"
+                }
+            }
+        },
+        "openapi.ToolDescriptorJson": {
+            "type": "object",
+            "properties": {
+                "apiVersion": {
+                    "$ref": "#/definitions/meta.APIVersion"
+                },
+                "catalogRevision": {
+                    "description": "CatalogRevision applies only to a generated tool's connection-specific MCP\ncatalog. Omit it for standalone, explicit, and OpenAPI tools.",
+                    "type": "integer"
+                },
+                "connection": {
+                    "$ref": "#/definitions/api.ToolConnectionIdentity"
+                },
+                "connectionHealth": {
+                    "description": "ConnectionHealth is an optional probe/credential observation, not an\navailability decision. Unhealthy probes can coexist with a ready tool.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/connection.ConnectionHealthStatus"
+                        }
+                    ]
+                },
+                "description": {
+                    "type": "string"
+                },
+                "examples": {
+                    "description": "Examples is an array of argument objects, available only with full detail.\nEach object may contain arbitrary nested JSON values.",
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "additionalProperties": true
+                    }
+                },
+                "hints": {
+                    "$ref": "#/definitions/api.ToolDescriptorHints"
+                },
+                "inputSchema": {
+                    "description": "InputSchema is a JSON Schema 2020-12 object. Its root declares type object\nfor the Tool's arguments when schema detail is full.",
+                    "type": "object",
+                    "additionalProperties": true
+                },
+                "kind": {
+                    "type": "string"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "outputSchema": {
+                    "description": "OutputSchema is a JSON Schema 2020-12 object or boolean, included with full\ndetail when defined. Swagger 2 cannot express this union,\nso its documentation type is unconstrained."
+                },
+                "readiness": {
+                    "$ref": "#/definitions/api.ToolReadiness"
+                },
+                "revision": {
+                    "type": "integer"
+                },
+                "schema": {
+                    "$ref": "#/definitions/api.ToolSchemaDetail"
+                },
+                "toolId": {
+                    "type": "string"
+                },
+                "toolSet": {
+                    "$ref": "#/definitions/api.ToolSetIdentity"
+                },
+                "usage": {
+                    "description": "Full detail may include bounded guidance and an array of argument objects.\nExamples remain opaque JSON so nested nulls and large numbers survive.",
                     "type": "string"
                 }
             }

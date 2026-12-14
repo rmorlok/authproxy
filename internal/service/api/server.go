@@ -184,6 +184,7 @@ func GetGinServer(dm *service.DependencyManager) (httpServer *http.Server, httpH
 	routesRateLimits.Register(api)
 	routesTools.Register(api)
 	routesToolSets.Register(api)
+	common_routes.NewAgentToolsRoutes(authService, dm.GetCoreService()).Register(api)
 	routesNotifications.Register(api)
 
 	return service.GetServerAndHealthChecker(server, healthChecker)

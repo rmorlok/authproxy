@@ -71,6 +71,7 @@ func newToolsTestSetup(t *testing.T, opts ...core.Option) (*toolsTestSetup, map[
 	r := apgin.ForTest(nil)
 	NewToolsRoutes(cfg, auth, c).Register(r)
 	NewToolSetsRoutes(cfg, auth, c).Register(r)
+	NewAgentToolsRoutes(auth, c).Register(r)
 	NewConnectionsRoutes(cfg, auth, db, rds, c, h, e, aplog.NewNoopLogger()).Register(r)
 
 	ctx := context.Background()

@@ -17,11 +17,11 @@ import (
 // maxToolDescriptorDescriptionRunes bounds the authored description shown to agents.
 const maxToolDescriptorDescriptionRunes = 512
 
-// describeTool returns usage metadata for the same captured revision and
+// DescribeTool returns usage metadata for the same captured revision and
 // connection that passed invocation authorization. It supports full schemas or
 // no schemas, with full as the default. Missing Tools and Tools without a
 // matching invocation grant both return ErrNotFound.
-func (s *service) describeTool(
+func (s *service) DescribeTool(
 	ctx context.Context,
 	ra *authcore.RequestAuth,
 	id apid.ID,

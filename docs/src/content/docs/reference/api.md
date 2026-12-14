@@ -267,6 +267,28 @@ request events, task history, or other operational projections as if they were
 durable resources. See [connector migration notifications](/operations/connector-generation-migrations/#notifications)
 for the separate actor-specific notification projection and its view actions.
 
+## Agent Tool descriptor
+
+Use `GET /api/v1/agent/tools/{id}` on the application or Admin API to describe
+one Tool by its ID. The response is an `authproxy.net/v1alpha1` `ToolDescriptor`
+with `toolId`, `revision`, `name`, `description`, and the bound connection's ID
+and name in `connection`. For a generated Tool, `toolSet` gives the source
+ToolSet's ID, name, and installed generation. The optional `hints` field
+describes behaviors such as read-only use or idempotence.
+
+The default `schema=full` includes `inputSchema` and, where defined,
+`outputSchema`. Use `schema=none` to omit both. The `schema` response field
+reports the detail returned. An unsupported value returns `400 Bad Request`.
+
+An authorized Tool with known unavailability still returns `200 OK`, with
+`readiness.state` set to `unavailable` and a reason. For example, its connection
+may need setup. `connectionHealth`, when present, describes probe or credential
+health separately. The descriptor is read-only, and responses use
+`Cache-Control: private, no-store`.
+
+A missing Tool and a Tool the authenticated caller cannot describe both return
+`404 Not Found`. See the [Tool permission rules](/security/permission-resources-and-verbs/#tool-permissions).
+
 ## ToolSet binding installation status
 
 `GET /api/v1/connections/{id}/toolsets` returns the bindings visible to the caller.

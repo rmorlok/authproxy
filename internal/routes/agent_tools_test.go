@@ -1,0 +1,161 @@
+package routes
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+
+	authservice "github.com/rmorlok/authproxy/internal/apauth/service"
+	"github.com/rmorlok/authproxy/internal/apid"
+	"github.com/rmorlok/authproxy/internal/database"
+	schemaapi "github.com/rmorlok/authproxy/internal/schema/api"
+	authschema "github.com/rmorlok/authproxy/internal/schema/auth"
+	"github.com/stretchr/testify/require"
+)
+
+// agentDescribeGrant builds a connection grant for the specified namespace and
+// optional exact connection ID. Tool permissions are connection verbs.
+func agentDescribeGrant(namespace string, id apid.ID, verbs ...string) []authschema.Permission {
+	grant := authschema.Permission{Namespace: namespace, Resources: []string{"connections"}, Verbs: verbs}
+	if !id.IsNil() {
+		grant.ResourceIds = []string{id.String()}
+	}
+	return []authschema.Permission{grant}
+}
+
+// agentDescribeToken signs separate actor grants and JWT restrictions.
+func agentDescribeToken(t *testing.T, s *toolsTestSetup, actor, scope []authschema.Permission) string {
+	t.Helper()
+	token, err := s.AuthUtil.GenerateScopedBearerToken(t.Context(), "tool-describe-agent", "root", actor, scope)
+	require.NoError(t, err)
+	return token
+}
+
+// agentDescribeRequest sends an agent GET with the supplied bearer token.
+func agentDescribeRequest(t *testing.T, s *toolsTestSetup, path, token string) *httptest.ResponseRecorder {
+	t.Helper()
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, path, nil)
+	if token != "" {
+		req.Header.Set(authservice.JwtHeaderKey, authservice.JwtBearerHeaderVal(token))
+	}
+	w := httptest.NewRecorder()
+	s.Gin.ServeHTTP(w, req)
+	return w
+}
+
+// TestAgentDescribeTool uses real publication and authorization to verify that
+// the agent route returns safe descriptors under correctly scoped Tool grants.
+func TestAgentDescribeTool(t *testing.T) {
+	const lookup, read = "tool:calendar.list", "tool:readonly"
+	const inputSchema = `{"type":"object","properties":{"limit":{"type":"integer","maximum":9007199254740993}}}`
+	s, connections := newToolsTestSetup(t)
+	calendar := connections["calendar"]
+	installToolJavascriptConnector(t, s, calendar, calendar.ConnectorGeneration, "", database.ConnectorGenerationStatePrimary)
+
+	// Publish a Tool whose executable source and management metadata must stay private.
+	body := javascriptToolBody(calendar, "calendar-lookup", `async function execute() { return "private executable source"; }`)
+	toolSpec := body["spec"].(map[string]any)
+	toolSpec["inputSchema"] = json.RawMessage(inputSchema)
+	toolSpec["outputSchema"] = false
+	body["metadata"].(map[string]any)["annotations"] = map[string]string{"note": "private management annotation"}
+	created := s.do(t, http.MethodPost, "/tools", body, authschema.AllPermissions())
+	require.Equal(t, http.StatusOK, created.Code, created.Body.String())
+	toolID := decodeTool(t, created).Metadata.ID
+	path := "/agent/tools/" + toolID
+
+	// The actor and JWT share only one exact alias on this connection. Neither grants proxy.
+	actor := agentDescribeGrant(calendar.Namespace, calendar.Id, lookup, read)
+	token := agentDescribeToken(t, s, actor, agentDescribeGrant(calendar.Namespace, calendar.Id, lookup))
+
+	t.Run("requires authentication", func(t *testing.T) {
+		w := agentDescribeRequest(t, s, path, "")
+		require.Equal(t, http.StatusUnauthorized, w.Code, w.Body.String())
+		require.Equal(t, "private, no-store", w.Header().Get("Cache-Control"))
+	})
+
+	t.Run("projects only safe fields at the requested schema detail", func(t *testing.T) {
+		for _, test := range []struct {
+			query  string
+			detail schemaapi.ToolSchemaDetail
+		}{
+			{"", schemaapi.ToolSchemaDetailFull},
+			{"?schema=full", schemaapi.ToolSchemaDetailFull},
+			{"?schema=none", schemaapi.ToolSchemaDetailNone},
+		} {
+			w := agentDescribeRequest(t, s, path+test.query, token)
+			require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+			require.Equal(t, "private, no-store", w.Header().Get("Cache-Control"))
+
+			var got schemaapi.ToolDescriptor
+			require.NoError(t, json.Unmarshal(w.Body.Bytes(), &got))
+			require.NoError(t, got.Validate(nil))
+			require.Equal(t, toolID, got.ToolID)
+			require.Equal(t, uint64(1), got.Revision)
+			require.Equal(t, "calendar-lookup", got.Name)
+			require.Equal(t, schemaapi.ToolConnectionIdentity{ID: calendar.Id.String(), Name: string(calendar.Name)}, got.Connection)
+			require.Equal(t, schemaapi.ToolReadinessStateReady, got.Readiness.State)
+			require.Equal(t, test.detail, got.Schema)
+			if test.detail == schemaapi.ToolSchemaDetailFull {
+				// Canonicalization can reorder keys. Check the large integer separately for precision.
+				require.JSONEq(t, inputSchema, string(got.InputSchema))
+				require.Contains(t, string(got.InputSchema), "9007199254740993")
+				require.Equal(t, "false", string(got.OutputSchema))
+			} else {
+				require.NotContains(t, w.Body.String(), `"inputSchema"`)
+				require.NotContains(t, w.Body.String(), `"outputSchema"`)
+			}
+
+			// Authorized describe never returns execution aliases or management fields.
+			for _, private := range []string{
+				lookup, read, `"javascript"`, `"verbs"`, `"annotations"`, calendar.ConnectorId.String(),
+				"private executable source", "private management annotation", calendar.Namespace,
+			} {
+				require.NotContains(t, w.Body.String(), private)
+			}
+		}
+	})
+
+	t.Run("rejects malformed schema details and a connection ID", func(t *testing.T) {
+		for _, query := range []string{"?schema=", "?schema=compact", "?schema=invalid", "?schema=full&schema=none", "?schema=none&schema=none"} {
+			w := agentDescribeRequest(t, s, path+query, token)
+			require.Equal(t, http.StatusBadRequest, w.Code, "%s: %s", query, w.Body.String())
+		}
+		w := agentDescribeRequest(t, s, "/agent/tools/"+calendar.Id.String(), token)
+		require.Equal(t, http.StatusBadRequest, w.Code, w.Body.String())
+	})
+
+	t.Run("uses the same not-found response for missing and hidden Tools", func(t *testing.T) {
+		missing := agentDescribeRequest(t, s, "/agent/tools/"+apid.New(apid.PrefixTool).String(), token)
+		require.Equal(t, http.StatusNotFound, missing.Code, missing.Body.String())
+		require.Equal(t, "private, no-store", missing.Header().Get("Cache-Control"))
+		require.JSONEq(t, `{"error":"Tool not found"}`, missing.Body.String())
+
+		// Each token is a valid restriction of the actor's grants, but none
+		// shares an invocation alias on the Tool's connection.
+		actor := agentDescribeGrant("root.**", apid.Nil, lookup, read, "get", "proxy")
+		for _, scope := range [][]authschema.Permission{
+			agentDescribeGrant(calendar.Namespace, calendar.Id, "get"),
+			agentDescribeGrant(calendar.Namespace, calendar.Id, "proxy"),
+			agentDescribeGrant("root.other", apid.Nil, lookup),
+			agentDescribeGrant(calendar.Namespace, connections["crm"].Id, read),
+		} {
+			denied := agentDescribeRequest(t, s, path, agentDescribeToken(t, s, actor, scope))
+			require.Equal(t, http.StatusNotFound, denied.Code, denied.Body.String())
+			require.JSONEq(t, missing.Body.String(), denied.Body.String())
+			require.NotContains(t, denied.Body.String(), toolID)
+		}
+	})
+
+	t.Run("describes an authorized Tool on a disabled connection", func(t *testing.T) {
+		// Connection state changes readiness while the existing Tool grant still applies.
+		require.NoError(t, s.Db.SetConnectionState(t.Context(), calendar.Id, database.ConnectionStateDisabled))
+		w := agentDescribeRequest(t, s, path, token)
+		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+		var got schemaapi.ToolDescriptor
+		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &got))
+		require.Equal(t, toolID, got.ToolID)
+		require.Equal(t, schemaapi.ToolReadinessStateUnavailable, got.Readiness.State)
+		require.Equal(t, "CONNECTION_UNAVAILABLE", got.Readiness.Reason)
+	})
+}
