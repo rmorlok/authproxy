@@ -97,7 +97,11 @@ func (s *service) CreateToolSet(
 		return nil, mapToolSetDatabaseError(err)
 	}
 
-	return &ToolSet{logical: *release.ToolSet, generation: *release.Generation, definition: candidate.Spec.Definition}, nil
+	return &ToolSet{
+		logical:    *release.ToolSet,
+		generation: *release.Generation,
+		definition: candidate.Spec.Definition,
+	}, nil
 }
 
 // UpdateToolSet applies a patch through the logical endpoint. Metadata and
@@ -369,7 +373,15 @@ func (s *service) UpdateToolSetGeneration(
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrInvalidArgument, err)
 	}
-	return s.writeToolSetDraft(ctx, logical, row, &desired.Spec.Definition, hasDefinition, desired.Spec.Release.DesiredState, nil)
+	return s.writeToolSetDraft(
+		ctx,
+		logical,
+		row,
+		&desired.Spec.Definition,
+		hasDefinition,
+		desired.Spec.Release.DesiredState,
+		nil, // selector
+	)
 }
 
 // DeleteToolSet soft-deletes the logical ToolSet. Its generations become
@@ -468,7 +480,11 @@ func (s *service) createToolSetDraft(
 	if err != nil {
 		return nil, mapToolSetDatabaseError(err)
 	}
-	return &ToolSet{logical: *release.ToolSet, generation: *release.Generation, definition: *definition}, nil
+	return &ToolSet{
+		logical:    *release.ToolSet,
+		generation: *release.Generation,
+		definition: *definition,
+	}, nil
 }
 
 // writeToolSetDraft replaces a draft's definition when replace is set and
@@ -486,12 +502,17 @@ func (s *service) writeToolSetDraft(
 	selector *toolSetSelectorChange,
 ) (iface.ToolSet, error) {
 	publish := desiredState == toolsetschema.ToolSetReleaseStatePrimary
-	w := database.ToolSetReleaseWrite{Publish: publish}
+
+	w := database.ToolSetReleaseWrite{
+		Publish: publish,
+	}
+
 	if replace || publish {
 		encrypted, err := s.prepareToolSetDefinition(ctx, logical.Namespace, definition)
 		if err != nil {
 			return nil, err
 		}
+
 		w.DraftGeneration = row.Generation
 		w.DraftRevision = row.Revision
 		if replace {
@@ -509,10 +530,16 @@ func (s *service) writeToolSetDraft(
 	if err != nil {
 		return nil, mapToolSetDatabaseError(err)
 	}
+
 	if release.Generation != nil {
 		row = release.Generation
 	}
-	return &ToolSet{logical: *release.ToolSet, generation: *row, definition: *definition}, nil
+
+	return &ToolSet{
+		logical:    *release.ToolSet,
+		generation: *row,
+		definition: *definition,
+	}, nil
 }
 
 // prepareToolSetDefinition validates a generation definition, compiles every
@@ -547,10 +574,12 @@ func (s *service) prepareToolSetDefinition(
 	if err != nil {
 		return encfield.EncryptedField{}, fmt.Errorf("failed to serialize toolset definition: %w", err)
 	}
+
 	encrypted, err := s.encrypt.EncryptForNamespace(ctx, ns, plaintext)
 	if err != nil {
 		return encfield.EncryptedField{}, fmt.Errorf("failed to encrypt toolset definition: %w", err)
 	}
+
 	return encrypted, nil
 }
 
