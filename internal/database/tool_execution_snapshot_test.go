@@ -75,7 +75,9 @@ func TestToolExecutionSnapshotCapturesConnectionAndConnector(t *testing.T) {
 	require.True(t, f.revision.EncryptedAt.Equal(*first.Revision.EncryptedAt))
 	require.Equal(t, *f.connection, first.Connection)
 	require.Equal(t, *f.connector, first.Connector)
+	require.Equal(t, f.tool.Name, first.ToolName)
 	require.Equal(t, apid.Nil, first.ToolSetId)
+	require.Empty(t, first.ToolSetName)
 
 	// Publishing another primary cannot silently migrate this connection's pin.
 	next := testConnectorWithDefinition(f.connector.Id, f.connector.Namespace, f.connector.Name, 2)
@@ -133,7 +135,9 @@ func TestToolExecutionSnapshotStandaloneRetarget(t *testing.T) {
 	target.Id, target.Name, target.ConnectorId = apid.New(apid.PrefixConnection), "other-account", connector.Id
 	require.NoError(t, f.db.CreateConnection(f.ctx, &target))
 
-	// Standalone edits immediately replace the active revision and connection.
+	// Standalone edits replace the active revision, name, and connection together.
+	originalName := f.tool.Name
+	f.tool.Name = "renamed-lookup"
 	f.tool.ConnectionId = target.Id
 	definition := f.revision.EncryptedDefinition
 	definition.Data = "bmV3LWRlZmluaXRpb24="
@@ -148,8 +152,11 @@ func TestToolExecutionSnapshotStandaloneRetarget(t *testing.T) {
 	require.True(t, written.CreatedAt.Equal(current.Revision.CreatedAt))
 	require.Equal(t, connector.Id, current.Connector.Id)
 	require.Equal(t, connector.EncryptedDefinition, current.Connector.EncryptedDefinition)
+	require.Equal(t, f.tool.Name, current.ToolName)
 	require.Equal(t, apid.Nil, current.ToolSetId)
+	require.Empty(t, current.ToolSetName)
 	require.Equal(t, uint64(1), first.Revision.Revision)
+	require.Equal(t, originalName, first.ToolName)
 	require.Equal(t, f.connection.Id, first.Connection.Id)
 	require.Equal(t, f.connector.Id, first.Connector.Id)
 }
@@ -175,12 +182,26 @@ func snapshotInventoryForTest(t *testing.T) *toolSetInventoryFixture {
 func TestToolExecutionSnapshotGeneratedPin(t *testing.T) {
 	f := snapshotInventoryForTest(t)
 	id := f.request.Tools[0].Tool.Id
+	tool, err := f.db.GetTool(f.ctx, id)
+	require.NoError(t, err)
 	first, err := f.db.GetToolExecutionSnapshot(f.ctx, id)
 	require.NoError(t, err)
+	require.Equal(t, tool.Name, first.ToolName)
 	require.Equal(t, f.toolSet.Id, first.ToolSetId)
+	require.Equal(t, f.toolSet.Name, first.ToolSetName)
 	require.Equal(t, f.request.Generation, *first.Revision.SourceGeneration)
 	require.Equal(t, f.connection.Id, first.Connection.Id)
 	require.Nil(t, first.Connection.EncryptedConfiguration)
+
+	// Renaming the ToolSet changes the name on new snapshots of the same revision.
+	renamed, err := f.db.UpdateToolSetMetadata(f.ctx, f.toolSet.Id, "renamed-tools", nil, nil)
+	require.NoError(t, err)
+	current, err := f.db.GetToolExecutionSnapshot(f.ctx, id)
+	require.NoError(t, err)
+	require.Equal(t, renamed.Name, current.ToolSetName)
+	require.Equal(t, f.toolSet.Name, first.ToolSetName)
+	require.Equal(t, first.Revision, current.Revision)
+
 	publishReplacementGenerationForTest(t, f)
 	s := f.db.(*service)
 	_, err = s.sq.Update(ToolSetGenerationsTable).Set("state", toolsetschema.ToolSetReleaseStateArchived).

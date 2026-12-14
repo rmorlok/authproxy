@@ -62,21 +62,9 @@ func (s *service) prepareToolInvocation(
 	}
 
 	captured := authorized.snapshot
-	if captured.Connection.State != database.ConnectionStateConfigured {
-		return nil, errToolConnectionUnavailable
-	}
-
-	// Health is advisory, and a configured connection may be going through
-	// reconfiguration or reauthentication. Neither a failed probe nor an active
-	// setup step alone proves its current configuration/credentials unusable.
-	connector := wrapConnector(captured.Connector, s)
-	definition, err := connector.getDefinitionWithContext(ctx)
+	connector, err := s.loadToolHTTPConnector(ctx, captured)
 	if err != nil {
-		return nil, fmt.Errorf("failed to load tool connection's connector definition: %w", err)
-	}
-
-	if s.getAuthMethodFactory(definition) == nil {
-		return nil, ErrProxyNotImplemented
+		return nil, err
 	}
 
 	// Use the pinned generation directly: getConnectionForDb would reread the
@@ -120,4 +108,25 @@ func (s *service) prepareToolInvocation(
 			ToolSetGeneration:   util.CloneValue(captured.Revision.SourceGeneration),
 		},
 	}, nil
+}
+
+// loadToolHTTPConnector checks the captured connection's lifecycle and pinned
+// connector's HTTP support. It reads only the connector definition and leaves
+// configuration, credentials and client construction to execution preparation.
+func (s *service) loadToolHTTPConnector(ctx context.Context, captured *database.ToolExecutionSnapshot) (*Connector, error) {
+	if captured.Connection.State != database.ConnectionStateConfigured {
+		return nil, errToolConnectionUnavailable
+	}
+
+	// A failed probe or an active reconfiguration step is advisory for a
+	// connection that still has a configured lifecycle state.
+	connector := wrapConnector(captured.Connector, s)
+	definition, err := connector.getDefinitionWithContext(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("failed to load tool connection's connector definition: %w", err)
+	}
+	if s.getAuthMethodFactory(definition) == nil {
+		return nil, ErrProxyNotImplemented
+	}
+	return connector, nil
 }
