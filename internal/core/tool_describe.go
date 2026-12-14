@@ -41,6 +41,7 @@ func (s *service) describeTool(
 	if err != nil {
 		return nil, err
 	}
+
 	readiness, err := s.toolDescriptorReadiness(ctx, authorized)
 	if contextErr := ctx.Err(); contextErr != nil {
 		return nil, contextErr
@@ -70,7 +71,9 @@ func (s *service) describeTool(
 	descriptor.Readiness = readiness
 	health := connectionschema.ConnectionHealthState(snapshot.Connection.HealthState)
 	if connectionschema.IsValidConnectionHealthState(health) {
-		descriptor.ConnectionHealth = &connectionschema.ConnectionHealthStatus{State: health}
+		descriptor.ConnectionHealth = &connectionschema.ConnectionHealthStatus{
+			State: health,
+		}
 	}
 	descriptor.Hints = toolDescriptorHints(definition.Hints)
 	descriptor.Schema = detail
@@ -78,13 +81,17 @@ func (s *service) describeTool(
 		descriptor.InputSchema = slices.Clone(definition.InputSchema)
 		descriptor.OutputSchema = slices.Clone(definition.OutputSchema)
 	}
+
 	return descriptor, nil
 }
 
 // toolDescriptorReadiness checks only conditions known from the authorized
 // capture, with the same configured-connection and connector checks used
 // before invocation. It does not load credentials, configuration, or a client.
-func (s *service) toolDescriptorReadiness(ctx context.Context, authorized *authorizedToolInvocation) (api.ToolReadiness, error) {
+func (s *service) toolDescriptorReadiness(
+	ctx context.Context,
+	authorized *authorizedToolInvocation,
+) (api.ToolReadiness, error) {
 	definition := &authorized.definition
 	if (definition.ProxyHTTP == nil) == (definition.Javascript == nil) {
 		return api.ToolReadiness{
@@ -134,12 +141,17 @@ func toolDescriptorHints(hints *toolschema.BehavioralHints) *api.ToolDescriptorH
 	if hints == nil {
 		return nil
 	}
+
 	hint := func(value *bool) *api.ToolHint {
 		if value == nil {
 			return nil
 		}
-		return &api.ToolHint{Value: *value, Provenance: api.ToolHintProvenanceAdministrator}
+		return &api.ToolHint{
+			Value:      *value,
+			Provenance: api.ToolHintProvenanceAdministrator,
+		}
 	}
+
 	return &api.ToolDescriptorHints{
 		ReadOnly:    hint(hints.ReadOnly),
 		Destructive: hint(hints.Destructive),
