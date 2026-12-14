@@ -339,17 +339,30 @@ func (s *service) UpdateToolSetConnectionSelector(
 		if err != nil {
 			return err
 		}
-		if result, err = s.replaceToolSetSelectorTx(ctx, tx, existing, expectedRevision, selector); err != nil {
+
+		if result, err = s.replaceToolSetSelectorTx(
+			ctx,
+			tx,
+			existing,
+			expectedRevision,
+			selector,
+		); err != nil {
 			return err
 		}
 
 		// Every accepted selector write is a spec change, matching the revision
 		// bump.
-		return changes.recordChange(ResourceChangeKindToolSet, result.Id, result.Namespace, ResourceChangeAspectSpec)
+		return changes.recordChange(
+			ResourceChangeKindToolSet,
+			result.Id,
+			result.Namespace,
+			ResourceChangeAspectSpec,
+		)
 	})
 	if err != nil {
 		return nil, err
 	}
+	
 	return result, nil
 }
 
