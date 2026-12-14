@@ -126,7 +126,13 @@ func (s *service) WriteToolSetRelease(
 
 		var aspects ResourceChangeAspects
 		if w.Selector != nil {
-			if logical, err = s.replaceToolSetSelectorTx(ctx, tx, logical, w.ExpectedSelectorRevision, *w.Selector); err != nil {
+			if logical, err = s.replaceToolSetSelectorTx(
+				ctx,
+				tx,
+				logical,
+				w.ExpectedSelectorRevision,
+				*w.Selector,
+			); err != nil {
 				return err
 			}
 			aspects |= ResourceChangeAspectSpec
@@ -135,13 +141,25 @@ func (s *service) WriteToolSetRelease(
 		generation, revision := w.DraftGeneration, w.DraftRevision
 		switch {
 		case w.NewDraftDefinition != nil:
-			if result.Generation, err = s.insertToolSetDraftTx(ctx, tx, id, *w.NewDraftDefinition); err != nil {
+			if result.Generation, err = s.insertToolSetDraftTx(
+				ctx,
+				tx,
+				id,
+				*w.NewDraftDefinition,
+			); err != nil {
 				return err
 			}
 			generation, revision = result.Generation.Generation, result.Generation.Revision
 			aspects |= ResourceChangeAspectSpec
 		case w.DraftDefinition != nil:
-			if result.Generation, err = s.replaceToolSetDraftTx(ctx, tx, id, generation, revision, *w.DraftDefinition); err != nil {
+			if result.Generation, err = s.replaceToolSetDraftTx(
+				ctx,
+				tx,
+				id,
+				generation,
+				revision,
+				*w.DraftDefinition,
+			); err != nil {
 				return err
 			}
 			revision = result.Generation.Revision
@@ -149,18 +167,30 @@ func (s *service) WriteToolSetRelease(
 		}
 
 		if w.Publish {
-			if result.Generation, err = s.publishToolSetDraftTx(ctx, tx, id, generation, revision); err != nil {
+			if result.Generation, err = s.publishToolSetDraftTx(
+				ctx,
+				tx,
+				id,
+				generation,
+				revision,
+			); err != nil {
 				return err
 			}
 			aspects |= ResourceChangeAspectState
 		}
 
 		result.ToolSet = logical
-		return changes.recordChange(ResourceChangeKindToolSet, id, logical.Namespace, aspects)
+		return changes.recordChange(
+			ResourceChangeKindToolSet,
+			id,
+			logical.Namespace,
+			aspects,
+		)
 	})
 	if err != nil {
 		return nil, err
 	}
+	
 	return result, nil
 }
 

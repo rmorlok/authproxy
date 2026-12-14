@@ -362,7 +362,7 @@ func (s *service) UpdateToolSetConnectionSelector(
 	if err != nil {
 		return nil, err
 	}
-	
+
 	return result, nil
 }
 
