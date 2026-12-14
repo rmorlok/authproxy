@@ -19,6 +19,7 @@ import (
 type toolSetBindingCleanupTest struct {
 	*toolSetReconcileTest
 	deletedToolSet, deletedConnection apid.ID
+	liveConnection                    apid.ID // Connection that stays live but loses one binding.
 	toolSetOrphan, connectionOrphan   apid.ID // Generated Tools that lose one parent.
 	doubleOrphan, unaffected          apid.ID // Generated Tools that lose both or neither.
 }
@@ -46,6 +47,7 @@ func newToolSetBindingCleanupTest(t *testing.T) *toolSetBindingCleanupTest {
 		toolSetReconcileTest: r,
 		deletedToolSet:       deletedToolSet,
 		deletedConnection:    deletedConnection.Id,
+		liveConnection:       liveConnection.Id,
 		toolSetOrphan:        generatedToolID(deletedToolSet, liveConnection.Id),
 		connectionOrphan:     generatedToolID(liveToolSet, deletedConnection.Id),
 		doubleOrphan:         generatedToolID(deletedToolSet, deletedConnection.Id),
@@ -122,8 +124,9 @@ func TestToolSetBindingCleanupSubscriberDeliversDeletedParents(t *testing.T) {
 	r.requireRetiredTools(t, r.toolSetOrphan, r.connectionOrphan, r.doubleOrphan)
 	r.requireLiveTool(t, r.unaffected)
 
-	// Retirement records exactly one deletion per generated Tool, even when
-	// both parents were deleted and their events were delivered again.
+	// Retirement records exactly one deletion per generated Tool and one
+	// connection State change per removed binding, even when both parents
+	// were deleted and their events were delivered again.
 	claim, err := r.db.ClaimResourceChanges(r.ctx, 100, time.Minute)
 	require.NoError(t, err)
 	var recorded []ResourceChange
@@ -134,6 +137,9 @@ func TestToolSetBindingCleanupSubscriberDeliversDeletedParents(t *testing.T) {
 		{Kind: ResourceKindTool, ResourceId: r.toolSetOrphan, Namespace: "root.team_a.sub", Aspects: AspectDeleted},
 		{Kind: ResourceKindTool, ResourceId: r.connectionOrphan, Namespace: "root.team_a", Aspects: AspectDeleted},
 		{Kind: ResourceKindTool, ResourceId: r.doubleOrphan, Namespace: "root.team_a", Aspects: AspectDeleted},
+		{Kind: ResourceKindConnection, ResourceId: r.liveConnection, Namespace: "root.team_a.sub", Aspects: AspectState},
+		{Kind: ResourceKindConnection, ResourceId: r.deletedConnection, Namespace: "root.team_a", Aspects: AspectState},
+		{Kind: ResourceKindConnection, ResourceId: r.deletedConnection, Namespace: "root.team_a", Aspects: AspectState},
 	}, recorded)
 }
 

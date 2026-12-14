@@ -216,18 +216,35 @@ func validateBindingSelectorRevision(revision uint64) error {
 	return nil
 }
 
+// toolSetBindingMembership is what lockToolSetBindingMembership reads about a
+// binding's parents while holding their locks. It stays accurate until the
+// transaction ends.
+type toolSetBindingMembership struct {
+	// selectorRevision is the ToolSet's current selector revision.
+	selectorRevision uint64
+	// selected reports whether the ToolSet's selector currently matches the
+	// connection. It is always false when a parent is deleted.
+	selected bool
+	// parentsLive is false when the ToolSet or the connection is deleted.
+	parentsLive bool
+	// connectionNamespace is the connection's namespace, used to record the
+	// connection's change when the binding is created or removed.
+	connectionNamespace string
+}
+
 // lockToolSetBindingMembership locks both parents, in ToolSet then Connection
 // order, before any transaction reads. The neutral writes preserve metadata and
 // avoid SQLite read-to-write upgrades. Current persisted labels and selector
 // policy remain stable until commit, even if a label update is queued elsewhere.
 // Deleted parents are included so cleanup remains possible; in that case no
 // selector is compiled and parentsLive is false. No credential/config data is read.
+// A missing parent row returns ErrNotFound.
 func (s *service) lockToolSetBindingMembership(
 	ctx context.Context,
 	tx *sql.Tx,
 	toolSetId apid.ID,
 	connectionId apid.ID,
-) (selectorRevision uint64, selected bool, parentsLive bool, err error) {
+) (toolSetBindingMembership, error) {
 	for _, parent := range []struct {
 		table string
 		id    apid.ID
@@ -242,20 +259,20 @@ func (s *service) lockToolSetBindingMembership(
 			RunWith(tx).
 			ExecContext(ctx)
 		if err != nil {
-			return 0, false, false, err
+			return toolSetBindingMembership{}, err
 		}
 
 		count, err := result.RowsAffected()
 		if err != nil {
-			return 0, false, false, err
+			return toolSetBindingMembership{}, err
 		}
 		if count == 0 {
-			return 0, false, false, ErrNotFound
+			return toolSetBindingMembership{}, ErrNotFound
 		}
 	}
 
 	var toolSet ToolSet
-	err = s.sq.
+	err := s.sq.
 		Select(
 			"namespace",
 			"connection_selector",
@@ -273,7 +290,7 @@ func (s *service) lockToolSetBindingMembership(
 			&toolSet.DeletedAt,
 		)
 	if err != nil {
-		return 0, false, false, err
+		return toolSetBindingMembership{}, err
 	}
 
 	var connection Connection
@@ -293,33 +310,40 @@ func (s *service) lockToolSetBindingMembership(
 			&connection.DeletedAt,
 		)
 	if err != nil {
-		return 0, false, false, err
+		return toolSetBindingMembership{}, err
 	}
 
+	membership := toolSetBindingMembership{
+		selectorRevision:    toolSet.SelectorRevision,
+		connectionNamespace: connection.Namespace,
+	}
 	if toolSet.DeletedAt != nil || connection.DeletedAt != nil {
-		return toolSet.SelectorRevision, false, false, nil
+		return membership, nil
 	}
 
 	namespaceMatcher, labelSelector, err := toolSet.ConnectionSelector.Compile(toolSet.Namespace)
 	if err != nil {
-		return 0, false, false, err
+		return toolSetBindingMembership{}, err
 	}
 
 	labels, err := ParseLabelSelector(labelSelector)
 	if err != nil {
-		return 0, false, false, err
+		return toolSetBindingMembership{}, err
 	}
 
-	selected = namespaceschema.Matches(namespaceMatcher, connection.Namespace) &&
+	membership.parentsLive = true
+	membership.selected = namespaceschema.Matches(namespaceMatcher, connection.Namespace) &&
 		labels.Matches(connection.Labels)
 
-	return toolSet.SelectorRevision, selected, true, nil
+	return membership, nil
 }
 
 // CreateToolSetBinding creates a fresh pending identity only when both parents
 // are live and current labels match the expected selector policy. Setup, health,
 // and primary-generation readiness do not prevent recording pending membership.
 // An existing live pair returns ErrDuplicate; this never revives a tombstone.
+// The new binding is recorded as a State change on its connection, in the same
+// transaction.
 func (s *service) CreateToolSetBinding(
 	ctx context.Context,
 	toolSetId apid.ID,
@@ -337,18 +361,19 @@ func (s *service) CreateToolSetBinding(
 		return nil, err
 	}
 	defer tx.Rollback()
+	changes := s.resourceChangeRecorderForTx(ctx, tx)
 
-	revision, selected, live, err := s.lockToolSetBindingMembership(ctx, tx, toolSetId, connectionId)
+	membership, err := s.lockToolSetBindingMembership(ctx, tx, toolSetId, connectionId)
 	if err != nil {
 		return nil, err
 	}
-	if !live {
+	if !membership.parentsLive {
 		return nil, ErrNotFound
 	}
-	if revision != expectedSelectorRevision {
+	if membership.selectorRevision != expectedSelectorRevision {
 		return nil, ErrToolSetSelectorRevisionConflict
 	}
-	if !selected {
+	if !membership.selected {
 		return nil, ErrToolSetBindingMembershipConflict
 	}
 
@@ -370,9 +395,23 @@ func (s *service) CreateToolSetBinding(
 	if err != nil {
 		return nil, wrapDatabaseMutationError("failed to create toolset binding", err)
 	}
+
+	// A binding is not a resource, so its creation is its connection's state
+	// change: the connection now belongs to one more ToolSet.
+	if err := changes.recordChange(
+		ResourceChangeKindConnection,
+		connectionId,
+		membership.connectionNamespace,
+		ResourceChangeAspectState,
+	); err != nil {
+		return nil, err
+	}
+
 	if err := tx.Commit(); err != nil {
 		return nil, wrapDatabaseMutationError("failed to commit toolset binding", err)
 	}
+	changes.committed()
+
 	return &result, nil
 }
 
@@ -447,6 +486,8 @@ func (s *service) GetToolSetBindingForConnection(
 // in the same transaction, releasing their names while retaining source-key
 // tombstones and revision history. Installed generation/revision markers remain
 // as inspection history; removal does not publish a replacement inventory.
+// The removal is recorded as a State change on the connection, even when the
+// connection is deleted, alongside a Deleted change for each retired Tool.
 func (s *service) DeleteToolSetBinding(
 	ctx context.Context,
 	id apid.ID,
@@ -472,7 +513,7 @@ func (s *service) DeleteToolSetBinding(
 	defer tx.Rollback()
 	changes := s.resourceChangeRecorderForTx(ctx, tx)
 
-	revision, selected, live, err := s.lockToolSetBindingMembership(ctx, tx, identity.ToolSetId, identity.ConnectionId)
+	membership, err := s.lockToolSetBindingMembership(ctx, tx, identity.ToolSetId, identity.ConnectionId)
 	if err != nil {
 		return err
 	}
@@ -485,14 +526,14 @@ func (s *service) DeleteToolSetBinding(
 	if current.Epoch != expectedEpoch {
 		return ErrToolSetBindingEpochConflict
 	}
-	if live {
+	if membership.parentsLive {
 		if err := validateBindingSelectorRevision(expectedSelectorRevision); err != nil {
 			return err
 		}
-		if revision != expectedSelectorRevision {
+		if membership.selectorRevision != expectedSelectorRevision {
 			return ErrToolSetSelectorRevisionConflict
 		}
-		if selected {
+		if membership.selected {
 			return ErrToolSetBindingMembershipConflict
 		}
 	}
@@ -531,6 +572,18 @@ func (s *service) DeleteToolSetBinding(
 	)
 	if err != nil {
 		return fmt.Errorf("failed to retire toolset binding inventory: %w", err)
+	}
+
+	// The binding's removal is its connection's state change: the connection
+	// left a ToolSet. A deleted connection records it too, so a subscriber
+	// tracking membership sees every binding end.
+	if err := changes.recordChange(
+		ResourceChangeKindConnection,
+		identity.ConnectionId,
+		membership.connectionNamespace,
+		ResourceChangeAspectState,
+	); err != nil {
+		return err
 	}
 
 	if err := tx.Commit(); err != nil {

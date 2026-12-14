@@ -491,6 +491,22 @@ ToolSet writes moved onto the outbox too:
   generation endpoints use the same write, so a draft and its publication also
   commit together.
 
+Binding membership records a change as well:
+
+- **Connection state.** Creating a binding and removing one each record
+  `AspectState` on the binding's connection, in the same transaction. That
+  makes every binding change visible: installs and retirements already record
+  each Tool's change, and a pending binding without Tools was the only gap.
+- **Why the connection.** Bindings are listed under their connection, and
+  the `toolsets` subscriber already handles connection `AspectState`, so each
+  new binding causes one connection-level pass. That pass only checks ToolSets
+  in the connection's namespace and above, finds the binding, and stops.
+  Recording it on the ToolSet would make the first pass over a large ToolSet
+  queue a full ToolSet pass for every binding it creates.
+- **Deleted connections.** Cleanup records the removal on the deleted
+  connection too, after its `AspectDeleted` change. The connection pass
+  ignores deleted connections.
+
 ## Failure behavior
 
 | Failure | Result |
@@ -571,7 +587,3 @@ Each phase is one or two pull requests of about ten significant files.
   connection whose effective labels changed. That's the real work, but if it
   proves heavy, the relay could dispatch merged namespace-level changes
   instead.
-- **ToolSet self-triggers.** ToolSet create, selector and publish changes
-  queue their own reconcile today. They could move to the outbox for
-  durability, as a subscriber to their own kind, but that isn't needed to
-  remove cross-resource coupling.

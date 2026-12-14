@@ -516,7 +516,7 @@ func (s *service) lockToolSetInventoryBinding(
 	identity *ToolSetBinding,
 	epoch, expectedSelectorRevision uint64,
 ) (*ToolSetBinding, error) {
-	selectorRevision, selected, live, err := s.lockToolSetBindingMembership(
+	membership, err := s.lockToolSetBindingMembership(
 		ctx,
 		tx,
 		identity.ToolSetId,
@@ -525,15 +525,15 @@ func (s *service) lockToolSetInventoryBinding(
 	if err != nil {
 		return nil, err
 	}
-	if !live {
+	if !membership.parentsLive {
 		return nil, ErrNotFound
 	}
 
-	if selectorRevision != expectedSelectorRevision {
+	if membership.selectorRevision != expectedSelectorRevision {
 		return nil, ErrToolSetSelectorRevisionConflict
 	}
 
-	if !selected {
+	if !membership.selected {
 		return nil, ErrToolSetBindingMembershipConflict
 	}
 
