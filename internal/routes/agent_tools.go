@@ -27,7 +27,10 @@ type AgentToolsRoutes struct {
 
 // NewAgentToolsRoutes prepares the agent-facing Tool discovery routes.
 func NewAgentToolsRoutes(authService auth.A, c coreiface.C) *AgentToolsRoutes {
-	return &AgentToolsRoutes{auth: authService, core: c}
+	return &AgentToolsRoutes{
+		auth: authService,
+		core: c,
+	}
 }
 
 // Register mounts Tool discovery under the API version. Responses are scoped
@@ -66,7 +69,12 @@ func (r *AgentToolsRoutes) describe(gctx *gin.Context) {
 	}
 
 	ctx := gctx.Request.Context()
-	descriptor, err := r.core.DescribeTool(ctx, auth.MustGetAuthFromGinContext(gctx), apid.ID(gctx.Param("id")), detail)
+	descriptor, err := r.core.DescribeTool(
+		ctx,
+		auth.MustGetAuthFromGinContext(gctx),
+		apid.ID(gctx.Param("id")),
+		detail,
+	)
 	if err != nil {
 		switch {
 		case errors.Is(err, core.ErrNotFound):
@@ -79,9 +87,12 @@ func (r *AgentToolsRoutes) describe(gctx *gin.Context) {
 		return
 	}
 
-	if err := descriptor.Validate(&common.ValidationContext{Ctx: ctx, Path: "$"}); err != nil {
+	if err := descriptor.Validate(
+		&common.ValidationContext{Ctx: ctx, Path: "$"},
+	); err != nil {
 		apgin.WriteError(gctx, nil, httperr.InternalServerError(httperr.WithInternalErr(err)))
 		return
 	}
+
 	apgin.APIJSON(gctx, http.StatusOK, descriptor)
 }
