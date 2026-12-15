@@ -137,3 +137,16 @@ candidate reaches search only when the actor and JWT restrictions allow the
 same Tool verb on its connection. The scan continues through batches with no
 authorized candidates. Descriptor projection checks permissions again on the
 captured revision because the Tool may have changed since the scan.
+
+The search ranker matches case-insensitive word prefixes in the Tool's name,
+description, and labels. For example, `calendar europe` can match a Tool named
+`list-calendar-events` with the label `region=europe`. A name match carries more
+weight than a description match, followed by a label key or value. Whole words
+score higher than prefixes in the same field. Every query word must match, and
+repeating a word adds no weight. Reserved `apxy/` labels are available through
+label selectors.
+
+The ranker inspects up to 4 KiB of each description and accepts up to 512 bytes and
+16 distinct words per query. It keeps a bounded batch and uses Tool ID as the
+tie breaker. An empty query lists by Tool ID. Readiness and descriptor checks
+still apply before a public result page is filled.
