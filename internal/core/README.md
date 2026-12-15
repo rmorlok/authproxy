@@ -130,3 +130,10 @@ the descriptor metadata. Descriptions are normalized to one line and capped at
 Readiness checks the connection lifecycle and the pinned connector's HTTP
 support. Probe health is a separate observation, so an unhealthy connection
 can have a ready Tool.
+
+Tool search candidate scans read metadata in batches. They use JWT restrictions
+when present, or actor permissions otherwise, to narrow database reads. A
+candidate reaches search only when the actor and JWT restrictions allow the
+same Tool verb on its connection. The scan continues through batches with no
+authorized candidates. Descriptor projection checks permissions again on the
+captured revision because the Tool may have changed since the scan.
