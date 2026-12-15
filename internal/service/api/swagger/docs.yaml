@@ -111,6 +111,75 @@ definitions:
         example: request_events
         type: string
     type: object
+  api.ToolConnectionIdentity:
+    properties:
+      id:
+        type: string
+      name:
+        type: string
+    type: object
+  api.ToolDescriptorHints:
+    properties:
+      destructive:
+        $ref: '#/definitions/api.ToolHint'
+      idempotent:
+        $ref: '#/definitions/api.ToolHint'
+      readOnly:
+        $ref: '#/definitions/api.ToolHint'
+    type: object
+  api.ToolHint:
+    properties:
+      provenance:
+        $ref: '#/definitions/api.ToolHintProvenance'
+      value:
+        type: boolean
+    type: object
+  api.ToolHintProvenance:
+    enum:
+    - administrator
+    - provider
+    type: string
+    x-enum-varnames:
+    - ToolHintProvenanceAdministrator
+    - ToolHintProvenanceProvider
+  api.ToolReadiness:
+    properties:
+      message:
+        type: string
+      reason:
+        type: string
+      state:
+        $ref: '#/definitions/api.ToolReadinessState'
+    type: object
+  api.ToolReadinessState:
+    enum:
+    - ready
+    - unavailable
+    - unknown
+    type: string
+    x-enum-varnames:
+    - ToolReadinessStateReady
+    - ToolReadinessStateUnavailable
+    - ToolReadinessStateUnknown
+  api.ToolSchemaDetail:
+    enum:
+    - none
+    - compact
+    - full
+    type: string
+    x-enum-varnames:
+    - ToolSchemaDetailNone
+    - ToolSchemaDetailCompact
+    - ToolSchemaDetailFull
+  api.ToolSetIdentity:
+    properties:
+      generation:
+        type: integer
+      id:
+        type: string
+      name:
+        type: string
+    type: object
   auth.Permission:
     properties:
       namespace:
@@ -1787,6 +1856,66 @@ definitions:
     - status
     - type
     type: object
+  openapi.ToolDescriptorJson:
+    properties:
+      apiVersion:
+        $ref: '#/definitions/meta.APIVersion'
+      catalogRevision:
+        description: |-
+          CatalogRevision applies only to a generated tool's connection-specific MCP
+          catalog. Omit it for standalone, explicit, and OpenAPI tools.
+        type: integer
+      connection:
+        $ref: '#/definitions/api.ToolConnectionIdentity'
+      connectionHealth:
+        allOf:
+        - $ref: '#/definitions/connection.ConnectionHealthStatus'
+        description: |-
+          ConnectionHealth is an optional probe/credential observation, not an
+          availability decision. Unhealthy probes can coexist with a ready tool.
+      description:
+        type: string
+      examples:
+        description: |-
+          Examples is an array of argument objects, available only with full detail.
+          Each object may contain arbitrary nested JSON values.
+        items:
+          additionalProperties: true
+          type: object
+        type: array
+      hints:
+        $ref: '#/definitions/api.ToolDescriptorHints'
+      inputSchema:
+        additionalProperties: true
+        description: |-
+          InputSchema is a JSON Schema 2020-12 object. Its root declares type object
+          for the Tool's arguments when schema detail is full.
+        type: object
+      kind:
+        type: string
+      name:
+        type: string
+      outputSchema:
+        description: |-
+          OutputSchema is a JSON Schema 2020-12 object or boolean, included with full
+          detail when defined. Swagger 2 cannot express this union,
+          so its documentation type is unconstrained.
+      readiness:
+        $ref: '#/definitions/api.ToolReadiness'
+      revision:
+        type: integer
+      schema:
+        $ref: '#/definitions/api.ToolSchemaDetail'
+      toolId:
+        type: string
+      toolSet:
+        $ref: '#/definitions/api.ToolSetIdentity'
+      usage:
+        description: |-
+          Full detail may include bounded guidance and an array of argument objects.
+          Examples remain opaque JSON so nested nulls and large numbers survive.
+        type: string
+    type: object
   openapi.ToolJson:
     description: Kubernetes-style connection-bound Tool resource
     properties:
@@ -3146,6 +3275,56 @@ paths:
       summary: Update actor by external ID
       tags:
       - actors
+  /agent/tools/{id}:
+    get:
+      description: Return one Tool's authorized usage descriptor. Denied and missing
+        Tools both return 404.
+      parameters:
+      - description: Tool ID
+        in: path
+        name: id
+        required: true
+        type: string
+      - default: full
+        description: Schema detail
+        enum:
+        - none
+        - full
+        in: query
+        name: schema
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/openapi.ToolDescriptorJson'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/routes.ErrorResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/routes.ErrorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/routes.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/routes.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/routes.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Describe a permitted Tool
+      tags:
+      - agent
   /connections:
     get:
       consumes:

@@ -118,7 +118,7 @@ schema-evaluation work bound tracked in [#948](https://github.com/rmorlok/authpr
 
 ## Tool descriptors
 
-The internal `describeTool` operation uses the same Tool verb check as invocation.
+The internal `DescribeTool` operation uses the same Tool verb check as invocation.
 For example, an actor and JWT that both grant `tool:contacts.read` on the bound
 connection can describe the Tool with that verb. The descriptor identifies the
 captured Tool revision and connection, and includes the installed ToolSet

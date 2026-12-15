@@ -47,7 +47,7 @@ func TestDescribeToolReturnsSafeGeneratedDescriptor(t *testing.T) {
 	expectHTTPToolDefinition(t, f)
 	f.encrypt.EXPECT().DecryptString(ctx, f.snapshot.Connector.EncryptedDefinition).
 		Return(`{"auth":{"type":"no-auth"},"javascript":"throw 'private connector helper'"}`, nil)
-	got, err := f.service.describeTool(ctx, auth, f.snapshot.Revision.ToolId, "")
+	got, err := f.service.DescribeTool(ctx, auth, f.snapshot.Revision.ToolId, "")
 	require.NoError(t, err)
 	require.NoError(t, got.Validate(nil))
 
@@ -88,7 +88,7 @@ func TestDescribeToolReturnsSafeGeneratedDescriptor(t *testing.T) {
 	got.OutputSchema[0] = 't'
 	expectHTTPToolDefinition(t, f)
 	f.encrypt.EXPECT().DecryptString(ctx, f.snapshot.Connector.EncryptedDefinition).Return(`{"auth":{"type":"no-auth"}}`, nil)
-	again, err := f.service.describeTool(ctx, auth, f.snapshot.Revision.ToolId, api.ToolSchemaDetailFull)
+	again, err := f.service.DescribeTool(ctx, auth, f.snapshot.Revision.ToolId, api.ToolSchemaDetailFull)
 	require.NoError(t, err)
 	require.Equal(t, f.definition.InputSchema, again.InputSchema)
 	require.Equal(t, f.definition.OutputSchema, again.OutputSchema)
@@ -106,7 +106,7 @@ func TestDescribeToolUnavailableWithoutSchemas(t *testing.T) {
 	expectHTTPToolDefinition(t, f)
 
 	// The lifecycle state is enough for readiness without connector decryption.
-	got, err := f.service.describeTool(t.Context(), toolInvocationAuth(toolInvocationGrant(verb), nil),
+	got, err := f.service.DescribeTool(t.Context(), toolInvocationAuth(toolInvocationGrant(verb), nil),
 		f.snapshot.Revision.ToolId, api.ToolSchemaDetailNone)
 	require.NoError(t, err)
 	require.NoError(t, got.Validate(nil))
@@ -138,7 +138,7 @@ func TestDescribeToolUnsupportedConnector(t *testing.T) {
 		Return(`{"description":"The connector has no HTTP authentication capability."}`, nil)
 
 	// The raw connector definition stays private even for an authorized caller.
-	got, err := f.service.describeTool(ctx, toolInvocationAuth(toolInvocationGrant(verb), nil),
+	got, err := f.service.DescribeTool(ctx, toolInvocationAuth(toolInvocationGrant(verb), nil),
 		f.snapshot.Revision.ToolId, api.ToolSchemaDetailNone)
 	require.NoError(t, err)
 	require.Equal(t, api.ToolReadiness{
@@ -174,7 +174,7 @@ func TestDescribeToolDenial(t *testing.T) {
 			auth := toolInvocationAuth(toolInvocationGrant(test.actor), toolInvocationGrant(test.token))
 
 			// Denial has the same result as a missing Tool and skips readiness checks.
-			got, err := f.service.describeTool(t.Context(), auth, f.snapshot.Revision.ToolId, api.ToolSchemaDetailFull)
+			got, err := f.service.DescribeTool(t.Context(), auth, f.snapshot.Revision.ToolId, api.ToolSchemaDetailFull)
 			require.ErrorIs(t, err, ErrNotFound)
 			require.Nil(t, got)
 		})
@@ -190,7 +190,7 @@ func TestDescribeToolRejectsUnsupportedSchemaDetails(t *testing.T) {
 			auth := toolInvocationAuth(toolInvocationGrant("tool:read"), nil)
 
 			// Strict mock expectations catch any read for an unsupported detail.
-			got, err := f.service.describeTool(t.Context(), auth, f.snapshot.Revision.ToolId, detail)
+			got, err := f.service.DescribeTool(t.Context(), auth, f.snapshot.Revision.ToolId, detail)
 			require.ErrorIs(t, err, ErrInvalidArgument)
 			require.Nil(t, got)
 		})

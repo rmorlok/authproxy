@@ -106,13 +106,13 @@ type ToolDescriptor struct {
 
 	// InputSchema is required for compact/full detail. Producers compile schemas
 	// before publication; these DTOs preserve their JSON without compiling again.
-	InputSchema  common.RawJSON `json:"inputSchema,omitempty" yaml:"inputSchema,omitempty"`
-	OutputSchema common.RawJSON `json:"outputSchema,omitempty" yaml:"outputSchema,omitempty"`
+	InputSchema  common.RawJSON `json:"inputSchema,omitempty" yaml:"inputSchema,omitempty" swaggerignore:"true"`
+	OutputSchema common.RawJSON `json:"outputSchema,omitempty" yaml:"outputSchema,omitempty" swaggerignore:"true"`
 
 	// Full detail may include bounded guidance and an array of argument objects.
 	// Examples remain opaque JSON so nested nulls and large numbers survive.
 	Usage    string         `json:"usage,omitempty" yaml:"usage,omitempty"`
-	Examples common.RawJSON `json:"examples,omitempty" yaml:"examples,omitempty"`
+	Examples common.RawJSON `json:"examples,omitempty" yaml:"examples,omitempty" swaggerignore:"true"`
 }
 
 // AgentConnectionSummary adds independently evaluated proxy capability to the
