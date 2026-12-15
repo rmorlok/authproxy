@@ -90,7 +90,12 @@ func (s *service) authorizeToolInvocation(
 	for _, verb := range definition.Verbs {
 		// Allows intersects actor and JWT permissions for this exact alias. Two
 		// different aliases separately granted by each cannot authorize a call.
-		if !ra.Allows(snapshot.Connection.Namespace, "connections", verb, snapshot.Connection.Id.String()) {
+		if !ra.Allows(
+			snapshot.Connection.Namespace,
+			"connections",
+			verb,
+			snapshot.Connection.Id.String(),
+		) {
 			continue
 		}
 
