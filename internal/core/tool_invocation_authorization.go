@@ -90,7 +90,12 @@ func (s *service) authorizeToolInvocation(
 		return nil, err
 	}
 
-	if !allowsAnyToolVerb(ra, snapshot.Connection.Namespace, snapshot.Connection.Id, definition.Verbs) {
+	if !allowsAnyToolVerb(
+		ra,
+		snapshot.Connection.Namespace,
+		snapshot.Connection.Id,
+		definition.Verbs,
+	) {
 		return nil, ErrNotFound
 	}
 
@@ -114,15 +119,22 @@ func (s *service) authorizeToolInvocation(
 
 // allowsAnyToolVerb checks each exact alias against the connection's namespace
 // and ID. Each call to Allows intersects the actor and JWT for that same alias.
-func allowsAnyToolVerb(ra *authcore.RequestAuth, namespace string, connectionID apid.ID, verbs []string) bool {
+func allowsAnyToolVerb(
+	ra *authcore.RequestAuth,
+	namespace string,
+	connectionID apid.ID,
+	verbs []string,
+) bool {
 	// An empty ID would turn this into an unscoped resource permission check.
 	if connectionID.IsNil() {
 		return false
 	}
+
 	for _, verb := range verbs {
 		if ra.Allows(namespace, toolPermissionResource, verb, connectionID.String()) {
 			return true
 		}
 	}
+	
 	return false
 }
