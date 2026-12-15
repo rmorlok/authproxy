@@ -17,7 +17,7 @@ dimension. Prefer the explicit values below for least-privilege grants.
 |---|---|---|
 | `actors` | `create`, `delete`, `get`, `list`, `update` | Actor records, permissions, labels, annotations, and signing keys |
 | `app-metrics` | `query`, `schema` | Aggregate application-metric queries and metric-schema discovery |
-| `connections` | `create`, `disconnect`, `force_state`, `get`, `list`, `proxy`, `update`, and Tool-defined verbs | Connection setup, configuration, lifecycle, ToolSet binding migration, authenticated proxy requests, agent Tool descriptors, and internal Tool invocation |
+| `connections` | `create`, `disconnect`, `force_state`, `get`, `list`, `proxy`, `update`, and Tool-defined verbs | Connection setup, configuration, lifecycle, ToolSet binding migration, authenticated proxy requests, agent Tool descriptors, and internal Tool candidate and invocation authorization |
 | `connectors` | `archive`, `create`, `disconnect_all`, `force_state`, `get`, `list`, `list/generations`, `update` | Connector definitions, generations, metadata, and lifecycle operations |
 | `keys` | `create`, `delete`, `get`, `list`, `update` | Reusable signing and encryption-key resources; `delete` also gates `DELETE /keys/{id}/unused`, which rejects namespace references and encryption history |
 | `namespaces` | `create`, `get`, `list`, `update` | Namespace records, metadata, and namespace key assignments |
@@ -73,7 +73,8 @@ by JWT restrictions.
 A Tool alias alone can authorize its descriptor. Tool management uses separate
 `tools` grants, and connection proxy requests require a separate
 `connections:proxy` grant. In verb matching, `tool:*` is a literal string and
-`*` is the wildcard. Internal Tool invocation uses the same alias check.
+`*` is the wildcard. Internal Tool candidate scans and invocation use the same
+alias check.
 
 ## ToolSet permissions
 

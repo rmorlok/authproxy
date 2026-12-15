@@ -12,6 +12,9 @@ import (
 	"github.com/rmorlok/authproxy/internal/util"
 )
 
+// toolPermissionResource is the resource on which a Tool verb is granted.
+const toolPermissionResource = "connections"
+
 // authorizedToolInvocation holds the captured inputs that passed the caller's
 // Tool permissions and optional revision precondition. It is private execution
 // data, not a descriptor or API response. Authorization does not establish
@@ -87,35 +90,51 @@ func (s *service) authorizeToolInvocation(
 		return nil, err
 	}
 
-	for _, verb := range definition.Verbs {
-		// Allows intersects actor and JWT permissions for this exact alias. Two
-		// different aliases separately granted by each cannot authorize a call.
-		if !ra.Allows(
-			snapshot.Connection.Namespace,
-			"connections",
-			verb,
-			snapshot.Connection.Id.String(),
-		) {
-			continue
-		}
-
-		// Check the revision only after authorization so a denied caller cannot
-		// distinguish a stale descriptor from an unknown Tool ID.
-		if expectedRevision != nil && *expectedRevision != snapshot.Revision.Revision {
-			return nil, ErrToolRevisionChanged
-		}
-
-		actor := *ra.GetActor()
-		actor.Labels = maps.Clone(actor.Labels)
-		actor.Annotations = maps.Clone(actor.Annotations)
-		actor.Permissions = nil
-
-		return &authorizedToolInvocation{
-			snapshot:   snapshot,
-			definition: definition,
-			actor:      &actor,
-		}, nil
+	if !allowsAnyToolVerb(
+		ra,
+		snapshot.Connection.Namespace,
+		snapshot.Connection.Id,
+		definition.Verbs,
+	) {
+		return nil, ErrNotFound
 	}
 
-	return nil, ErrNotFound
+	// Check the revision only after authorization so a denied caller cannot
+	// distinguish a stale descriptor from an unknown Tool ID.
+	if expectedRevision != nil && *expectedRevision != snapshot.Revision.Revision {
+		return nil, ErrToolRevisionChanged
+	}
+
+	actor := *ra.GetActor()
+	actor.Labels = maps.Clone(actor.Labels)
+	actor.Annotations = maps.Clone(actor.Annotations)
+	actor.Permissions = nil
+
+	return &authorizedToolInvocation{
+		snapshot:   snapshot,
+		definition: definition,
+		actor:      &actor,
+	}, nil
+}
+
+// allowsAnyToolVerb checks each exact alias against the connection's namespace
+// and ID. Each call to Allows intersects the actor and JWT for that same alias.
+func allowsAnyToolVerb(
+	ra *authcore.RequestAuth,
+	namespace string,
+	connectionID apid.ID,
+	verbs []string,
+) bool {
+	// An empty ID would turn this into an unscoped resource permission check.
+	if connectionID.IsNil() {
+		return false
+	}
+
+	for _, verb := range verbs {
+		if ra.Allows(namespace, toolPermissionResource, verb, connectionID.String()) {
+			return true
+		}
+	}
+	
+	return false
 }
