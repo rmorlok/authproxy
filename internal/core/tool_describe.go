@@ -41,7 +41,17 @@ func (s *service) DescribeTool(
 	if err != nil {
 		return nil, err
 	}
+	return s.projectToolDescriptor(ctx, authorized, detail)
+}
 
+// projectToolDescriptor constructs usage metadata and evaluates readiness from
+// a single authorized capture. Describe and search share this projection.
+// The caller has already validated the requested schema detail.
+func (s *service) projectToolDescriptor(
+	ctx context.Context,
+	authorized *authorizedToolInvocation,
+	detail api.ToolSchemaDetail,
+) (*api.ToolDescriptor, error) {
 	readiness, err := s.toolDescriptorReadiness(ctx, authorized)
 	if contextErr := ctx.Err(); contextErr != nil {
 		return nil, contextErr

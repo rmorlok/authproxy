@@ -2,6 +2,7 @@ package database
 
 import (
 	"context"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -11,6 +12,7 @@ import (
 	"github.com/rmorlok/authproxy/internal/apid"
 	"github.com/rmorlok/authproxy/internal/encfield"
 	connectorschema "github.com/rmorlok/authproxy/internal/schema/resources/connectors"
+	toolschema "github.com/rmorlok/authproxy/internal/schema/resources/tools"
 	toolsetschema "github.com/rmorlok/authproxy/internal/schema/resources/toolsets"
 	"github.com/rmorlok/authproxy/internal/util"
 	"github.com/stretchr/testify/require"
@@ -50,6 +52,8 @@ func newToolExecutionSnapshotFixture(t *testing.T) *toolExecutionSnapshotFixture
 	tool := &Tool{
 		Id: apid.New(apid.PrefixTool), Namespace: connection.Namespace, Name: "lookup",
 		ConnectionId: connection.Id, Description: "Read a contact", Verbs: []string{"read"},
+		Labels:      Labels{"search-revision": "1"},
+		Annotations: Annotations{toolschema.SearchKeywordsAnnotation: "1", "note": "unrelated"},
 	}
 	revision, err := db.CreateStandaloneTool(ctx, tool, encfield.EncryptedField{
 		ID: apid.New(apid.PrefixDataEncryptionKey), Data: "ZGVmaW5pdGlvbg==",
@@ -76,6 +80,8 @@ func TestToolExecutionSnapshotCapturesConnectionAndConnector(t *testing.T) {
 	require.Equal(t, *f.connection, first.Connection)
 	require.Equal(t, *f.connector, first.Connector)
 	require.Equal(t, f.tool.Name, first.ToolName)
+	require.Equal(t, f.tool.Labels, first.ToolLabels)
+	require.Equal(t, "1", first.ToolSearchKeywords)
 	require.Equal(t, apid.Nil, first.ToolSetId)
 	require.Empty(t, first.ToolSetName)
 
@@ -104,8 +110,11 @@ func TestToolExecutionSnapshotCapturesConnectionAndConnector(t *testing.T) {
 	require.NoError(t, err)
 	storedConnector, err := f.db.GetConnectorGeneration(f.ctx, f.connector.Id, 2)
 	require.NoError(t, err)
+	storedTool, err := f.db.GetTool(f.ctx, f.tool.Id)
+	require.NoError(t, err)
 	require.Equal(t, *storedConnection, current.Connection)
 	require.Equal(t, *storedConnector, current.Connector)
+	require.Equal(t, storedTool.Labels, current.ToolLabels)
 	require.Equal(t, first.Revision, current.Revision)
 	require.Equal(t, "first", first.Connection.Labels["tenant"])
 	require.Equal(t, uint64(1), first.Connector.Generation)
@@ -116,10 +125,13 @@ func TestToolExecutionSnapshotCapturesConnectionAndConnector(t *testing.T) {
 	current.Connection.Annotations["note"] = "mutated"
 	current.Connection.EncryptedConfiguration.Data = "mutated"
 	current.Connector.Labels["version"] = "mutated"
+	current.ToolLabels["search-revision"] = "mutated"
 	again, err := f.db.GetToolExecutionSnapshot(f.ctx, f.tool.Id)
 	require.NoError(t, err)
 	require.Equal(t, *storedConnection, again.Connection)
 	require.Equal(t, *storedConnector, again.Connector)
+	require.Equal(t, "1", first.ToolLabels["search-revision"])
+	require.Equal(t, storedTool.Labels, again.ToolLabels)
 }
 
 // TestToolExecutionSnapshotStandaloneRetarget changes executable revision and
@@ -139,6 +151,8 @@ func TestToolExecutionSnapshotStandaloneRetarget(t *testing.T) {
 	originalName := f.tool.Name
 	f.tool.Name = "renamed-lookup"
 	f.tool.ConnectionId = target.Id
+	f.tool.Labels = Labels{"search-revision": "2"}
+	f.tool.Annotations = Annotations{toolschema.SearchKeywordsAnnotation: "2"}
 	definition := f.revision.EncryptedDefinition
 	definition.Data = "bmV3LWRlZmluaXRpb24="
 	written, err := f.db.UpdateStandaloneTool(f.ctx, f.tool, 1, definition, strings.Repeat("a", 64))
@@ -153,12 +167,105 @@ func TestToolExecutionSnapshotStandaloneRetarget(t *testing.T) {
 	require.Equal(t, connector.Id, current.Connector.Id)
 	require.Equal(t, connector.EncryptedDefinition, current.Connector.EncryptedDefinition)
 	require.Equal(t, f.tool.Name, current.ToolName)
+	require.Equal(t, f.tool.Labels, current.ToolLabels)
+	require.Equal(t, "2", current.ToolSearchKeywords)
+	require.Equal(t, target.Id.String(), current.ToolLabels["apxy/cxn/-/id"])
 	require.Equal(t, apid.Nil, current.ToolSetId)
 	require.Empty(t, current.ToolSetName)
 	require.Equal(t, uint64(1), first.Revision.Revision)
 	require.Equal(t, originalName, first.ToolName)
+	require.Equal(t, "1", first.ToolLabels["search-revision"])
+	require.Equal(t, "1", first.ToolSearchKeywords)
+	require.Equal(t, f.connection.Id.String(), first.ToolLabels["apxy/cxn/-/id"])
 	require.Equal(t, f.connection.Id, first.Connection.Id)
 	require.Equal(t, f.connector.Id, first.Connector.Id)
+}
+
+// TestToolExecutionSnapshotSearchKeywords exercises the bounded projection of
+// the single Tool annotation across both providers, independently of parents.
+func TestToolExecutionSnapshotSearchKeywords(t *testing.T) {
+	f := newToolExecutionSnapshotFixture(t)
+	key := toolschema.SearchKeywordsAnnotation
+	_, err := f.db.UpdateConnectionAnnotations(f.ctx, f.connection.Id, map[string]string{key: "private parent text"})
+	require.NoError(t, err)
+	bounded := strings.Repeat("é", toolschema.MaxSearchKeywordsBytes/2)
+	for _, test := range []struct {
+		name        string
+		annotations Annotations
+		want        string
+	}{
+		{"missing", Annotations{"note": "private Tool text"}, ""},
+		{"bounded UTF-8", Annotations{key: bounded}, bounded},
+		{"oversized UTF-8", Annotations{key: bounded + "é"}, ""},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			// Read the same Tool after replacing its metadata and active revision.
+			f.tool.Annotations = test.annotations
+			_, err := f.db.UpdateStandaloneTool(f.ctx, f.tool, f.tool.ActiveRevision, f.revision.EncryptedDefinition, f.revision.DefinitionDigest)
+			require.NoError(t, err)
+			snapshot, err := f.db.GetToolExecutionSnapshot(f.ctx, f.tool.Id)
+			require.NoError(t, err)
+			require.Equal(t, test.want, snapshot.ToolSearchKeywords)
+			require.Equal(t, f.tool.ActiveRevision, snapshot.Revision.Revision)
+		})
+	}
+	// A malformed stored annotation type must contribute no keywords while
+	// leaving the execution snapshot available.
+	s := f.db.(*service)
+	_, err = s.sq.Update(ToolsTable).Set("annotations", `{"agent.authproxy.net/keywords":["hidden"]}`).
+		Where(sq.Eq{"id": f.tool.Id}).RunWith(s.db).ExecContext(f.ctx)
+	require.NoError(t, err)
+	snapshot, err := f.db.GetToolExecutionSnapshot(f.ctx, f.tool.Id)
+	require.NoError(t, err)
+	require.Empty(t, snapshot.ToolSearchKeywords)
+}
+
+// TestToolExecutionSnapshotConcurrentSearchMetadata verifies that simultaneous
+// reads of updated Tools capture the labels, keywords, and revision together.
+func TestToolExecutionSnapshotConcurrentSearchMetadata(t *testing.T) {
+	f := newToolExecutionSnapshotFixture(t)
+	f.db.(*service).db.SetMaxOpenConns(2)
+	candidate := copyToolMetadataForTest(f.tool)
+	ctx, cancel := context.WithTimeout(f.ctx, 15*time.Second)
+	start, done := make(chan struct{}), make(chan struct{})
+	var writeErr error
+	go func() {
+		defer close(done)
+		<-start
+		for revision := uint64(2); revision <= 9; revision++ {
+			value := strconv.FormatUint(revision, 10)
+			candidate.Labels = Labels{"search-revision": value}
+			candidate.Annotations = Annotations{toolschema.SearchKeywordsAnnotation: value}
+			_, writeErr = f.db.UpdateStandaloneTool(ctx, &candidate, revision-1, f.revision.EncryptedDefinition, f.revision.DefinitionDigest)
+			if writeErr != nil {
+				return
+			}
+		}
+	}()
+	defer func() {
+		cancel()
+		<-done
+	}()
+	close(start)
+
+	// Every snapshot may see any of the committed revisions. Its search
+	// metadata must always correspond to that same revision.
+	for range 16 {
+		snapshot, err := f.db.GetToolExecutionSnapshot(ctx, f.tool.Id)
+		require.NoError(t, err)
+		value := strconv.FormatUint(snapshot.Revision.Revision, 10)
+		require.Equal(t, value, snapshot.ToolLabels["search-revision"])
+		require.Equal(t, value, snapshot.ToolSearchKeywords)
+	}
+	<-done
+	require.NoError(t, writeErr)
+
+	// Confirm new reads see the final committed search metadata.
+	last, err := f.db.GetToolExecutionSnapshot(ctx, f.tool.Id)
+	require.NoError(t, err)
+	require.Equal(t, uint64(9), last.Revision.Revision)
+	require.Equal(t, "9", last.ToolLabels["search-revision"])
+	require.Equal(t, "9", last.ToolSearchKeywords)
 }
 
 // snapshotInventoryForTest adds the real connector chain required for execution
@@ -167,6 +274,7 @@ func snapshotInventoryForTest(t *testing.T) *toolSetInventoryFixture {
 	t.Helper()
 	f := explicitInventoryForTest(t, 1)
 	f.ctx = apctx.WithFixedClock(f.ctx, time.Date(2026, 11, 1, 12, 0, 0, 123456789, time.UTC))
+	f.request.Tools[0].Tool.Annotations[toolschema.SearchKeywordsAnnotation] = "generated operation"
 	require.NoError(t, f.db.CreateNamespace(f.ctx, &Namespace{Path: "root.provider"}))
 	connector := testConnectorWithDefinition(f.connection.ConnectorId, "root.provider", "provider", 1)
 	connector.State = ConnectorGenerationStatePrimary
@@ -187,6 +295,8 @@ func TestToolExecutionSnapshotGeneratedPin(t *testing.T) {
 	first, err := f.db.GetToolExecutionSnapshot(f.ctx, id)
 	require.NoError(t, err)
 	require.Equal(t, tool.Name, first.ToolName)
+	require.Equal(t, tool.Labels, first.ToolLabels)
+	require.Equal(t, "generated operation", first.ToolSearchKeywords)
 	require.Equal(t, f.toolSet.Id, first.ToolSetId)
 	require.Equal(t, f.toolSet.Name, first.ToolSetName)
 	require.Equal(t, f.request.Generation, *first.Revision.SourceGeneration)

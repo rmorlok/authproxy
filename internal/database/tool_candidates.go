@@ -189,7 +189,7 @@ func (s *service) listToolCandidates(
 		"c.labels",
 		"source_binding.tool_set_id",
 	).
-		Column(s.toolCandidateKeywords()).
+		Column(s.toolSearchKeywordsColumn()).
 		From(ToolsTable + " t").
 		Join(NamespacesTable + " n ON n.path = t.namespace").
 		Join(ConnectionsTable + " c ON c.id = t.connection_id AND c.namespace = t.namespace").
@@ -304,10 +304,10 @@ func (s *service) listToolCandidates(
 	return page, nil
 }
 
-// toolCandidateKeywords selects one annotation value after checking its JSON
-// type and byte length. Avoids transferring the unrelated annotation map or
-// oversized text for a candidate on either database provider.
-func (s *service) toolCandidateKeywords() sq.Sqlizer {
+// toolSearchKeywordsColumn selects the bounded keyword annotation from the
+// Tool row aliased as t. It avoids transferring the unrelated annotation map
+// or oversized text for either candidate scans or execution snapshots.
+func (s *service) toolSearchKeywordsColumn() sq.Sqlizer {
 	key := toolschema.SearchKeywordsAnnotation
 	if s.cfg.GetProvider() == config.DatabaseProviderPostgres {
 		return sq.Expr(`CASE WHEN jsonb_typeof(t.annotations -> CAST(? AS text)) = 'string'

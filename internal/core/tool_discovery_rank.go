@@ -31,24 +31,25 @@ type toolSearchPosition struct {
 	id    apid.ID
 }
 
-// rankedToolCandidate pairs authorized candidate metadata with its ordering key.
-type rankedToolCandidate struct {
-	candidate database.ToolCandidate
-	position  toolSearchPosition
+// rankedToolDescriptor pairs an accepted descriptor with its ordering key.
+type rankedToolDescriptor struct {
+	descriptor *api.ToolDescriptor
+	position   toolSearchPosition
 }
 
-// rankToolCandidates keeps up to limit matching, authorized candidates that
-// follow after in rank order. The complete scan lets a later database batch
-// outrank an earlier one. limit may include one lookahead slot. The result is
-// an internal batch. A search response must still authorize each captured
-// descriptor and apply readiness and other filters before counting page slots.
+// rankToolCandidates keeps up to limit accepted descriptors that follow after
+// in rank order. project reauthorizes and filters a competitive candidate,
+// returning nil to skip it. A discarded candidate never fills or evicts a
+// slot. The complete scan lets a later database batch outrank an earlier one.
+// limit may include one lookahead slot.
 func (s *service) rankToolCandidates(
 	ctx context.Context,
 	ra *authcore.RequestAuth,
 	query api.ToolSearchQuery,
 	limit int,
 	after *toolSearchPosition,
-) ([]rankedToolCandidate, error) {
+	project func(database.ToolCandidate) (*api.ToolDescriptor, error),
+) ([]rankedToolDescriptor, error) {
 	if limit < 1 || limit > api.MaxToolSearchLimit+1 {
 		return nil, fmt.Errorf("%w: tool candidate rank limit must be between 1 and %d", ErrInvalidArgument, api.MaxToolSearchLimit+1)
 	}
@@ -67,10 +68,10 @@ func (s *service) rankToolCandidates(
 		if _, err := database.ParseLabelSelector(query.LabelSelector); err != nil {
 			return nil, err
 		}
-		return []rankedToolCandidate{}, ctx.Err()
+		return []rankedToolDescriptor{}, ctx.Err()
 	}
 
-	best := make([]rankedToolCandidate, 0, limit)
+	best := make([]rankedToolDescriptor, 0, limit)
 	err = s.walkAuthorizedToolCandidates(ctx, ra, query.LabelSelector, apid.ID(query.ToolSetID), func(candidate database.ToolCandidate) (pagination.KeepGoing, error) {
 		score, matches := scoreToolCandidate(candidate, terms)
 		if !matches {
@@ -83,18 +84,28 @@ func (s *service) rankToolCandidates(
 			return pagination.Continue, nil
 		}
 
+		if len(best) == limit && compareToolSearchPositions(position, best[limit-1].position) >= 0 {
+			return pagination.Continue, nil
+		}
+
+		// Only candidates that could enter the page need a captured descriptor.
+		// Keep the current worst result until the replacement passes projection.
+		descriptor, err := project(candidate)
+		if err != nil {
+			return pagination.Stop, err
+		}
+		if descriptor == nil {
+			return pagination.Continue, nil
+		}
 		if len(best) == limit {
-			if compareToolSearchPositions(position, best[limit-1].position) >= 0 {
-				return pagination.Continue, nil
-			}
 			best = best[:limit-1]
 		}
 
-		index, _ := slices.BinarySearchFunc(best, position, func(item rankedToolCandidate, position toolSearchPosition) int {
+		index, _ := slices.BinarySearchFunc(best, position, func(item rankedToolDescriptor, position toolSearchPosition) int {
 			return compareToolSearchPositions(item.position, position)
 		})
 
-		best = slices.Insert(best, index, rankedToolCandidate{candidate: candidate, position: position})
+		best = slices.Insert(best, index, rankedToolDescriptor{descriptor: descriptor, position: position})
 
 		return pagination.Continue, nil
 	})
