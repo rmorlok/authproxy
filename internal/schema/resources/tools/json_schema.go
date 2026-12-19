@@ -53,25 +53,9 @@ func validateSchema(
 // compiled validator. Input roots explicitly declare object; a local root $ref
 // may accompany that declaration. Both parsing passes own their decoded values.
 func compileSchema(raw common.RawJSON, requireObject bool) (*jsonschemav5.Schema, error) {
-	if len(raw) > maxSchemaBytes {
-		return nil, fmt.Errorf("JSON schema exceeds %d bytes", maxSchemaBytes)
-	}
-
-	decoder := json.NewDecoder(bytes.NewReader(raw))
-	decoder.UseNumber()
-
-	var document any
-	if err := decoder.Decode(&document); err != nil {
-		return nil, fmt.Errorf("invalid JSON schema: %v", err)
-	}
-
-	var extra any
-	if err := decoder.Decode(&extra); err != io.EOF {
-		return nil, fmt.Errorf("JSON schema must contain exactly one JSON value")
-	}
-
-	if !schemaJSONDepthAllowed(document, maxSchemaDepth) {
-		return nil, fmt.Errorf("JSON schema nesting exceeds %d levels", maxSchemaDepth)
+	document, err := parseSchemaDocument(raw)
+	if err != nil {
+		return nil, err
 	}
 
 	switch root := document.(type) {
@@ -89,8 +73,6 @@ func compileSchema(raw common.RawJSON, requireObject bool) (*jsonschemav5.Schema
 		if requireObject {
 			return nil, fmt.Errorf("input schema must declare top-level type object or [object]")
 		}
-	default:
-		return nil, fmt.Errorf("JSON schema must be an object or boolean")
 	}
 
 	compiler := jsonschemav5.NewCompiler()
@@ -118,6 +100,39 @@ func compileSchema(raw common.RawJSON, requireObject bool) (*jsonschemav5.Schema
 	}
 
 	return schema, nil
+}
+
+// parseSchemaDocument owns a number-preserving JSON Schema object or boolean.
+// It applies the shared source size and depth limits without compiling the
+// document or interpreting validation keywords.
+func parseSchemaDocument(raw common.RawJSON) (any, error) {
+	if len(raw) > maxSchemaBytes {
+		return nil, fmt.Errorf("JSON schema exceeds %d bytes", maxSchemaBytes)
+	}
+
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.UseNumber()
+
+	var document any
+	if err := decoder.Decode(&document); err != nil {
+		return nil, fmt.Errorf("invalid JSON schema: %v", err)
+	}
+
+	var extra any
+	if err := decoder.Decode(&extra); err != io.EOF {
+		return nil, fmt.Errorf("JSON schema must contain exactly one JSON value")
+	}
+
+	if !schemaJSONDepthAllowed(document, maxSchemaDepth) {
+		return nil, fmt.Errorf("JSON schema nesting exceeds %d levels", maxSchemaDepth)
+	}
+
+	switch document.(type) {
+	case map[string]any, bool:
+		return document, nil
+	default:
+		return nil, fmt.Errorf("JSON schema must be an object or boolean")
+	}
 }
 
 // hasExplicitObjectType avoids trying to infer the root type through arbitrary

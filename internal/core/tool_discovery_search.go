@@ -26,9 +26,6 @@ func (s *service) searchToolDescriptorBatch(
 		return nil, fmt.Errorf("%w: tool search context is required", ErrInvalidArgument)
 	}
 	query = query.WithDefaults()
-	if query.Schema != api.ToolSchemaDetailNone && query.Schema != api.ToolSchemaDetailFull {
-		return nil, fmt.Errorf("%w: tool search schema detail must be none or full", ErrInvalidArgument)
-	}
 
 	return s.rankToolCandidates(
 		ctx,

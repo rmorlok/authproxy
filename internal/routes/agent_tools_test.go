@@ -48,7 +48,8 @@ func agentDescribeRequest(t *testing.T, s *toolsTestSetup, path, token string) *
 // the agent route returns safe descriptors under correctly scoped Tool grants.
 func TestAgentDescribeTool(t *testing.T) {
 	const lookup, read = "tool:calendar.list", "tool:readonly"
-	const inputSchema = `{"type":"object","properties":{"limit":{"type":"integer","maximum":9007199254740993}}}`
+	const inputSchema = `{"type":"object","description":"input guidance","examples":[{"limit":1}],"properties":{"limit":{"type":"integer","maximum":9007199254740993,"description":"limit guidance","examples":[1]},"description":{"type":"string","default":"instance data","description":"field guidance"}}}`
+	const compactInputSchema = `{"type":"object","properties":{"limit":{"type":"integer","maximum":9007199254740993},"description":{"type":"string","default":"instance data"}}}`
 	s, connections := newToolsTestSetup(t)
 	calendar := connections["calendar"]
 	installToolJavascriptConnector(t, s, calendar, calendar.ConnectorGeneration, "", database.ConnectorGenerationStatePrimary)
@@ -81,6 +82,7 @@ func TestAgentDescribeTool(t *testing.T) {
 		}{
 			{"", schemaapi.ToolSchemaDetailFull},
 			{"?schema=full", schemaapi.ToolSchemaDetailFull},
+			{"?schema=compact", schemaapi.ToolSchemaDetailCompact},
 			{"?schema=none", schemaapi.ToolSchemaDetailNone},
 		} {
 			w := agentDescribeRequest(t, s, path+test.query, token)
@@ -96,12 +98,18 @@ func TestAgentDescribeTool(t *testing.T) {
 			require.Equal(t, schemaapi.ToolConnectionIdentity{ID: calendar.Id.String(), Name: string(calendar.Name)}, got.Connection)
 			require.Equal(t, schemaapi.ToolReadinessStateReady, got.Readiness.State)
 			require.Equal(t, test.detail, got.Schema)
-			if test.detail == schemaapi.ToolSchemaDetailFull {
+			switch test.detail {
+			case schemaapi.ToolSchemaDetailFull:
 				// Canonicalization can reorder keys. Check the large integer separately for precision.
 				require.JSONEq(t, inputSchema, string(got.InputSchema))
 				require.Contains(t, string(got.InputSchema), "9007199254740993")
 				require.Equal(t, "false", string(got.OutputSchema))
-			} else {
+			case schemaapi.ToolSchemaDetailCompact:
+				// Compact detail removes only schema annotations, retaining constraint values.
+				require.JSONEq(t, compactInputSchema, string(got.InputSchema))
+				require.Contains(t, string(got.InputSchema), "9007199254740993")
+				require.Equal(t, "false", string(got.OutputSchema))
+			case schemaapi.ToolSchemaDetailNone:
 				require.NotContains(t, w.Body.String(), `"inputSchema"`)
 				require.NotContains(t, w.Body.String(), `"outputSchema"`)
 			}
@@ -117,7 +125,7 @@ func TestAgentDescribeTool(t *testing.T) {
 	})
 
 	t.Run("rejects malformed schema details and a connection ID", func(t *testing.T) {
-		for _, query := range []string{"?schema=", "?schema=compact", "?schema=invalid", "?schema=full&schema=none", "?schema=none&schema=none"} {
+		for _, query := range []string{"?schema=", "?schema=Compact", "?schema=invalid", "?schema=full&schema=none", "?schema=compact&schema=compact", "?schema=none&schema=none"} {
 			w := agentDescribeRequest(t, s, path+query, token)
 			require.Equal(t, http.StatusBadRequest, w.Code, "%s: %s", query, w.Body.String())
 		}
@@ -140,10 +148,13 @@ func TestAgentDescribeTool(t *testing.T) {
 			agentDescribeGrant("root.other", apid.Nil, lookup),
 			agentDescribeGrant(calendar.Namespace, connections["crm"].Id, read),
 		} {
-			denied := agentDescribeRequest(t, s, path, agentDescribeToken(t, s, actor, scope))
-			require.Equal(t, http.StatusNotFound, denied.Code, denied.Body.String())
-			require.JSONEq(t, missing.Body.String(), denied.Body.String())
-			require.NotContains(t, denied.Body.String(), toolID)
+			deniedToken := agentDescribeToken(t, s, actor, scope)
+			for _, query := range []string{"", "?schema=compact"} {
+				denied := agentDescribeRequest(t, s, path+query, deniedToken)
+				require.Equal(t, http.StatusNotFound, denied.Code, denied.Body.String())
+				require.JSONEq(t, missing.Body.String(), denied.Body.String())
+				require.NotContains(t, denied.Body.String(), toolID)
+			}
 		}
 	})
 

@@ -285,28 +285,59 @@ func TestSearchToolDescriptorBatchPropagatesReadFailures(t *testing.T) {
 	}
 }
 
-// TestSearchToolDescriptorBatchFullSchemas preserves the exact schemas and
-// captured revision using the shared describe projection.
-func TestSearchToolDescriptorBatchFullSchemas(t *testing.T) {
+// TestSearchToolDescriptorBatchSchemaDetails verifies the requested schema
+// projection and captured revision using the shared describe projection.
+func TestSearchToolDescriptorBatchSchemaDetails(t *testing.T) {
 	const verb = "tool:calendar.lookup"
 	f := newToolDescribeFixture(t, verb)
 	ctx := t.Context()
 	auth := toolInvocationAuth(toolInvocationGrant(verb), nil)
 	entry := newToolSearchEntry(f, 1, "calendar", database.ConnectionStateConfigured)
-	entry.definition.InputSchema = common.RawJSON(`{"type":"object","properties":{"limit":{"type":"integer","maximum":9007199254740993}}}`)
+	entry.definition.InputSchema = common.RawJSON(toolDescriptorInputSchemaForTest)
 	entry.definition.OutputSchema = common.RawJSON(`false`)
-	f.db.EXPECT().ListToolCandidates(ctx, toolScanQueryForTest("", verb)).Return(database.ToolCandidatePage{Items: []database.ToolCandidate{entry.candidate}}, nil)
-	expectToolSearchCapture(t, f, &entry, true)
+	for _, detail := range []api.ToolSchemaDetail{api.ToolSchemaDetailFull, api.ToolSchemaDetailCompact} {
+		f.db.EXPECT().ListToolCandidates(ctx, toolScanQueryForTest("", verb)).Return(database.ToolCandidatePage{Items: []database.ToolCandidate{entry.candidate}}, nil)
+		expectToolSearchCapture(t, f, &entry, true)
 
-	// Full detail returns executable schemas unchanged, with source identity
-	// and readiness from the same authorized snapshot.
-	got, err := f.service.searchToolDescriptorBatch(ctx, auth, api.ToolSearchQuery{Schema: api.ToolSchemaDetailFull}, nil)
+		// The search schema mode controls the same authorized projection as
+		// describe. Both modes retain constraints and the boolean output.
+		got, err := f.service.searchToolDescriptorBatch(ctx, auth, api.ToolSearchQuery{Schema: detail}, nil)
+		require.NoError(t, err)
+		require.Len(t, got, 1)
+		descriptor := got[0].descriptor
+		require.NoError(t, descriptor.Validate(nil))
+		require.Equal(t, entry.snapshot.Revision.Revision, descriptor.Revision)
+		require.Equal(t, entry.definition.OutputSchema, descriptor.OutputSchema)
+		require.Equal(t, detail, descriptor.Schema)
+		if detail == api.ToolSchemaDetailFull {
+			require.Equal(t, entry.definition.InputSchema, descriptor.InputSchema)
+		} else {
+			require.JSONEq(t, compactToolDescriptorInputSchemaForTest, string(descriptor.InputSchema))
+			require.Contains(t, string(descriptor.InputSchema), "9007199254740993")
+		}
+	}
+}
+
+// TestSearchToolDescriptorBatchSkipsInvalidCompactSchema checks that a stored
+// schema that cannot be projected does not prevent subsequent healthy results.
+func TestSearchToolDescriptorBatchSkipsInvalidCompactSchema(t *testing.T) {
+	const verb = "tool:calendar.lookup"
+	f := newToolDescribeFixture(t, verb)
+	ctx := t.Context()
+	auth := toolInvocationAuth(toolInvocationGrant(verb), nil)
+	broken := newToolSearchEntry(f, 1, "calendar", database.ConnectionStateConfigured)
+	broken.definition.InputSchema = common.RawJSON(`[]`)
+	healthy := newToolSearchEntry(f, 2, "lookup", database.ConnectionStateConfigured)
+	f.db.EXPECT().ListToolCandidates(ctx, toolScanQueryForTest("", verb)).Return(database.ToolCandidatePage{Items: []database.ToolCandidate{broken.candidate, healthy.candidate}}, nil)
+	expectToolSearchCapture(t, f, &broken, true)
+	expectToolSearchCapture(t, f, &healthy, true)
+
+	// A malformed legacy schema cannot fill a compact descriptor slot, even
+	// with includeUnavailable enabled. The next valid Tool remains visible.
+	query := api.ToolSearchQuery{Query: "calendar", Schema: api.ToolSchemaDetailCompact, IncludeUnavailable: true}
+	got, err := f.service.searchToolDescriptorBatch(ctx, auth, query, nil)
 	require.NoError(t, err)
 	require.Len(t, got, 1)
-	descriptor := got[0].descriptor
-	require.NoError(t, descriptor.Validate(nil))
-	require.Equal(t, entry.snapshot.Revision.Revision, descriptor.Revision)
-	require.Equal(t, entry.definition.InputSchema, descriptor.InputSchema)
-	require.Equal(t, entry.definition.OutputSchema, descriptor.OutputSchema)
-	require.Equal(t, api.ToolSchemaDetailFull, descriptor.Schema)
+	require.Equal(t, healthy.candidate.Id.String(), got[0].descriptor.ToolID)
+	require.NoError(t, got[0].descriptor.Validate(nil))
 }

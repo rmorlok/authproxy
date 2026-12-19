@@ -124,8 +124,10 @@ connection can describe the Tool with that verb. The descriptor identifies the
 captured Tool revision and connection, and includes the installed ToolSet
 generation for a generated Tool.
 
-Full detail returns the captured input and output schemas. Use `none` for just
-the descriptor metadata. Descriptions are normalized to one line and capped at
+Full detail returns the captured input and output schemas. `compact` removes
+schema descriptions and examples where safe while retaining validation
+constraints and literal values. Use `none` for just the descriptor metadata.
+Tool descriptions are normalized to one line and capped at
 512 characters. Authored behavioral hints carry administrator provenance.
 Readiness checks the connection lifecycle and the pinned connector's HTTP
 support. Probe health is a separate observation, so an unhealthy connection
