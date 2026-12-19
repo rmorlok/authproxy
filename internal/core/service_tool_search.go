@@ -71,10 +71,12 @@ func (s *service) SearchTools(
 	}
 
 	query = query.WithDefaults()
+
 	orderField, _, err := query.ResolveOrderBy()
 	if err != nil {
 		return nil, fmt.Errorf("%w: %s", ErrInvalidArgument, err)
 	}
+
 	token := query.Continue
 	query.Continue = ""
 
@@ -101,7 +103,13 @@ func (s *service) SearchTools(
 			return nil, errInvalidToolSearchCursor
 		}
 
-		prior, err = s.parseToolSearchCursor(ctx, token, bindings, len(terms), orderField)
+		prior, err = s.parseToolSearchCursor(
+			ctx,
+			token,
+			bindings,
+			len(terms),
+			orderField,
+		)
 		if err != nil {
 			return nil, err
 		}
@@ -110,6 +118,7 @@ func (s *service) SearchTools(
 			score: prior.AfterScore,
 			id:    prior.AfterID,
 		}
+
 		if prior.AfterTimestamp != nil {
 			after.timestamp = *prior.AfterTimestamp
 		}
@@ -130,7 +139,9 @@ func (s *service) SearchTools(
 		last := batch.items[limit-1].position
 		bindings.CatalogFingerprint = batch.catalogFingerprint
 		bindings.AfterID, bindings.AfterScore = last.id, last.score
-		if orderField == api.ToolSearchOrderByCreatedAt || orderField == api.ToolSearchOrderByUpdatedAt {
+
+		if orderField == api.ToolSearchOrderByCreatedAt ||
+			orderField == api.ToolSearchOrderByUpdatedAt {
 			bindings.AfterTimestamp = &last.timestamp
 		}
 
@@ -192,7 +203,8 @@ func (s *service) parseToolSearchCursor(
 		return nil, errInvalidToolSearchCursor
 	}
 	switch orderField {
-	case api.ToolSearchOrderByCreatedAt, api.ToolSearchOrderByUpdatedAt:
+	case api.ToolSearchOrderByCreatedAt,
+		api.ToolSearchOrderByUpdatedAt:
 		if parsed.AfterTimestamp == nil {
 			return nil, errInvalidToolSearchCursor
 		}
