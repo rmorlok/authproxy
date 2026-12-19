@@ -70,8 +70,7 @@ type toolSearchCatalogEntry struct {
 	Keywords            string
 	Verbs               []string
 	Score               int
-	// SortTimestamp is populated only when the chosen order uses a Tool timestamp.
-	SortTimestamp time.Time
+	SortTimestamp       time.Time // SortTimestamp is populated only when the chosen order uses a Tool timestamp.
 }
 
 // rankToolCandidates keeps up to limit accepted descriptors that follow after
@@ -93,10 +92,12 @@ func (s *service) rankToolCandidates(
 	if err := query.Validate(); err != nil {
 		return rankedToolBatch{}, fmt.Errorf("%w: %s", ErrInvalidArgument, err)
 	}
+
 	orderField, order, err := query.ResolveOrderBy()
 	if err != nil {
 		return rankedToolBatch{}, fmt.Errorf("%w: %s", ErrInvalidArgument, err)
 	}
+
 	compare := func(a, b toolSearchPosition) int {
 		return compareToolSearchPositions(a, b, orderField, order)
 	}
@@ -220,8 +221,13 @@ func (s *service) rankToolCandidates(
 // sort ties follow the same ID direction as resource lists. Relevance ties
 // retain ascending Tool IDs. Comparisons use Go string and instant order so
 // database collations and time zones cannot change the result.
-func compareToolSearchPositions(a, b toolSearchPosition, field api.ToolSearchOrderByField, order pagination.OrderBy) int {
+func compareToolSearchPositions(
+	a, b toolSearchPosition,
+	field api.ToolSearchOrderByField,
+	order pagination.OrderBy,
+) int {
 	var compared int
+	
 	switch field {
 	case api.ToolSearchOrderByRelevance:
 		compared = cmp.Compare(a.score, b.score)
@@ -236,9 +242,11 @@ func compareToolSearchPositions(a, b toolSearchPosition, field api.ToolSearchOrd
 			return compared
 		}
 	}
+
 	if order.IsDesc() {
 		return -compared
 	}
+
 	return compared
 }
 
