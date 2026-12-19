@@ -185,3 +185,19 @@ covers authorized matching candidates, including revisions, ranking metadata,
 installed ToolSet generations, and connection state and connector pins. A
 changed fingerprint requires a fresh search. Probe health and captured
 descriptor readiness are evaluated on each request.
+
+`ListAgentConnections` provides unique connection identities for callers with
+at least one permitted current Tool or an effective `connections:proxy` grant.
+For example, a caller who can invoke a calendar Tool but lacks proxy permission
+sees its connection with `canProxy: false`. Another connection with proxy
+permission but no published Tools appears with `canProxy: true`. Tool grants are
+checked against the captured executable definition, and proxy grants are
+checked against the connection's namespace and ID. Connection readiness does
+not affect visibility or the proxy permission flag.
+
+The service scans these two sources in bounded batches and retains only the
+next unique ID-ordered page plus one lookahead connection. Its encrypted
+continuations bind the page size, caller permissions and authorized evidence
+from both scans. A change to permitted evidence, such as a renamed connection
+or a removed granting Tool, requires a fresh listing. No connection config,
+credentials, or Tool source appears in the returned summaries.

@@ -452,6 +452,15 @@
         }
       ]
     },
+    "AgentConnectionListQuery": {
+      "type": "object",
+      "properties": {
+        "limit": { "type": "integer", "minimum": 1, "maximum": 100, "default": 5 },
+        "continue": { "type": "string" }
+      },
+      "additionalProperties": false,
+      "description": "Selects a page of permitted connection summaries with an opaque continuation token."
+    },
     "ToolSearchQuery": {
       "type": "object",
       "properties": {

@@ -1,10 +1,13 @@
 package api
 
 import (
+	"fmt"
+
 	apiv1alpha1 "github.com/rmorlok/authproxy/internal/schema/api/v1alpha1"
 	"github.com/rmorlok/authproxy/internal/schema/common"
 	connectionschema "github.com/rmorlok/authproxy/internal/schema/resources/connection"
 	"github.com/rmorlok/authproxy/internal/schema/resources/meta"
+	"github.com/rmorlok/authproxy/internal/util"
 )
 
 const (
@@ -133,6 +136,46 @@ type ToolDescriptorList struct {
 // or a separate proxy grant; it is not the management connection inventory.
 type AgentConnectionList struct {
 	apiv1alpha1.ResourceList[AgentConnectionSummary] `json:",inline" yaml:",inline"`
+}
+
+const (
+	// DefaultAgentConnectionListLimit keeps ordinary agent connection pages small.
+	DefaultAgentConnectionListLimit = 5
+	// MaxAgentConnectionListLimit bounds a single page of permitted connections.
+	MaxAgentConnectionListLimit = 100
+)
+
+// AgentConnectionListQuery selects one page of minimal connection summaries.
+// The service filters authorization before pagination and checks continuation
+// tokens against the caller's current scope and catalog.
+type AgentConnectionListQuery struct {
+	// Limit controls page size. Omit it to use the default.
+	Limit *int `json:"limit,omitempty" yaml:"limit,omitempty" form:"limit"`
+	// Continue is opaque and must be preserved exactly across page requests.
+	Continue string `json:"continue,omitempty" yaml:"continue,omitempty" form:"continue"`
+}
+
+// Validate checks the page limit without interpreting its continuation. An
+// omitted limit is valid before WithDefaults; explicit limits must be in range.
+func (q *AgentConnectionListQuery) Validate() error {
+	if q == nil {
+		return fmt.Errorf("$: agent connection list query is required")
+	}
+	if q.Limit != nil && (*q.Limit < 1 || *q.Limit > MaxAgentConnectionListLimit) {
+		return fmt.Errorf("$.limit: must be between 1 and %d", MaxAgentConnectionListLimit)
+	}
+	return nil
+}
+
+// WithDefaults returns an independent query with the omitted limit filled in.
+// Invalid explicit limits and the original continuation are preserved.
+func (q AgentConnectionListQuery) WithDefaults() AgentConnectionListQuery {
+	if q.Limit == nil {
+		q.Limit = util.ToPtr(DefaultAgentConnectionListLimit)
+	} else {
+		q.Limit = util.CloneValue(q.Limit)
+	}
+	return q
 }
 
 // NewToolDescriptor initializes the version, omitted-schema detail, and unknown

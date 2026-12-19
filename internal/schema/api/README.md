@@ -151,7 +151,8 @@ list envelope and an opaque `metadata.continue` token. Repeat the search options
 with the token to continue. `GET /agent/tools/{id}` uses `ToolDescriptor` itself.
 `AgentConnectionList` defines the minimal `AgentConnection` summaries with
 `id`, `name`, and server-computed `canProxy`. Visibility through a tool grant does
-not imply proxy access.
+not imply proxy access. `AgentConnectionListQuery` accepts `limit` (1–100,
+default 5) and the opaque `continue` token from a previous page.
 
 Tool discovery parses the existing label-selector syntax, authorizes before
 ranking and pagination, and binds cursors to caller, query, and catalog context.
