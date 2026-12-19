@@ -33,8 +33,11 @@ func (s *service) DescribeTool(
 	if detail == "" {
 		detail = api.ToolSchemaDetailFull
 	}
+
 	switch detail {
-	case api.ToolSchemaDetailNone, api.ToolSchemaDetailCompact, api.ToolSchemaDetailFull:
+	case api.ToolSchemaDetailNone,
+		api.ToolSchemaDetailCompact,
+		api.ToolSchemaDetailFull:
 	default:
 		return nil, fmt.Errorf("%w: tool descriptor schema detail must be none, compact, or full", ErrInvalidArgument)
 	}
@@ -98,6 +101,7 @@ func (s *service) projectToolDescriptor(
 		if err != nil {
 			return nil, fmt.Errorf("%w: failed to compact tool input schema: %w", errToolDefinitionLoad, err)
 		}
+
 		if len(definition.OutputSchema) != 0 {
 			descriptor.OutputSchema, err = toolschema.CompactSchema(definition.OutputSchema)
 			if err != nil {

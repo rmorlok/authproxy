@@ -29,15 +29,19 @@ func CompactSchema(raw common.RawJSON) (common.RawJSON, error) {
 	var buffer bytes.Buffer
 	encoder := json.NewEncoder(&buffer)
 	encoder.SetEscapeHTML(false)
+
 	if err := encoder.Encode(document); err != nil {
 		return nil, err
 	}
+
 	compact := bytes.TrimSuffix(buffer.Bytes(), []byte("\n"))
+
 	// Re-encoding some string spellings can expand the JSON. Preserve the
 	// validated source if the projection would no longer be smaller.
 	if len(compact) >= len(raw) {
 		return bytes.Clone(raw), nil
 	}
+
 	return compact, nil
 }
 
@@ -79,10 +83,12 @@ func safeCompactReference(ref string) bool {
 	if !strings.HasPrefix(ref, "#") {
 		return false
 	}
+
 	uri, err := url.Parse(ref)
 	if err != nil || !strings.HasPrefix(uri.EscapedFragment(), "/") {
 		return false
 	}
+
 	// Decode each fragment token without conflating a percent-escaped slash
 	// in a property name with a pointer separator.
 	tokens := strings.Split(uri.EscapedFragment()[1:], "/")
@@ -91,9 +97,11 @@ func safeCompactReference(ref string) bool {
 		if err != nil {
 			return false
 		}
+
 		token = strings.ReplaceAll(strings.ReplaceAll(token, "~1", "/"), "~0", "~")
 		tokens[i] = token
 	}
+
 	// A non-schema position can be a valid reference target too. For example,
 	// #/properties could expose a property named const as a literal assertion.
 	// Only ordinary pointers to known schema positions are safe to project.
@@ -141,15 +149,33 @@ const (
 // native compiler, including the legacy positions it continues to index.
 func compactSchemaChildLocation(keyword string) compactSchemaLocation {
 	switch keyword {
-	case "properties", "patternProperties", "$defs", "definitions", "dependentSchemas", "dependencies":
+	case "properties",
+		"patternProperties",
+		"$defs",
+		"definitions",
+		"dependentSchemas",
+		"dependencies":
 		return compactSchemaMap
-	case "allOf", "anyOf", "oneOf", "prefixItems":
+	case "allOf",
+		"anyOf",
+		"oneOf",
+		"prefixItems":
 		return compactSchemaArray
 	case "items":
 		// items is a single schema in 2020-12. The compiler also indexes
 		// legacy tuple-form items; preserve the same schema positions.
 		return compactSchemaItems
-	case "additionalProperties", "additionalItems", "unevaluatedProperties", "unevaluatedItems", "propertyNames", "contains", "not", "if", "then", "else", "contentSchema":
+	case "additionalProperties",
+		"additionalItems",
+		"unevaluatedProperties",
+		"unevaluatedItems",
+		"propertyNames",
+		"contains",
+		"not",
+		"if",
+		"then",
+		"else",
+		"contentSchema":
 		return compactSchemaSingle
 	default:
 		return compactSchemaUnknown
@@ -166,10 +192,12 @@ func stripSchemaAnnotations(value any) bool {
 	if !ok || validateNativeSchemaDialect(schema) != nil {
 		return false
 	}
+
 	_, hadDescription := schema["description"]
 	_, hadExamples := schema["examples"]
 	delete(schema, "description")
 	delete(schema, "examples")
+
 	changed := hadDescription || hadExamples
 
 	for keyword, child := range schema {
@@ -198,5 +226,6 @@ func stripSchemaAnnotations(value any) bool {
 			}
 		}
 	}
+	
 	return changed
 }
