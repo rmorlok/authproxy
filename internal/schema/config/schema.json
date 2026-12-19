@@ -91,6 +91,17 @@
       "additionalProperties": false,
       "type": "object"
     },
+    "ResourceEvents": {
+      "description": "Settings for the resource event stream: the retained, ordered copy of published resource changes that host applications read.",
+      "type": "object",
+      "properties": {
+        "retention": {
+          "description": "How long an event is kept after it is published. A reader further behind than this has missed events. Defaults to 7 days.",
+          "$ref": "../common/schema.json#/$defs/HumanDuration"
+        }
+      },
+      "additionalProperties": false
+    },
     "Tools": {
       "type": "object",
       "properties": {
@@ -1277,6 +1288,9 @@
     },
     "tools": {
       "$ref": "#/$defs/Tools"
+    },
+    "resourceEvents": {
+      "$ref": "#/$defs/ResourceEvents"
     },
     "telemetry": {
       "$ref": "#/$defs/Telemetry"

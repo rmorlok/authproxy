@@ -34,6 +34,11 @@ const (
 	// merged change for a subscriber, by result.
 	metricResourceChangeDispatches = "authproxy.resource_changes.dispatches"
 
+	// metricResourceEventsHead is the newest sequence in the resource event
+	// stream. Its rate is how fast events are published, and readers compare
+	// their position with it to see how far behind they are.
+	metricResourceEventsHead = "authproxy.resource_events.head"
+
 	// spanRelayDrain is the span covering one relay drain that found changes.
 	spanRelayDrain = "resource_changes.relay.drain"
 
@@ -91,6 +96,10 @@ type changeTelemetry struct {
 	pending   metric.Int64ObservableGauge
 	oldestAge metric.Float64ObservableGauge
 
+	// eventHead is the resource event stream's newest sequence, observed with
+	// the backlog gauges. Nil when metrics are off.
+	eventHead metric.Int64ObservableGauge
+
 	// dispatches counts dispatch outcomes per subscriber, kind and result. Nil
 	// when metrics are off.
 	dispatches metric.Int64Counter
@@ -138,6 +147,15 @@ func newChangeTelemetry(providers *aptelemetry.Providers, cfg *sconfig.Telemetry
 		return nil, fmt.Errorf("resource changes: create oldest pending age gauge: %w", err)
 	}
 
+	t.eventHead, err = t.meter.Int64ObservableGauge(
+		metricResourceEventsHead,
+		metric.WithUnit("{event}"),
+		metric.WithDescription("Newest sequence in the resource event stream. Reported by the worker running the relay."),
+	)
+	if err != nil {
+		return nil, fmt.Errorf("resource changes: create event head gauge: %w", err)
+	}
+
 	t.dispatches, err = t.meter.Int64Counter(
 		metricResourceChangeDispatches,
 		metric.WithUnit("{task}"),
@@ -150,11 +168,12 @@ func newChangeTelemetry(providers *aptelemetry.Providers, cfg *sconfig.Telemetry
 	return t, nil
 }
 
-// observeBacklog registers a callback that reports db's outbox backlog on
-// each metric collection, and returns a function that unregisters it. The
+// observeBacklog registers a callback that reports db's outbox backlog and
+// event stream head on each metric collection, and returns a function that unregisters it. The
 // relay calls it while it runs, so only the lock holder queries the backlog
 // and the gauges aren't reported once per worker. A failed count is skipped
-// for that collection rather than failing the metric pipeline.
+// for that collection rather than failing the metric pipeline, and so is a
+// failed head read, independently.
 func (t *changeTelemetry) observeBacklog(db database.DB) (stop func(), err error) {
 	if t == nil || t.meter == nil {
 		return func() {}, nil
@@ -162,6 +181,10 @@ func (t *changeTelemetry) observeBacklog(db database.DB) (stop func(), err error
 
 	reg, err := t.meter.RegisterCallback(
 		func(ctx context.Context, observer metric.Observer) error {
+			if bounds, err := db.GetResourceEventBounds(ctx); err == nil {
+				observer.ObserveInt64(t.eventHead, bounds.Head)
+			}
+
 			backlog, err := db.CountPendingResourceChanges(ctx)
 			if err != nil {
 				return nil
@@ -177,6 +200,7 @@ func (t *changeTelemetry) observeBacklog(db database.DB) (stop func(), err error
 		},
 		t.pending,
 		t.oldestAge,
+		t.eventHead,
 	)
 	if err != nil {
 		return nil, fmt.Errorf("resource changes: register backlog callback: %w", err)

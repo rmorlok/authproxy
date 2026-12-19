@@ -94,6 +94,7 @@ The worker that holds the resource change relay lock reports these. See [resourc
   - `queued`: a new subscriber task was queued.
   - `deduplicated`: a redelivered change matched a task that was already queued or retained.
   - `failed`: queueing failed, so the batch will be claimed again.
+- `authproxy.resource_events.head` — observable gauge. Newest sequence in the resource event stream, which the relay fills as it publishes changes. Its rate of increase is the publish rate.
 
 ### OAuth2 lifecycle
 
