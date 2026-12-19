@@ -583,6 +583,13 @@ Each phase is one or two pull requests of about ten significant files.
    - Namespace and connector label propagation as subscribers to namespace
      and connector `AspectLabels`, replacing the direct enqueues in core.
 
+## Host event stream
+
+Host applications can read these changes as an ordered stream through a
+separate API. Its design, including how the relay sequences and retains
+events for it, is in
+[Resource event API](/development/design/resource-event-api/).
+
 ## Open questions
 
 - **Retention of task IDs.** Deduplication needs completed tasks retained in
