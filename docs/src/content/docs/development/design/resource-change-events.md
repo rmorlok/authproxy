@@ -124,6 +124,7 @@ const (
     AspectSpec                  // user-editable definition changed, including the name
     AspectDeleted               // soft-deleted
     AspectAnnotations           // annotations changed
+    AspectMembership            // a connection gained or lost a ToolSet binding
 )
 ```
 
@@ -491,6 +492,26 @@ ToolSet writes moved onto the outbox too:
   generation endpoints use the same write, so a draft and its publication also
   commit together.
 
+Binding membership records a change as well:
+
+- **A membership aspect.** Creating a binding and removing one each record
+  the new `AspectMembership` on the binding's connection, in the same
+  transaction. Installs and retirements already record each Tool's change, so
+  a pending binding without Tools was the only binding change nothing
+  recorded. The aspect doesn't say which ToolSet or whether a binding was
+  added or removed; subscribers read the connection's current bindings.
+- **Why not State.** The `toolsets` subscriber reconciles on connection
+  `AspectState`, and its own passes create and remove bindings. Recorded as
+  State, each binding would queue a connection pass over every ToolSet that
+  could select the connection, and that pass would race the first one to
+  install the primary. The subscriber ignores `AspectMembership`, so passes
+  don't trigger more passes.
+- **Why the connection.** Bindings are listed under their connection.
+  Recorded on the ToolSet, a large ToolSet's first pass would record one
+  change per connection on a kind the subscriber does reconcile.
+- **Deleted connections.** Cleanup records the removal on the deleted
+  connection too, after its `AspectDeleted` change.
+
 ## Failure behavior
 
 | Failure | Result |
@@ -571,7 +592,3 @@ Each phase is one or two pull requests of about ten significant files.
   connection whose effective labels changed. That's the real work, but if it
   proves heavy, the relay could dispatch merged namespace-level changes
   instead.
-- **ToolSet self-triggers.** ToolSet create, selector and publish changes
-  queue their own reconcile today. They could move to the outbox for
-  durability, as a subscriber to their own kind, but that isn't needed to
-  remove cross-resource coupling.

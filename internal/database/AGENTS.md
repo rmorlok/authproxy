@@ -52,7 +52,10 @@ bindings, Tool revisions, OAuth2 tokens, API key credentials, probe outcomes and
 data encryption keys, are not resources. Their writes record a change for the
 resource they belong to when they change it: a generation's state is its
 connector's or ToolSet's change, and a binding that installs or retires Tools
-records each Tool's change.
+records each Tool's change. Creating or removing a binding records
+`Membership` on its connection, even a deleted one. It is not `State`, because
+the ToolSet subscriber reconciles on connection State and would otherwise
+queue another pass for every binding its passes write.
 
 When you add a resource:
 

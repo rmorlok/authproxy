@@ -190,7 +190,7 @@ func (s *service) WriteToolSetRelease(
 	if err != nil {
 		return nil, err
 	}
-	
+
 	return result, nil
 }
 

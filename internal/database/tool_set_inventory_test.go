@@ -409,7 +409,7 @@ func TestExplicitToolSetInventoryConnectorLocks(t *testing.T) {
 			require.NoError(t, err)
 			defer installTx.Rollback()
 			// Preparation is rechecked after the inventory transaction takes its parent locks.
-			_, _, _, err = s.lockToolSetBindingMembership(ctx, installTx, f.toolSet.Id, f.connection.Id)
+			_, err = s.lockToolSetBindingMembership(ctx, installTx, f.toolSet.Id, f.connection.Id)
 			require.NoError(t, err)
 			_, err = s.toolSetInventoryNamespace(ctx, installTx, f.binding, expected)
 			require.NoError(t, err)
@@ -742,7 +742,7 @@ func TestExplicitToolSetInventoryNamespaceLocks(t *testing.T) {
 			installTx, err := s.db.BeginTx(ctx, nil)
 			require.NoError(t, err)
 			defer installTx.Rollback()
-			_, _, _, err = s.lockToolSetBindingMembership(ctx, installTx, f.toolSet.Id, f.connection.Id)
+			_, err = s.lockToolSetBindingMembership(ctx, installTx, f.toolSet.Id, f.connection.Id)
 			require.NoError(t, err)
 			_, err = s.toolSetInventoryNamespace(ctx, installTx, f.binding, nil)
 			require.NoError(t, err)
