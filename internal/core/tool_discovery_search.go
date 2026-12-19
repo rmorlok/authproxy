@@ -118,7 +118,7 @@ func matchesToolSearchCapture(
 			return false
 		}
 	}
-	
+
 	return candidate.Name == snapshot.ToolName &&
 		candidate.Description == authorized.definition.Description &&
 		candidate.ConnectionId == snapshot.Connection.Id &&

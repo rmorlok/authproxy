@@ -77,7 +77,11 @@ func (r *AgentToolsRoutes) search(gctx *gin.Context) {
 
 	// Each Tool declares its own permission verbs. The search service checks
 	// those grants on the actual bound connection before ranking and projection.
-	page, err := r.core.SearchTools(gctx.Request.Context(), auth.MustGetAuthFromGinContext(gctx), query)
+	page, err := r.core.SearchTools(
+		gctx.Request.Context(),
+		auth.MustGetAuthFromGinContext(gctx),
+		query,
+	)
 	if err != nil {
 		if errors.Is(err, core.ErrInvalidArgument) {
 			apgin.WriteError(gctx, nil, httperr.BadRequestErr(err, httperr.WithPublicErr(err)))
@@ -90,6 +94,7 @@ func (r *AgentToolsRoutes) search(gctx *gin.Context) {
 		apgin.WriteError(gctx, nil, httperr.InternalServerError(httperr.WithInternalErr(err)))
 		return
 	}
+
 	apgin.APIJSON(gctx, http.StatusOK, page)
 }
 
@@ -98,23 +103,37 @@ func (r *AgentToolsRoutes) search(gctx *gin.Context) {
 // when supplied, while empty text filters and continuation mean omission.
 func bindAgentToolSearchQuery(gctx *gin.Context) (schemaapi.ToolSearchQuery, error) {
 	var query schemaapi.ToolSearchQuery
+
 	values, err := url.ParseQuery(gctx.Request.URL.RawQuery)
 	if err != nil {
 		return query, errors.New("invalid tool search query encoding")
 	}
-	for _, key := range []string{"query", "labelSelector", "toolSetId", "schema", "includeUnavailable", "orderBy", "limit", "continue"} {
+
+	for _, key := range []string{
+		"query",
+		"labelSelector",
+		"toolSetId",
+		"schema",
+		"includeUnavailable",
+		"orderBy",
+		"limit",
+		"continue",
+	} {
 		if len(values[key]) > 1 {
 			return query, fmt.Errorf("%s must be specified at most once", key)
 		}
 	}
+
 	for _, key := range []string{"schema", "includeUnavailable", "orderBy", "limit"} {
 		if values.Has(key) && values.Get(key) == "" {
 			return query, fmt.Errorf("%s requires a value", key)
 		}
 	}
+
 	if err := gctx.ShouldBindQuery(&query); err != nil {
 		return query, err
 	}
+
 	return query, nil
 }
 
