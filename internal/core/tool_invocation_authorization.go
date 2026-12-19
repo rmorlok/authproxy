@@ -135,6 +135,6 @@ func allowsAnyToolVerb(
 			return true
 		}
 	}
-	
+
 	return false
 }

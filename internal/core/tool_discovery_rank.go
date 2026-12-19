@@ -52,10 +52,12 @@ func (s *service) rankToolCandidates(
 	if limit < 1 || limit > api.MaxToolSearchLimit+1 {
 		return nil, fmt.Errorf("%w: tool candidate rank limit must be between 1 and %d", ErrInvalidArgument, api.MaxToolSearchLimit+1)
 	}
+
 	terms, err := toolSearchTerms(query)
 	if err != nil {
 		return nil, err
 	}
+
 	if len(terms) == 0 && strings.TrimSpace(query) != "" {
 		// A punctuation-only query has no matches. Still validate the selector
 		// so malformed filters fail the same way as they would during the scan.
@@ -71,25 +73,32 @@ func (s *service) rankToolCandidates(
 		if !matches {
 			return pagination.Continue, nil
 		}
+
 		position := toolSearchPosition{score: score, id: candidate.Id}
+
 		if after != nil && compareToolSearchPositions(position, *after) <= 0 {
 			return pagination.Continue, nil
 		}
+
 		if len(best) == limit {
 			if compareToolSearchPositions(position, best[limit-1].position) >= 0 {
 				return pagination.Continue, nil
 			}
 			best = best[:limit-1]
 		}
+
 		index, _ := slices.BinarySearchFunc(best, position, func(item rankedToolCandidate, position toolSearchPosition) int {
 			return compareToolSearchPositions(item.position, position)
 		})
+
 		best = slices.Insert(best, index, rankedToolCandidate{candidate: candidate, position: position})
+
 		return pagination.Continue, nil
 	})
 	if err != nil {
 		return nil, err
 	}
+
 	return best, nil
 }
 
@@ -137,16 +146,22 @@ func scoreToolCandidate(candidate database.ToolCandidate, terms []string) (int, 
 
 	var scores [maxToolSearchTerms]int
 	termScores := scores[:len(terms)]
+
 	// A complete word adds one point, so each field's prefix still outranks
 	// a complete word in a lower-priority field.
 	scoreToolSearchField(terms, termScores, string(candidate.Name), 5)
+
 	description := candidate.Description
 	if len(description) > maxToolSearchDescriptionBytes {
 		// Drop a potentially partial word and UTF-8 sequence at the byte limit.
-		description = strings.TrimRightFunc(description[:maxToolSearchDescriptionBytes], func(r rune) bool {
-			return r == utf8.RuneError || !isToolSearchSeparator(r)
-		})
+		description = strings.TrimRightFunc(
+			description[:maxToolSearchDescriptionBytes],
+			func(r rune) bool {
+				return r == utf8.RuneError || !isToolSearchSeparator(r)
+			},
+		)
 	}
+
 	scoreToolSearchField(terms, termScores, description, 3)
 	for key, value := range candidate.Labels {
 		if strings.HasPrefix(key, meta.SystemLabelPrefix) {
