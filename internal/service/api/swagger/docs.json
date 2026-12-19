@@ -593,6 +593,7 @@
                     {
                         "enum": [
                             "none",
+                            "compact",
                             "full"
                         ],
                         "type": "string",

@@ -70,6 +70,12 @@ not mutate the compiled validators. The execution-facing
 [validation package](../../../tools/validation/README.md) adds bounded argument
 decoding, exact numbers, optional output checks, and safe invocation errors.
 
+`CompactSchema` produces an independent schema for usage descriptors. It
+removes `description` and `examples` at JSON Schema locations and retains
+constraints, defaults, constants, and property names. It preserves the original
+schema when references may depend on an annotation or when their targets cannot
+be safely resolved by the structural transform.
+
 `proxyHttp` permits no body or one of `bodyJson`, `bodyTemplate`, `bodyRaw`,
 `form`, and `multipart`. `bodyJson: null` is a present JSON body and stays
 distinct from omission in both JSON and YAML. Structured values preserve their

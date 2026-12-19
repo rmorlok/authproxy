@@ -15,6 +15,13 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+const (
+	// These schemas include both descriptive annotations and application data
+	// with the same member names, plus a number outside float64's exact range.
+	toolDescriptorInputSchemaForTest        = `{"type":"object","description":"input guidance","examples":[{"limit":1}],"required":["limit","description"],"properties":{"limit":{"type":"integer","maximum":9007199254740993,"description":"limit guidance","examples":[1]},"description":{"type":"object","description":"field guidance","const":{"description":"instance data","examples":["item"]}}}}`
+	compactToolDescriptorInputSchemaForTest = `{"type":"object","required":["limit","description"],"properties":{"limit":{"type":"integer","maximum":9007199254740993},"description":{"type":"object","const":{"description":"instance data","examples":["item"]}}}}`
+)
+
 // newToolDescribeFixture supplies display names from the same snapshot that
 // captures the definition and connection used for authorization.
 func newToolDescribeFixture(t *testing.T, verbs ...string) *toolAuthorizationFixture {
@@ -92,6 +99,54 @@ func TestDescribeToolReturnsSafeGeneratedDescriptor(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, f.definition.InputSchema, again.InputSchema)
 	require.Equal(t, f.definition.OutputSchema, again.OutputSchema)
+}
+
+// TestDescribeToolCompactSchemas checks compact schemas preserve constraints,
+// instance data, boolean outputs, and omitted outputs. Full detail stays intact.
+func TestDescribeToolCompactSchemas(t *testing.T) {
+	const verb = "tool:contacts.lookup"
+	for _, tc := range []struct {
+		name    string
+		output  common.RawJSON
+		compact common.RawJSON
+	}{
+		{"omitted output", nil, nil},
+		{"boolean output", common.RawJSON(`false`), common.RawJSON(`false`)},
+		{"object-form output", common.RawJSON(`{"type":"string","minLength":2,"description":"result guidance","examples":["sample"]}`), common.RawJSON(`{"type":"string","minLength":2}`)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newToolDescribeFixture(t, verb)
+			f.definition.InputSchema = common.RawJSON(toolDescriptorInputSchemaForTest)
+			f.definition.OutputSchema = tc.output
+			ctx := t.Context()
+			auth := toolInvocationAuth(toolInvocationGrant(verb), nil)
+			expectHTTPToolDefinition(t, f)
+
+			// Compact describe strips annotations at schema positions. The field
+			// named description and the const object remain valid application data.
+			got, err := f.service.DescribeTool(ctx, auth, f.snapshot.Revision.ToolId, api.ToolSchemaDetailCompact)
+			require.NoError(t, err)
+			require.NoError(t, got.Validate(nil))
+			require.Equal(t, api.ToolSchemaDetailCompact, got.Schema)
+			require.Equal(t, f.snapshot.Revision.Revision, got.Revision)
+			require.JSONEq(t, compactToolDescriptorInputSchemaForTest, string(got.InputSchema))
+			require.Contains(t, string(got.InputSchema), "9007199254740993")
+			if tc.compact == nil {
+				require.Empty(t, got.OutputSchema)
+			} else {
+				require.JSONEq(t, string(tc.compact), string(got.OutputSchema))
+			}
+
+			// The same captured definition still returns the original schemas
+			// when the caller explicitly requests full detail.
+			expectHTTPToolDefinition(t, f)
+			full, err := f.service.DescribeTool(ctx, auth, f.snapshot.Revision.ToolId, api.ToolSchemaDetailFull)
+			require.NoError(t, err)
+			require.Equal(t, api.ToolSchemaDetailFull, full.Schema)
+			require.Equal(t, f.definition.InputSchema, full.InputSchema)
+			require.Equal(t, tc.output, full.OutputSchema)
+		})
+	}
 }
 
 // TestDescribeToolUnavailableWithoutSchemas checks that a disabled connection
@@ -184,7 +239,7 @@ func TestDescribeToolDenial(t *testing.T) {
 // TestDescribeToolRejectsUnsupportedSchemaDetails checks input validation
 // before loading a Tool or interpreting any stored schema.
 func TestDescribeToolRejectsUnsupportedSchemaDetails(t *testing.T) {
-	for _, detail := range []api.ToolSchemaDetail{api.ToolSchemaDetailCompact, "unrecognized"} {
+	for _, detail := range []api.ToolSchemaDetail{"Compact", "unrecognized"} {
 		t.Run(string(detail), func(t *testing.T) {
 			f := newToolDescribeFixture(t, "tool:read")
 			auth := toolInvocationAuth(toolInvocationGrant("tool:read"), nil)

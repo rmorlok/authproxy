@@ -49,7 +49,7 @@ func (r *AgentToolsRoutes) Register(g gin.IRouter) {
 // @Tags        agent
 // @Produce     json
 // @Param       id      path  string true  "Tool ID"
-// @Param       schema  query string false "Schema detail" Enums(none,full) default(full)
+// @Param       schema  query string false "Schema detail" Enums(none,compact,full) default(full)
 // @Success     200 {object} schemaapiopenapi.ToolDescriptorJson
 // @Failure     400 {object} ErrorResponse
 // @Failure     401 {object} ErrorResponse
@@ -62,7 +62,7 @@ func (r *AgentToolsRoutes) describe(gctx *gin.Context) {
 	var detail schemaapi.ToolSchemaDetail
 	if values, present := gctx.GetQueryArray("schema"); present {
 		if len(values) != 1 || values[0] == "" {
-			apgin.WriteError(gctx, nil, httperr.BadRequest("schema must specify exactly one of none or full"))
+			apgin.WriteError(gctx, nil, httperr.BadRequest("schema must specify exactly one of none, compact, or full"))
 			return
 		}
 		detail = schemaapi.ToolSchemaDetail(values[0])

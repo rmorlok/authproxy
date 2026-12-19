@@ -599,6 +599,7 @@ const docTemplateadmin_api = `{
                     {
                         "enum": [
                             "none",
+                            "compact",
                             "full"
                         ],
                         "type": "string",

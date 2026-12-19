@@ -277,8 +277,11 @@ ToolSet's ID, name, and installed generation. The optional `hints` field
 describes behaviors such as read-only use or idempotence.
 
 The default `schema=full` includes `inputSchema` and, where defined,
-`outputSchema`. Use `schema=none` to omit both. The `schema` response field
-reports the detail returned. An unsupported value returns `400 Bad Request`.
+`outputSchema`. Use `schema=compact` to remove schema descriptions and examples
+where safe while retaining validation constraints. Schemas with references that
+may depend on annotation values retain their original content. Use `schema=none`
+to omit both schemas. The `schema` response field reports the detail returned.
+An unsupported value returns `400 Bad Request`.
 
 An authorized Tool with known unavailability still returns `200 OK`, with
 `readiness.state` set to `unavailable` and a reason. For example, its connection

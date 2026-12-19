@@ -18,8 +18,8 @@ import (
 const maxToolDescriptorDescriptionRunes = 512
 
 // DescribeTool returns usage metadata for the same captured revision and
-// connection that passed invocation authorization. It supports full schemas or
-// no schemas, with full as the default. Missing Tools and Tools without a
+// connection that passed invocation authorization. It supports none, compact,
+// or full schemas, with full as the default. Missing Tools and Tools without a
 // matching invocation grant both return ErrNotFound.
 func (s *service) DescribeTool(
 	ctx context.Context,
@@ -33,8 +33,13 @@ func (s *service) DescribeTool(
 	if detail == "" {
 		detail = api.ToolSchemaDetailFull
 	}
-	if detail != api.ToolSchemaDetailNone && detail != api.ToolSchemaDetailFull {
-		return nil, fmt.Errorf("%w: tool descriptor schema detail must be none or full", ErrInvalidArgument)
+
+	switch detail {
+	case api.ToolSchemaDetailNone,
+		api.ToolSchemaDetailCompact,
+		api.ToolSchemaDetailFull:
+	default:
+		return nil, fmt.Errorf("%w: tool descriptor schema detail must be none, compact, or full", ErrInvalidArgument)
 	}
 
 	authorized, err := s.authorizeToolInvocation(ctx, ra, id, nil)
@@ -87,9 +92,22 @@ func (s *service) projectToolDescriptor(
 	}
 	descriptor.Hints = toolDescriptorHints(definition.Hints)
 	descriptor.Schema = detail
-	if detail == api.ToolSchemaDetailFull {
+	switch detail {
+	case api.ToolSchemaDetailFull:
 		descriptor.InputSchema = slices.Clone(definition.InputSchema)
 		descriptor.OutputSchema = slices.Clone(definition.OutputSchema)
+	case api.ToolSchemaDetailCompact:
+		descriptor.InputSchema, err = toolschema.CompactSchema(definition.InputSchema)
+		if err != nil {
+			return nil, fmt.Errorf("%w: failed to compact tool input schema: %w", errToolDefinitionLoad, err)
+		}
+
+		if len(definition.OutputSchema) != 0 {
+			descriptor.OutputSchema, err = toolschema.CompactSchema(definition.OutputSchema)
+			if err != nil {
+				return nil, fmt.Errorf("%w: failed to compact tool output schema: %w", errToolDefinitionLoad, err)
+			}
+		}
 	}
 
 	return descriptor, nil
