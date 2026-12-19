@@ -21,8 +21,8 @@ import (
 var _ = schemaapiopenapi.ToolDescriptorJson{}
 var _ = schemaapiopenapi.ListToolDescriptorsResponseJson{}
 
-// AgentToolsRoutes exposes Tool usage metadata gated by the captured Tool's
-// invocation grants on its connection.
+// AgentToolsRoutes exposes Tool usage metadata and minimal connection
+// identities gated by the caller's effective Tool and proxy grants.
 type AgentToolsRoutes struct {
 	auth auth.A
 	core coreiface.C
@@ -36,15 +36,16 @@ func NewAgentToolsRoutes(authService auth.A, c coreiface.C) *AgentToolsRoutes {
 	}
 }
 
-// Register mounts Tool discovery under the API version. Responses are scoped
+// Register mounts agent discovery under the API version. Responses are scoped
 // to the caller's effective grants, so neither success nor denial is cacheable.
 func (r *AgentToolsRoutes) Register(g gin.IRouter) {
-	group := g.Group("/agent/tools", func(gctx *gin.Context) {
+	group := g.Group("/agent", func(gctx *gin.Context) {
 		gctx.Header("Cache-Control", "private, no-store")
 		gctx.Next()
 	}, r.auth.Required())
-	group.GET("", r.search)
-	group.GET("/:id", r.describe)
+	group.GET("/tools", r.search)
+	group.GET("/tools/:id", r.describe)
+	group.GET("/connections", r.listConnections)
 }
 
 // search returns a page of usage descriptors authorized by each Tool's verbs.

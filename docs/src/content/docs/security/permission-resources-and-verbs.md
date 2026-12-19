@@ -17,7 +17,7 @@ dimension. Prefer the explicit values below for least-privilege grants.
 |---|---|---|
 | `actors` | `create`, `delete`, `get`, `list`, `update` | Actor records, permissions, labels, annotations, and signing keys |
 | `app-metrics` | `query`, `schema` | Aggregate application-metric queries and metric-schema discovery |
-| `connections` | `create`, `disconnect`, `force_state`, `get`, `list`, `proxy`, `update`, and Tool-defined verbs | Connection setup, configuration, lifecycle, ToolSet binding migration, authenticated proxy requests, agent Tool search and descriptors, and internal Tool invocation |
+| `connections` | `create`, `disconnect`, `force_state`, `get`, `list`, `proxy`, `update`, and Tool-defined verbs | Connection setup, configuration, lifecycle, ToolSet binding migration, authenticated proxy requests, agent connection and Tool discovery, and internal Tool invocation |
 | `connectors` | `archive`, `create`, `disconnect_all`, `force_state`, `get`, `list`, `list/generations`, `update` | Connector definitions, generations, metadata, and lifecycle operations |
 | `keys` | `create`, `delete`, `get`, `list`, `update` | Reusable signing and encryption-key resources; `delete` also gates `DELETE /keys/{id}/unused`, which rejects namespace references and encryption history |
 | `namespaces` | `create`, `get`, `list`, `update` | Namespace records, metadata, and namespace key assignments |
@@ -70,6 +70,11 @@ ranking and pagination. Search returns only permitted Tools. A request without
 matching grants receives an empty page. Label and ToolSet selectors narrow
 the authorized result set. Continuations bind the caller's permissions and
 search options to the matching catalog.
+
+`GET /agent/connections` returns the minimal identity for each connection
+with a current permitted Tool or an effective `connections:proxy` grant.
+`canProxy` reports the effective proxy grant. Connection management reads and
+lists require their separate `connections:get` and `connections:list` grants.
 
 For example, if a Tool declares `tool:read` and `tool:inspect`, granting the
 actor only `tool:read` and the JWT only `tool:inspect` does not authorize it.

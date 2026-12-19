@@ -5,6 +5,19 @@ definitions:
       signingKeyConfigured:
         type: boolean
     type: object
+  api.AgentConnectionSummary:
+    properties:
+      apiVersion:
+        $ref: '#/definitions/meta.APIVersion'
+      canProxy:
+        type: boolean
+      id:
+        type: string
+      kind:
+        type: string
+      name:
+        type: string
+    type: object
   api.ConnectionInitiateSpec:
     properties:
       annotations:
@@ -907,6 +920,27 @@ definitions:
         description: List of actors.
         items:
           $ref: '#/definitions/openapi.ActorJson'
+        type: array
+      kind:
+        type: string
+      metadata:
+        $ref: '#/definitions/v1alpha1.ListMeta'
+    required:
+    - apiVersion
+    - items
+    - kind
+    - metadata
+    type: object
+  openapi.ListAgentConnectionsResponseJson:
+    properties:
+      apiVersion:
+        enum:
+        - authproxy.net/v1alpha1
+        example: authproxy.net/v1alpha1
+        type: string
+      items:
+        items:
+          $ref: '#/definitions/api.AgentConnectionSummary'
         type: array
       kind:
         type: string
@@ -3296,6 +3330,52 @@ paths:
       summary: Update actor by external ID
       tags:
       - actors
+  /agent/connections:
+    get:
+      description: Return minimal connection identities visible through permitted
+        Tools or raw proxy grants, ordered by ID. canProxy reports effective raw proxy
+        permission. Repeat the limit with the opaque continuation to obtain the next
+        page.
+      parameters:
+      - default: 5
+        description: Page size
+        in: query
+        maximum: 100
+        minimum: 1
+        name: limit
+        type: integer
+      - description: Opaque continuation from the preceding page
+        in: query
+        name: continue
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/openapi.ListAgentConnectionsResponseJson'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/routes.ErrorResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/routes.ErrorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/routes.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/routes.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: List permitted agent connections
+      tags:
+      - agent
   /agent/tools:
     get:
       description: List or search permitted Tool usage descriptors. Only ready Tools

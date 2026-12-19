@@ -149,8 +149,9 @@ descending for text searches. Explicit relevance requires a nonblank query.
 `GET /agent/tools` returns a `ToolDescriptorList` using the shared v1alpha1
 list envelope and an opaque `metadata.continue` token. Repeat the search options
 with the token to continue. `GET /agent/tools/{id}` uses `ToolDescriptor` itself.
-`AgentConnectionList` defines the minimal `AgentConnection` summaries with
-`id`, `name`, and server-computed `canProxy`. Visibility through a tool grant does
+`GET /agent/connections` returns `AgentConnectionList` with minimal
+`AgentConnection` summaries containing `id`, `name`, and server-computed
+`canProxy`. Visibility through a tool grant does
 not imply proxy access. `AgentConnectionListQuery` accepts `limit` (1–100,
 default 5) and the opaque `continue` token from a previous page.
 
