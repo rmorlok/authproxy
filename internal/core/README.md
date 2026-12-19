@@ -170,3 +170,15 @@ states, while probe health remains a separate observation.
 If a Tool or its connector definition cannot be decrypted or decoded, the
 search logs the affected Tool and continues filling the batch. Context errors
 and unexpected database read errors stop the search.
+
+`SearchTools` returns one descriptor page and an encrypted continuation when
+there is a further eligible result. Repeat the original query with the
+continuation. Omitted schema and limit values use the same defaults as an
+explicit `schema=none` and `limit=5`.
+
+The continuation binds the principal, actor grants and template metadata, JWT
+restrictions, query options, and matching catalog. The catalog fingerprint
+covers authorized matching candidates, including revisions, ranking metadata,
+installed ToolSet generations, and connection state and connector pins. A
+changed fingerprint requires a fresh search. Probe health and captured
+descriptor readiness are evaluated on each request.

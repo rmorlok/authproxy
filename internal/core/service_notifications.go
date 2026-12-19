@@ -2,8 +2,6 @@ package core
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -23,16 +21,6 @@ const (
 	notificationCacheTTL        = 30 * time.Second
 	notificationCacheVersionKey = "notifications:version"
 )
-
-type notificationAuthCacheFingerprint struct {
-	ActorID            apid.ID              `json:"actorId"`
-	ExternalID         string               `json:"externalId"`
-	Namespace          string               `json:"namespace"`
-	Labels             map[string]string    `json:"labels,omitempty"`
-	Annotations        map[string]string    `json:"annotations,omitempty"`
-	ActorPermissions   []aschema.Permission `json:"actorPermissions,omitempty"`
-	RequestPermissions []aschema.Permission `json:"requestPermissions,omitempty"`
-}
 
 // ListActorNotifications returns actor-visible notifications with the actor's
 // viewed/action state. The result is cached because the list is read often, but
@@ -219,7 +207,7 @@ func (s *service) notificationListCacheKey(
 		return "", false
 	}
 
-	permissionFingerprint, err := notificationPermissionFingerprint(ra)
+	permissionFingerprint, err := requestPermissionFingerprint(ra)
 	if err != nil {
 		s.warnNotificationCache("notification cache disabled after permission fingerprint failed", err)
 		return "", false
@@ -238,19 +226,6 @@ func (s *service) notificationListCacheKey(
 		sha256Hex(permissionFingerprint),
 		sha256Hex(queryFingerprint),
 	), true
-}
-
-func notificationPermissionFingerprint(ra *authcore.RequestAuth) ([]byte, error) {
-	actor := ra.MustGetActor()
-	return json.Marshal(notificationAuthCacheFingerprint{
-		ActorID:            actor.GetId(),
-		ExternalID:         actor.GetExternalId(),
-		Namespace:          actor.GetNamespace(),
-		Labels:             actor.GetLabels(),
-		Annotations:        actor.GetAnnotations(),
-		ActorPermissions:   actor.GetPermissions(),
-		RequestPermissions: ra.GetPermissions(),
-	})
 }
 
 func (s *service) notificationCacheVersion(ctx context.Context) (string, error) {
@@ -340,11 +315,6 @@ func notificationPermissionsAllow(
 		}
 	}
 	return false
-}
-
-func sha256Hex(raw []byte) string {
-	sum := sha256.Sum256(raw)
-	return hex.EncodeToString(sum[:])
 }
 
 func (s *service) warnNotificationCache(msg string, err error) {

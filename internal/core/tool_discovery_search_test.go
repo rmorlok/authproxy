@@ -46,6 +46,8 @@ func newToolSearchEntry(f *toolAuthorizationFixture, sequence int, name common.R
 	candidate := database.ToolCandidate{
 		Id: snapshot.Revision.ToolId, Namespace: snapshot.Connection.Namespace, Name: name,
 		ConnectionId: snapshot.Connection.Id, ConnectionName: snapshot.Connection.Name,
+		ConnectionState: snapshot.Connection.State, ConnectorId: snapshot.Connection.ConnectorId,
+		ConnectorGeneration: snapshot.Connection.ConnectorGeneration, SourceGeneration: util.CloneValue(snapshot.Revision.SourceGeneration),
 		ActiveRevision: snapshot.Revision.Revision, Description: definition.Description, Verbs: definition.Verbs,
 		ToolSetId: snapshot.ToolSetId, Labels: maps.Clone(snapshot.ToolLabels), Keywords: snapshot.ToolSearchKeywords,
 	}
@@ -102,7 +104,7 @@ func TestSearchToolDescriptorBatchReadinessAndLookahead(t *testing.T) {
 			query := api.ToolSearchQuery{Query: "calendar", IncludeUnavailable: includeUnavailable}
 			got, err := f.service.searchToolDescriptorBatch(ctx, auth, query, nil)
 			require.NoError(t, err)
-			require.Len(t, got, api.DefaultToolSearchLimit+1)
+			require.Len(t, got.items, api.DefaultToolSearchLimit+1)
 
 			// The page is ready-only by default. Including unavailable preserves
 			// ranking while reporting the actual lifecycle and separate probe state.
@@ -111,9 +113,9 @@ func TestSearchToolDescriptorBatchReadinessAndLookahead(t *testing.T) {
 				order = []int{0, 7, 1, 2, 3, 4}
 			}
 			for i, idx := range order {
-				d := got[i].descriptor
+				d := got.items[i].descriptor
 				require.Equal(t, entries[idx].candidate.Id.String(), d.ToolID)
-				require.Equal(t, entries[idx].candidate.Id, got[i].position.id)
+				require.Equal(t, entries[idx].candidate.Id, got.items[i].position.id)
 				if entries[idx].snapshot.Connection.State == database.ConnectionStateConfigured {
 					require.Equal(t, api.ToolReadinessStateReady, d.Readiness.State)
 				} else {
@@ -176,8 +178,8 @@ func TestSearchToolDescriptorBatchSkipsChangedCapture(t *testing.T) {
 			query := api.ToolSearchQuery{Query: "calendar", LabelSelector: selector, ToolSetID: current.candidate.ToolSetId.String(), IncludeUnavailable: true, Limit: util.ToPtr(1)}
 			got, err := f.service.searchToolDescriptorBatch(ctx, auth, query, nil)
 			require.NoError(t, err)
-			require.Len(t, got, 1)
-			require.Equal(t, current.candidate.Id.String(), got[0].descriptor.ToolID)
+			require.Len(t, got.items, 1)
+			require.Equal(t, current.candidate.Id.String(), got.items[0].descriptor.ToolID)
 		})
 	}
 }
@@ -234,9 +236,9 @@ func TestSearchToolDescriptorBatchSkipsUnreadableDefinitions(t *testing.T) {
 				query := api.ToolSearchQuery{Query: "calendar", IncludeUnavailable: includeUnavailable}
 				got, err := f.service.searchToolDescriptorBatch(ctx, auth, query, nil)
 				require.NoError(t, err)
-				require.Len(t, got, 1)
-				require.Equal(t, healthy.candidate.Id.String(), got[0].descriptor.ToolID)
-				require.Equal(t, api.ToolReadinessStateReady, got[0].descriptor.Readiness.State)
+				require.Len(t, got.items, 1)
+				require.Equal(t, healthy.candidate.Id.String(), got.items[0].descriptor.ToolID)
+				require.Equal(t, api.ToolReadinessStateReady, got.items[0].descriptor.Readiness.State)
 
 				// The warning identifies the failed revision without logging any
 				// source text or the underlying decryption or decoding error.
@@ -303,8 +305,8 @@ func TestSearchToolDescriptorBatchSchemaDetails(t *testing.T) {
 		// describe. Both modes retain constraints and the boolean output.
 		got, err := f.service.searchToolDescriptorBatch(ctx, auth, api.ToolSearchQuery{Schema: detail}, nil)
 		require.NoError(t, err)
-		require.Len(t, got, 1)
-		descriptor := got[0].descriptor
+		require.Len(t, got.items, 1)
+		descriptor := got.items[0].descriptor
 		require.NoError(t, descriptor.Validate(nil))
 		require.Equal(t, entry.snapshot.Revision.Revision, descriptor.Revision)
 		require.Equal(t, entry.definition.OutputSchema, descriptor.OutputSchema)
@@ -337,7 +339,7 @@ func TestSearchToolDescriptorBatchSkipsInvalidCompactSchema(t *testing.T) {
 	query := api.ToolSearchQuery{Query: "calendar", Schema: api.ToolSchemaDetailCompact, IncludeUnavailable: true}
 	got, err := f.service.searchToolDescriptorBatch(ctx, auth, query, nil)
 	require.NoError(t, err)
-	require.Len(t, got, 1)
-	require.Equal(t, healthy.candidate.Id.String(), got[0].descriptor.ToolID)
-	require.NoError(t, got[0].descriptor.Validate(nil))
+	require.Len(t, got.items, 1)
+	require.Equal(t, healthy.candidate.Id.String(), got.items[0].descriptor.ToolID)
+	require.NoError(t, got.items[0].descriptor.Validate(nil))
 }
