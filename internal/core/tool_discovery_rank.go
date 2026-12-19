@@ -101,77 +101,101 @@ func (s *service) rankToolCandidates(
 		if _, err := database.ParseLabelSelector(query.LabelSelector); err != nil {
 			return rankedToolBatch{}, err
 		}
-		return rankedToolBatch{items: []rankedToolDescriptor{}, catalogFingerprint: sha256Hex(nil)}, ctx.Err()
+		return rankedToolBatch{
+			items:              []rankedToolDescriptor{},
+			catalogFingerprint: sha256Hex(nil),
+		}, ctx.Err()
 	}
 
 	best := make([]rankedToolDescriptor, 0, limit)
 	catalog := sha256.New()
 	catalogEncoder := json.NewEncoder(catalog)
-	err = s.walkAuthorizedToolCandidates(ctx, ra, query.LabelSelector, apid.ID(query.ToolSetID), func(candidate database.ToolCandidate) (pagination.KeepGoing, error) {
-		score, matches := scoreToolCandidate(candidate, terms)
-		if !matches {
+	err = s.walkAuthorizedToolCandidates(
+		ctx,
+		ra,
+		query.LabelSelector,
+		apid.ID(query.ToolSetID),
+		func(candidate database.ToolCandidate) (pagination.KeepGoing, error) {
+			score, matches := scoreToolCandidate(candidate, terms)
+			if !matches {
+				return pagination.Continue, nil
+			}
+
+			position := toolSearchPosition{
+				score: score,
+				id:    candidate.Id,
+			}
+
+			// Hash matching candidates before applying the continuation or window.
+			// The scan has already checked exact permissions, so denied Tools cannot
+			// invalidate an authorized caller's cursor. JSON encodes labels in sorted
+			// key order and separates each record with a newline.
+			if err := catalogEncoder.Encode(toolSearchCatalogEntry{
+				ID:                  candidate.Id,
+				Revision:            candidate.ActiveRevision,
+				Name:                string(candidate.Name),
+				Namespace:           candidate.Namespace,
+				ToolSetID:           candidate.ToolSetId,
+				SourceGeneration:    candidate.SourceGeneration,
+				ConnectionID:        candidate.ConnectionId,
+				ConnectionName:      string(candidate.ConnectionName),
+				ConnectionState:     candidate.ConnectionState,
+				ConnectorID:         candidate.ConnectorId,
+				ConnectorGeneration: candidate.ConnectorGeneration,
+				Labels:              candidate.Labels,
+				Keywords:            candidate.Keywords,
+				Verbs:               candidate.Verbs,
+				Score:               score,
+			}); err != nil {
+				return pagination.Stop, err
+			}
+
+			if after != nil && compareToolSearchPositions(position, *after) <= 0 {
+				return pagination.Continue, nil
+			}
+
+			if len(best) == limit && compareToolSearchPositions(position, best[limit-1].position) >= 0 {
+				return pagination.Continue, nil
+			}
+
+			// Only candidates that could enter the page need a captured descriptor.
+			// Keep the current worst result until the replacement passes projection.
+			descriptor, err := project(candidate)
+			if err != nil {
+				return pagination.Stop, err
+			}
+
+			if descriptor == nil {
+				return pagination.Continue, nil
+			}
+			if len(best) == limit {
+				best = best[:limit-1]
+			}
+
+			index, _ := slices.BinarySearchFunc(
+				best,
+				position,
+				func(item rankedToolDescriptor, position toolSearchPosition) int {
+					return compareToolSearchPositions(item.position, position)
+				},
+			)
+
+			best = slices.Insert(best, index, rankedToolDescriptor{
+				descriptor: descriptor,
+				position:   position},
+			)
+
 			return pagination.Continue, nil
-		}
-
-		position := toolSearchPosition{score: score, id: candidate.Id}
-		// Hash matching candidates before applying the continuation or window.
-		// The scan has already checked exact permissions, so denied Tools cannot
-		// invalidate an authorized caller's cursor. JSON encodes labels in sorted
-		// key order and separates each record with a newline.
-		if err := catalogEncoder.Encode(toolSearchCatalogEntry{
-			ID:                  candidate.Id,
-			Revision:            candidate.ActiveRevision,
-			Name:                string(candidate.Name),
-			Namespace:           candidate.Namespace,
-			ToolSetID:           candidate.ToolSetId,
-			SourceGeneration:    candidate.SourceGeneration,
-			ConnectionID:        candidate.ConnectionId,
-			ConnectionName:      string(candidate.ConnectionName),
-			ConnectionState:     candidate.ConnectionState,
-			ConnectorID:         candidate.ConnectorId,
-			ConnectorGeneration: candidate.ConnectorGeneration,
-			Labels:              candidate.Labels,
-			Keywords:            candidate.Keywords,
-			Verbs:               candidate.Verbs,
-			Score:               score,
-		}); err != nil {
-			return pagination.Stop, err
-		}
-
-		if after != nil && compareToolSearchPositions(position, *after) <= 0 {
-			return pagination.Continue, nil
-		}
-
-		if len(best) == limit && compareToolSearchPositions(position, best[limit-1].position) >= 0 {
-			return pagination.Continue, nil
-		}
-
-		// Only candidates that could enter the page need a captured descriptor.
-		// Keep the current worst result until the replacement passes projection.
-		descriptor, err := project(candidate)
-		if err != nil {
-			return pagination.Stop, err
-		}
-		if descriptor == nil {
-			return pagination.Continue, nil
-		}
-		if len(best) == limit {
-			best = best[:limit-1]
-		}
-
-		index, _ := slices.BinarySearchFunc(best, position, func(item rankedToolDescriptor, position toolSearchPosition) int {
-			return compareToolSearchPositions(item.position, position)
-		})
-
-		best = slices.Insert(best, index, rankedToolDescriptor{descriptor: descriptor, position: position})
-
-		return pagination.Continue, nil
-	})
+		},
+	)
 	if err != nil {
 		return rankedToolBatch{}, err
 	}
 
-	return rankedToolBatch{items: best, catalogFingerprint: hex.EncodeToString(catalog.Sum(nil))}, nil
+	return rankedToolBatch{
+		items:              best,
+		catalogFingerprint: hex.EncodeToString(catalog.Sum(nil)),
+	}, nil
 }
 
 // compareToolSearchPositions puts higher scores first and breaks ties by Tool
