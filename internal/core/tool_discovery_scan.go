@@ -135,6 +135,6 @@ func toolCandidateScanQuery(
 		// means the SQL verb prefilter must be omitted.
 		query.AnyVerbs = nil
 	}
-	
+
 	return query
 }
