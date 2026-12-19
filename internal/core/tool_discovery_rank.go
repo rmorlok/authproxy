@@ -227,7 +227,7 @@ func compareToolSearchPositions(
 	order pagination.OrderBy,
 ) int {
 	var compared int
-	
+
 	switch field {
 	case api.ToolSearchOrderByRelevance:
 		compared = cmp.Compare(a.score, b.score)
