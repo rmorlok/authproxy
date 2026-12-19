@@ -30,29 +30,43 @@ func (s *service) searchToolDescriptorBatch(
 		return nil, fmt.Errorf("%w: tool search schema detail must be none or full", ErrInvalidArgument)
 	}
 
-	return s.rankToolCandidates(ctx, ra, query, *query.Limit+1, after, func(candidate database.ToolCandidate) (*api.ToolDescriptor, error) {
-		authorized, err := s.authorizeToolInvocation(ctx, ra, candidate.Id, &candidate.ActiveRevision)
-		if errors.Is(err, ErrNotFound) || errors.Is(err, ErrToolRevisionChanged) {
-			// A concurrent removal, permission change, or replacement leaves no
-			// result for this earlier candidate.
-			return nil, nil
-		}
-		if err != nil {
-			return nil, err
-		}
-		if !matchesToolSearchCapture(candidate, authorized) {
-			return nil, nil
-		}
+	return s.rankToolCandidates(
+		ctx,
+		ra,
+		query,
+		*query.Limit+1,
+		after,
+		func(candidate database.ToolCandidate) (*api.ToolDescriptor, error) {
+			authorized, err := s.authorizeToolInvocation(
+				ctx,
+				ra,
+				candidate.Id,
+				&candidate.ActiveRevision,
+			)
+			if errors.Is(err, ErrNotFound) || errors.Is(err, ErrToolRevisionChanged) {
+				// A concurrent removal, permission change, or replacement leaves no
+				// result for this earlier candidate.
+				return nil, nil
+			}
+			if err != nil {
+				return nil, err
+			}
+			if !matchesToolSearchCapture(candidate, authorized) {
+				return nil, nil
+			}
 
-		descriptor, err := s.projectToolDescriptor(ctx, authorized, query.Schema)
-		if err != nil {
-			return nil, err
-		}
-		if !query.IncludeUnavailable && descriptor.Readiness.State != api.ToolReadinessStateReady {
-			return nil, nil
-		}
-		return descriptor, nil
-	})
+			descriptor, err := s.projectToolDescriptor(ctx, authorized, query.Schema)
+			if err != nil {
+				return nil, err
+			}
+
+			if !query.IncludeUnavailable && descriptor.Readiness.State != api.ToolReadinessStateReady {
+				return nil, nil
+			}
+
+			return descriptor, nil
+		},
+	)
 }
 
 // matchesToolSearchCapture verifies that searchable metadata and ownership
