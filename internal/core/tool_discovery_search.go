@@ -43,13 +43,8 @@ func (s *service) searchToolDescriptorBatch(
 				candidate.Id,
 				&candidate.ActiveRevision,
 			)
-			if errors.Is(err, ErrNotFound) || errors.Is(err, ErrToolRevisionChanged) {
-				// A concurrent removal, permission change, or replacement leaves no
-				// result for this earlier candidate.
-				return nil, nil
-			}
 			if err != nil {
-				return nil, err
+				return nil, s.handleToolSearchCandidateError(ctx, candidate, err)
 			}
 			if !matchesToolSearchCapture(candidate, authorized) {
 				return nil, nil
@@ -57,7 +52,7 @@ func (s *service) searchToolDescriptorBatch(
 
 			descriptor, err := s.projectToolDescriptor(ctx, authorized, query.Schema)
 			if err != nil {
-				return nil, err
+				return nil, s.handleToolSearchCandidateError(ctx, candidate, err)
 			}
 
 			if !query.IncludeUnavailable && descriptor.Readiness.State != api.ToolReadinessStateReady {
@@ -67,6 +62,35 @@ func (s *service) searchToolDescriptorBatch(
 			return descriptor, nil
 		},
 	)
+}
+
+// handleToolSearchCandidateError returns nil when a single candidate should be
+// skipped. Context and storage failures still stop the search so callers do
+// not receive an apparently complete page after an interrupted scan.
+func (s *service) handleToolSearchCandidateError(ctx context.Context, candidate database.ToolCandidate, err error) error {
+	if contextErr := ctx.Err(); contextErr != nil {
+		return contextErr
+	}
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return err
+	}
+	if errors.Is(err, errToolDefinitionLoad) {
+		// A definition error may contain sensitive source data. Log only the
+		// affected Tool identity and revision for administrative investigation.
+		s.logger.WarnContext(
+			ctx,
+			"skipping tool during search because its definition or connector definition could not be loaded",
+			"tool_id", candidate.Id.String(),
+			"revision", candidate.ActiveRevision,
+		)
+		return nil
+	}
+	if errors.Is(err, ErrNotFound) || errors.Is(err, ErrToolRevisionChanged) {
+		// A concurrent removal, permission change, or replacement leaves no
+		// result for this earlier candidate.
+		return nil
+	}
+	return err
 }
 
 // matchesToolSearchCapture verifies that searchable metadata and ownership

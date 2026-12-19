@@ -2,6 +2,7 @@ package core
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"maps"
 
@@ -14,6 +15,11 @@ import (
 
 // toolPermissionResource is the resource on which a Tool verb is granted.
 const toolPermissionResource = "connections"
+
+// errToolDefinitionLoad identifies a failed decrypt or decode of a Tool or its
+// pinned connector definition. Search can skip that candidate while callers
+// acting on a specific Tool still receive the original failure.
+var errToolDefinitionLoad = errors.New("tool definition load failed")
 
 // authorizedToolInvocation holds the captured inputs that passed the caller's
 // Tool permissions and optional revision precondition. It is private execution
@@ -76,12 +82,18 @@ func (s *service) authorizeToolInvocation(
 
 	plaintext, err := s.encrypt.Decrypt(ctx, snapshot.Revision.EncryptedDefinition)
 	if err != nil {
-		return nil, fmt.Errorf("failed to decrypt tool %s revision %d: %w", id, snapshot.Revision.Revision, err)
+		return nil, fmt.Errorf(
+			"%w: failed to decrypt tool %s revision %d: %w",
+			errToolDefinitionLoad, id, snapshot.Revision.Revision, err,
+		)
 	}
 
 	var definition toolschema.ToolDefinition
 	if err := util.DecodeJSONStrict(plaintext, &definition); err != nil {
-		return nil, fmt.Errorf("failed to decode tool %s revision %d: %w", id, snapshot.Revision.Revision, err)
+		return nil, fmt.Errorf(
+			"%w: failed to decode tool %s revision %d: %w",
+			errToolDefinitionLoad, id, snapshot.Revision.Revision, err,
+		)
 	}
 
 	// Do not grant authorization if cancellation arrived during decryption or

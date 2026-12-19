@@ -1,12 +1,16 @@
 package core
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"log/slog"
 	"maps"
 	"testing"
 
 	"github.com/rmorlok/authproxy/internal/apid"
+	mockLog "github.com/rmorlok/authproxy/internal/aplog/mock"
 	"github.com/rmorlok/authproxy/internal/database"
 	"github.com/rmorlok/authproxy/internal/schema/api"
 	"github.com/rmorlok/authproxy/internal/schema/common"
@@ -174,6 +178,109 @@ func TestSearchToolDescriptorBatchSkipsChangedCapture(t *testing.T) {
 			require.NoError(t, err)
 			require.Len(t, got, 1)
 			require.Equal(t, current.candidate.Id.String(), got[0].descriptor.ToolID)
+		})
+	}
+}
+
+// expectFailedToolSearchRead injects an error or malformed decrypted definition
+// at the selected stage without allowing any later work for that candidate.
+func expectFailedToolSearchRead(t *testing.T, f *toolAuthorizationFixture, entry *toolSearchEntry, stage, plaintext string, err error) {
+	t.Helper()
+	ctx := t.Context()
+	switch stage {
+	case "snapshot":
+		f.db.EXPECT().GetToolExecutionSnapshot(ctx, entry.candidate.Id).Return(nil, err)
+	case "tool":
+		f.db.EXPECT().GetToolExecutionSnapshot(ctx, entry.candidate.Id).Return(&entry.snapshot, nil)
+		f.encrypt.EXPECT().Decrypt(ctx, entry.snapshot.Revision.EncryptedDefinition).Return([]byte(plaintext), err)
+	case "connector":
+		expectToolSearchCapture(t, f, entry, false)
+		f.encrypt.EXPECT().DecryptString(ctx, entry.snapshot.Connector.EncryptedDefinition).Return(plaintext, err)
+	default:
+		t.Fatalf("unknown definition load stage %q", stage)
+	}
+}
+
+// TestSearchToolDescriptorBatchSkipsUnreadableDefinitions ensures one damaged
+// definition cannot suppress healthy search results or expose its private error.
+func TestSearchToolDescriptorBatchSkipsUnreadableDefinitions(t *testing.T) {
+	const verb = "tool:calendar.lookup"
+	loadError := errors.New("private-definition-data")
+	for _, tc := range []struct {
+		name, stage, plaintext string
+		err                    error
+	}{
+		{"Tool decrypt", "tool", "", loadError},
+		{"Tool decode", "tool", `{"private-definition-data":true}`, nil},
+		{"connector decrypt", "connector", "", loadError},
+		{"connector decode", "connector", `{"auth":"private-definition-data"`, nil},
+	} {
+		for _, includeUnavailable := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/includeUnavailable=%t", tc.name, includeUnavailable), func(t *testing.T) {
+				f := newToolDescribeFixture(t, verb)
+				logger, handler := mockLog.NewTestLogger(t)
+				f.service.logger = logger
+				ctx := t.Context()
+				auth := toolInvocationAuth(toolInvocationGrant(verb), nil)
+				broken := newToolSearchEntry(f, 1, "calendar", database.ConnectionStateConfigured)
+				broken.snapshot.Connector.EncryptedDefinition.Data = "unreadable-connector-definition"
+				healthy := newToolSearchEntry(f, 2, "lookup", database.ConnectionStateConfigured)
+				f.db.EXPECT().ListToolCandidates(ctx, toolScanQueryForTest("", verb)).Return(database.ToolCandidatePage{Items: []database.ToolCandidate{broken.candidate, healthy.candidate}}, nil)
+
+				// The highest-ranked candidate cannot be read. Discovery proceeds
+				// to the lower-ranked healthy Tool instead of filling a slot or failing.
+				expectFailedToolSearchRead(t, f, &broken, tc.stage, tc.plaintext, tc.err)
+				expectToolSearchCapture(t, f, &healthy, true)
+				query := api.ToolSearchQuery{Query: "calendar", IncludeUnavailable: includeUnavailable}
+				got, err := f.service.searchToolDescriptorBatch(ctx, auth, query, nil)
+				require.NoError(t, err)
+				require.Len(t, got, 1)
+				require.Equal(t, healthy.candidate.Id.String(), got[0].descriptor.ToolID)
+				require.Equal(t, api.ToolReadinessStateReady, got[0].descriptor.Readiness.State)
+
+				// The warning identifies the failed revision without logging any
+				// source text or the underlying decryption or decoding error.
+				require.Len(t, handler.Logs, 1)
+				warning := handler.Logs[0]
+				require.Equal(t, slog.LevelWarn, warning.Level)
+				require.NotContains(t, warning.Message, "private-definition-data")
+				require.ElementsMatch(t, []slog.Attr{
+					slog.String("tool_id", broken.candidate.Id.String()),
+					slog.Uint64("revision", broken.candidate.ActiveRevision),
+				}, warning.Attrs)
+			})
+		}
+	}
+}
+
+// TestSearchToolDescriptorBatchPropagatesReadFailures checks errors that affect
+// the overall search, including wrapped context errors at definition stages.
+func TestSearchToolDescriptorBatchPropagatesReadFailures(t *testing.T) {
+	const verb = "tool:calendar.lookup"
+	dbError := errors.New("snapshot database unavailable")
+	for _, tc := range []struct {
+		name, stage string
+		err         error
+	}{
+		{"snapshot database failure", "snapshot", dbError},
+		{"Tool decrypt canceled", "tool", context.Canceled},
+		{"Tool decrypt deadline exceeded", "tool", context.DeadlineExceeded},
+		{"connector decrypt canceled", "connector", context.Canceled},
+		{"connector decrypt deadline exceeded", "connector", context.DeadlineExceeded},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newToolDescribeFixture(t, verb)
+			ctx := t.Context()
+			auth := toolInvocationAuth(toolInvocationGrant(verb), nil)
+			broken := newToolSearchEntry(f, 1, "calendar", database.ConnectionStateConfigured)
+			healthy := newToolSearchEntry(f, 2, "lookup", database.ConnectionStateConfigured)
+			f.db.EXPECT().ListToolCandidates(ctx, toolScanQueryForTest("", verb)).Return(database.ToolCandidatePage{Items: []database.ToolCandidate{broken.candidate, healthy.candidate}}, nil)
+
+			// A dependency may wrap its error. Strict mock expectations ensure
+			// discovery aborts before reading the next otherwise eligible Tool.
+			expectFailedToolSearchRead(t, f, &broken, tc.stage, "", fmt.Errorf("read failed: %w", tc.err))
+			_, err := f.service.searchToolDescriptorBatch(ctx, auth, api.ToolSearchQuery{Query: "calendar", IncludeUnavailable: true}, nil)
+			require.ErrorIs(t, err, tc.err)
 		})
 	}
 }

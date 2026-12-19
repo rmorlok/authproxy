@@ -165,3 +165,6 @@ description, and keywords against the candidate. If a Tool changes during the
 scan, a later search can include its new metadata. Ready Tools fill the batch by
 default. `includeUnavailable` also allows descriptors with other readiness
 states, while probe health remains a separate observation.
+If a Tool or its connector definition cannot be decrypted or decoded, the
+search logs the affected Tool and continues filling the batch. Context errors
+and unexpected database read errors stop the search.

@@ -123,7 +123,8 @@ func (s *service) loadToolHTTPConnector(ctx context.Context, captured *database.
 	connector := wrapConnector(captured.Connector, s)
 	definition, err := connector.getDefinitionWithContext(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("failed to load tool connection's connector definition: %w", err)
+		return nil, fmt.Errorf("%w: failed to load tool connection's connector definition: %w",
+			errToolDefinitionLoad, err)
 	}
 	if s.getAuthMethodFactory(definition) == nil {
 		return nil, ErrProxyNotImplemented
