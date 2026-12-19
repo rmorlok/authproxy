@@ -226,6 +226,6 @@ func stripSchemaAnnotations(value any) bool {
 			}
 		}
 	}
-	
+
 	return changed
 }

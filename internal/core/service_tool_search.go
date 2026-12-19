@@ -58,10 +58,12 @@ func (s *service) SearchTools(
 	if err := query.Validate(); err != nil {
 		return nil, fmt.Errorf("%w: %s", ErrInvalidArgument, err)
 	}
+
 	terms, err := toolSearchTerms(query.Query)
 	if err != nil {
 		return nil, err
 	}
+
 	if _, err := database.ParseLabelSelector(query.LabelSelector); err != nil {
 		return nil, fmt.Errorf("%w: invalid tool label selector: %v", ErrInvalidArgument, err)
 	}
@@ -69,14 +71,17 @@ func (s *service) SearchTools(
 	query = query.WithDefaults()
 	token := query.Continue
 	query.Continue = ""
+
 	permissionData, err := requestPermissionFingerprint(ra)
 	if err != nil {
 		return nil, err
 	}
+
 	queryData, err := json.Marshal(query)
 	if err != nil {
 		return nil, err
 	}
+
 	bindings := toolSearchCursor{
 		Purpose:          toolSearchCursorPurpose,
 		ScopeFingerprint: sha256Hex(permissionData),
@@ -89,17 +94,23 @@ func (s *service) SearchTools(
 		if len(terms) == 0 && strings.TrimSpace(query.Query) != "" {
 			return nil, errInvalidToolSearchCursor
 		}
+
 		prior, err = s.parseToolSearchCursor(ctx, token, bindings, len(terms))
 		if err != nil {
 			return nil, err
 		}
-		after = &toolSearchPosition{score: prior.AfterScore, id: prior.AfterID}
+
+		after = &toolSearchPosition{
+			score: prior.AfterScore,
+			id:    prior.AfterID,
+		}
 	}
 
 	batch, err := s.searchToolDescriptorBatch(ctx, ra, query, after)
 	if err != nil {
 		return nil, err
 	}
+
 	if prior != nil && prior.CatalogFingerprint != batch.catalogFingerprint {
 		return nil, errInvalidToolSearchCursor
 	}
@@ -110,20 +121,26 @@ func (s *service) SearchTools(
 		last := batch.items[limit-1].position
 		bindings.CatalogFingerprint = batch.catalogFingerprint
 		bindings.AfterID, bindings.AfterScore = last.id, last.score
+
 		continuation, err = pagination.MakeCursor(ctx, s.encrypt, bindings)
 		if err != nil {
 			return nil, err
 		}
+
 		batch.items = batch.items[:limit]
 	}
+
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
+
 	items := make([]api.ToolDescriptor, 0, len(batch.items))
 	for _, item := range batch.items {
 		items = append(items, *item.descriptor)
 	}
+
 	result := api.NewToolDescriptorList(items, continuation)
+
 	return &result, nil
 }
 
@@ -139,6 +156,7 @@ func (s *service) parseToolSearchCursor(
 	if len(token) > maxToolSearchCursorBytes {
 		return nil, errInvalidToolSearchCursor
 	}
+
 	parsed, err := pagination.ParseCursor[toolSearchCursor](ctx, s.encrypt, token)
 	if contextErr := ctx.Err(); contextErr != nil {
 		return nil, contextErr
@@ -146,15 +164,20 @@ func (s *service) parseToolSearchCursor(
 	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 		return nil, err
 	}
-	if err != nil || parsed.Purpose != bindings.Purpose ||
+	if err != nil ||
+		parsed.Purpose != bindings.Purpose ||
 		parsed.ScopeFingerprint != bindings.ScopeFingerprint ||
 		parsed.QueryFingerprint != bindings.QueryFingerprint ||
-		parsed.AfterID.IsNil() || parsed.AfterID.ValidatePrefix(apid.PrefixTool) != nil ||
-		parsed.AfterScore < termCount || parsed.AfterScore > termCount*maxToolSearchTermScore {
+		parsed.AfterID.IsNil() ||
+		parsed.AfterID.ValidatePrefix(apid.PrefixTool) != nil ||
+		parsed.AfterScore < termCount ||
+		parsed.AfterScore > termCount*maxToolSearchTermScore {
 		return nil, errInvalidToolSearchCursor
 	}
+
 	if digest, err := hex.DecodeString(parsed.CatalogFingerprint); err != nil || len(digest) != 32 {
 		return nil, errInvalidToolSearchCursor
 	}
+
 	return parsed, nil
 }
