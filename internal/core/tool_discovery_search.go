@@ -21,9 +21,9 @@ func (s *service) searchToolDescriptorBatch(
 	ra *authcore.RequestAuth,
 	query api.ToolSearchQuery,
 	after *toolSearchPosition,
-) ([]rankedToolDescriptor, error) {
+) (rankedToolBatch, error) {
 	if ctx == nil {
-		return nil, fmt.Errorf("%w: tool search context is required", ErrInvalidArgument)
+		return rankedToolBatch{}, fmt.Errorf("%w: tool search context is required", ErrInvalidArgument)
 	}
 	query = query.WithDefaults()
 

@@ -61,13 +61,21 @@ type ToolCandidate struct {
 	Name           common.ResourceName
 	ConnectionId   apid.ID
 	ConnectionName common.ResourceName
-	ActiveRevision uint64
-	Description    string
-	Verbs          []string
-	Labels         Labels
+	// ConnectionState and the Connector pin capture the current connection
+	// context for discovery. The pin is independent of the connector's primary.
+	ConnectionState     ConnectionState
+	ConnectorId         apid.ID
+	ConnectorGeneration uint64
+	ActiveRevision      uint64
+	Description         string
+	Verbs               []string
+	Labels              Labels
 	// ToolSetId is the logical owner from the installed binding, or nil for a
 	// standalone Tool. It never comes from authored or inherited labels.
 	ToolSetId apid.ID
+	// SourceGeneration is the Tool revision's installed source generation, or
+	// nil for a standalone Tool. Publishing a new ToolSet does not change it.
+	SourceGeneration *uint64
 	// Keywords is the bounded plain-text search annotation owned by this Tool.
 	// An absent, oversized, invalid, or non-string value contributes no text.
 	Keywords string
@@ -182,12 +190,16 @@ func (s *service) listToolCandidates(
 		"t.name",
 		"t.connection_id",
 		"c.name",
+		"c.state",
+		"c.connector_id",
+		"c.connector_generation",
 		"t.active_revision",
 		"t.description",
 		"t.verbs",
 		"t.labels",
 		"c.labels",
 		"source_binding.tool_set_id",
+		"r.source_generation",
 	).
 		Column(s.toolSearchKeywordsColumn()).
 		From(ToolsTable + " t").
@@ -267,12 +279,16 @@ func (s *service) listToolCandidates(
 			&item.Name,
 			&item.ConnectionId,
 			&item.ConnectionName,
+			&item.ConnectionState,
+			&item.ConnectorId,
+			&item.ConnectorGeneration,
 			&item.ActiveRevision,
 			&item.Description,
 			(*toolVerbsDB)(&item.Verbs),
 			&item.Labels,
 			&item.ConnectionLabels,
 			&item.ToolSetId,
+			&item.SourceGeneration,
 			&item.Keywords,
 		); err != nil {
 			return ToolCandidatePage{}, err

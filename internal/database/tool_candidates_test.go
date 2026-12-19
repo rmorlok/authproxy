@@ -254,6 +254,7 @@ func TestToolCandidatesLiveness(t *testing.T) {
 		page, err := db.ListToolCandidates(ctx, ToolCandidateQuery{NamespaceMatchers: []string{"root.**"}, Limit: 1})
 		require.NoError(t, err)
 		require.Equal(t, []apid.ID{base.Id}, toolCandidateIDsForTest(page), state)
+		require.Equal(t, state, page.Items[0].ConnectionState)
 		require.Empty(t, page.Cursor, state)
 	}
 }
@@ -286,6 +287,10 @@ func TestToolCandidatesCurrentConnectionMetadata(t *testing.T) {
 	require.Equal(t, tool.Name, item.Name)
 	require.Equal(t, connection.Id, item.ConnectionId)
 	require.Equal(t, connection.Name, item.ConnectionName)
+	require.Equal(t, connection.State, item.ConnectionState)
+	require.Equal(t, connection.ConnectorId, item.ConnectorId)
+	require.Equal(t, connection.ConnectorGeneration, item.ConnectorGeneration)
+	require.Nil(t, item.SourceGeneration)
 	require.Equal(t, tool.Labels, item.Labels)
 	require.Equal(t, connection.Labels, item.ConnectionLabels)
 	item.Labels["purpose"], item.ConnectionLabels["team"], item.Verbs[0] = "changed", "changed", "changed"
@@ -294,6 +299,47 @@ func TestToolCandidatesCurrentConnectionMetadata(t *testing.T) {
 	require.Equal(t, tool.Labels, again.Items[0].Labels)
 	require.Equal(t, connection.Labels, again.Items[0].ConnectionLabels)
 	require.Equal(t, tool.Verbs, again.Items[0].Verbs)
+}
+
+// TestToolCandidatesConnectionPin captures the connection's actual generation
+// independently of the connector's primary, and reflects a connection migration
+// without rewriting the Tool's definition or prior candidate metadata.
+func TestToolCandidatesConnectionPin(t *testing.T) {
+	f := newToolExecutionSnapshotFixture(t)
+	query := ToolCandidateQuery{NamespaceMatchers: []string{f.tool.Namespace}, Limit: 10}
+	first, err := f.db.ListToolCandidates(f.ctx, query)
+	require.NoError(t, err)
+	require.Len(t, first.Items, 1)
+	require.Equal(t, f.connector.Id, first.Items[0].ConnectorId)
+	require.Equal(t, uint64(1), first.Items[0].ConnectorGeneration)
+	require.Equal(t, ConnectionStateConfigured, first.Items[0].ConnectionState)
+
+	// Promotion changes the primary without migrating existing connections.
+	next := testConnectorWithDefinition(f.connector.Id, f.connector.Namespace, f.connector.Name, 2)
+	next.State = ConnectorGenerationStatePrimary
+	require.NoError(t, f.db.UpsertConnectorGeneration(f.ctx, next))
+	pinned, err := f.db.ListToolCandidates(f.ctx, query)
+	require.NoError(t, err)
+	require.Len(t, pinned.Items, 1)
+	require.Equal(t, uint64(1), pinned.Items[0].ConnectorGeneration)
+
+	// Migrating the connection and changing its state are visible to later scans.
+	_, err = f.db.UpdateConnectionForGenerationMigration(f.ctx, ConnectionGenerationMigrationUpdate{
+		Id: f.connection.Id, ConnectorId: next.Id, ConnectorGeneration: 2,
+		EncryptedConfiguration: f.connection.EncryptedConfiguration,
+	})
+	require.NoError(t, err)
+	require.NoError(t, f.db.SetConnectionState(f.ctx, f.connection.Id, ConnectionStateDisabled))
+	current, err := f.db.ListToolCandidates(f.ctx, query)
+	require.NoError(t, err)
+	require.Len(t, current.Items, 1)
+	require.Equal(t, f.tool.Id, current.Items[0].Id)
+	require.Equal(t, f.tool.ActiveRevision, current.Items[0].ActiveRevision)
+	require.Equal(t, next.Id, current.Items[0].ConnectorId)
+	require.Equal(t, uint64(2), current.Items[0].ConnectorGeneration)
+	require.Equal(t, ConnectionStateDisabled, current.Items[0].ConnectionState)
+	require.Equal(t, uint64(1), first.Items[0].ConnectorGeneration)
+	require.Equal(t, ConnectionStateConfigured, first.Items[0].ConnectionState)
 }
 
 // TestToolCandidatesToolSetFilter reads installed ownership independently of
@@ -348,6 +394,13 @@ func TestToolCandidatesToolSetFilter(t *testing.T) {
 	require.Equal(t, f.toolSet.Id, all.Items[1].ToolSetId)
 	require.Equal(t, other.Id, all.Items[2].ToolSetId)
 	require.Equal(t, f.toolSet.Id, all.Items[3].ToolSetId)
+	require.Nil(t, all.Items[0].SourceGeneration)
+	for _, item := range []ToolCandidate{all.Items[1], all.Items[3]} {
+		require.NotNil(t, item.SourceGeneration)
+		require.Equal(t, f.request.Generation, *item.SourceGeneration)
+	}
+	require.NotNil(t, all.Items[2].SourceGeneration)
+	require.Equal(t, generation.Generation, *all.Items[2].SourceGeneration)
 	require.Equal(t, "meeting agenda", all.Items[1].Keywords)
 	require.Empty(t, all.Items[3].Keywords)
 
@@ -373,6 +426,19 @@ func TestToolCandidatesToolSetFilter(t *testing.T) {
 	require.NoError(t, err)
 	require.Empty(t, page.Items)
 	require.Empty(t, page.Cursor)
+
+	// Publishing a new generation leaves the matched Tools on their installed
+	// source until their own binding migrates.
+	require.Greater(t, publishReplacementGenerationForTest(t, f), f.request.Generation)
+	query.ToolSetId = f.toolSet.Id
+	query.Limit = 10
+	pinned, err := f.db.ListToolCandidates(f.ctx, query)
+	require.NoError(t, err)
+	require.Len(t, pinned.Items, 2)
+	for _, item := range pinned.Items {
+		require.NotNil(t, item.SourceGeneration)
+		require.Equal(t, f.request.Generation, *item.SourceGeneration)
+	}
 }
 
 // TestToolCandidatesKeywords projects just the named Tool annotation, accepts

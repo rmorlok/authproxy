@@ -704,6 +704,10 @@ type C interface {
 	// ErrNotFound. An empty detail selects the full captured schemas.
 	DescribeTool(ctx context.Context, ra *authcore.RequestAuth, id apid.ID, detail schemaapi.ToolSchemaDetail) (*schemaapi.ToolDescriptor, error)
 
+	// SearchTools returns one page of permitted usage descriptors. Continuations
+	// are scoped to the caller, query, and matching catalog.
+	SearchTools(ctx context.Context, ra *authcore.RequestAuth, query schemaapi.ToolSearchQuery) (*schemaapi.ToolDescriptorList, error)
+
 	// CreateTool resolves the connection, compiles the definition, and publishes
 	// revision 1 of a new standalone Tool. Generated ownership cannot be created.
 	CreateTool(ctx context.Context, resource *toolschema.Tool) (Tool, error)
