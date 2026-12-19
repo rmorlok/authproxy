@@ -69,13 +69,21 @@ const (
 	// ResourceChangeAspectAnnotations means the resource's annotations changed.
 	ResourceChangeAspectAnnotations
 
+	// ResourceChangeAspectMembership means the set of ToolSets the resource
+	// belongs to changed: a ToolSet binding was created for or removed from a
+	// connection. It does not say which ToolSet or in which direction; read
+	// the connection's current bindings. Installing or replacing a binding's
+	// Tools is not a membership change, since each Tool records its own.
+	ResourceChangeAspectMembership
+
 	// resourceChangeAspectsAll is every defined aspect, for validation.
 	resourceChangeAspectsAll = ResourceChangeAspectCreated |
 		ResourceChangeAspectState |
 		ResourceChangeAspectLabels |
 		ResourceChangeAspectSpec |
 		ResourceChangeAspectDeleted |
-		ResourceChangeAspectAnnotations
+		ResourceChangeAspectAnnotations |
+		ResourceChangeAspectMembership
 )
 
 // ErrInvalidResourceChange is returned when a change to record is missing its

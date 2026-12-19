@@ -48,6 +48,7 @@ const (
 	AspectSpec        = database.ResourceChangeAspectSpec
 	AspectDeleted     = database.ResourceChangeAspectDeleted
 	AspectAnnotations = database.ResourceChangeAspectAnnotations
+	AspectMembership  = database.ResourceChangeAspectMembership
 )
 
 // ChangeSubscriber is a resource or feature that keeps derived state in step

@@ -21,6 +21,7 @@ const (
 	aSpec        = ResourceChangeAspectSpec
 	aDeleted     = ResourceChangeAspectDeleted
 	aAnnotations = ResourceChangeAspectAnnotations
+	aMembership  = ResourceChangeAspectMembership
 )
 
 // changeOf builds the change a write is expected to record.
@@ -401,14 +402,14 @@ func TestEveryResourceKindRecordsChanges(t *testing.T) {
 		ctx, db, toolSet, connection := toolSetBindingParentsForTest(t)
 		s := db.(*service)
 		drain := func() []ResourceChangeRecord { return drainChanges(t, ctx, s, ResourceChangeKindConnection) }
-		state := changeOf(ResourceChangeKindConnection, connection.Id, connection.Namespace, aState)
+		membershipChange := changeOf(ResourceChangeKindConnection, connection.Id, connection.Namespace, aMembership)
 		drain()
 
-		// A binding is not a resource, so creating one records a State change
-		// on its connection.
+		// A binding is not a resource, so creating one records a Membership
+		// change on its connection.
 		binding, err := db.CreateToolSetBinding(ctx, toolSet.Id, connection.Id, toolSet.SelectorRevision)
 		require.NoError(t, err)
-		require.Equal(t, []ResourceChangeRecord{state}, drain())
+		require.Equal(t, []ResourceChangeRecord{membershipChange}, drain())
 
 		// A rejected creation, here a duplicate of the live binding, records nothing.
 		_, err = db.CreateToolSetBinding(ctx, toolSet.Id, connection.Id, toolSet.SelectorRevision)
@@ -422,11 +423,11 @@ func TestEveryResourceKindRecordsChanges(t *testing.T) {
 		require.Empty(t, drain())
 
 		// Once the connection is deleted, cleanup removes the binding, which
-		// records State on the deleted connection after its Deleted change.
+		// records Membership on the deleted connection after its Deleted change.
 		require.NoError(t, db.DeleteConnection(ctx, connection.Id))
 		require.NoError(t, db.DeleteToolSetBinding(ctx, binding.Id, binding.Epoch, 0))
 		changes := drain()
-		require.Equal(t, state, changes[len(changes)-1])
+		require.Equal(t, membershipChange, changes[len(changes)-1])
 		require.Contains(t, changes, changeOf(ResourceChangeKindConnection, connection.Id, connection.Namespace, aDeleted))
 	})
 

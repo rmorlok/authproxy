@@ -124,6 +124,7 @@ const (
     AspectSpec                  // user-editable definition changed, including the name
     AspectDeleted               // soft-deleted
     AspectAnnotations           // annotations changed
+    AspectMembership            // a connection gained or lost a ToolSet binding
 )
 ```
 
@@ -493,19 +494,23 @@ ToolSet writes moved onto the outbox too:
 
 Binding membership records a change as well:
 
-- **Connection state.** Creating a binding and removing one each record
-  `AspectState` on the binding's connection, in the same transaction. That
-  makes every binding change visible: installs and retirements already record
-  each Tool's change, and a pending binding without Tools was the only gap.
-- **Why the connection.** Bindings are listed under their connection, and
-  the `toolsets` subscriber already handles connection `AspectState`, so each
-  new binding causes one connection-level pass. That pass only checks ToolSets
-  in the connection's namespace and above, finds the binding, and stops.
-  Recording it on the ToolSet would make the first pass over a large ToolSet
-  queue a full ToolSet pass for every binding it creates.
+- **A membership aspect.** Creating a binding and removing one each record
+  the new `AspectMembership` on the binding's connection, in the same
+  transaction. Installs and retirements already record each Tool's change, so
+  a pending binding without Tools was the only binding change nothing
+  recorded. The aspect doesn't say which ToolSet or whether a binding was
+  added or removed; subscribers read the connection's current bindings.
+- **Why not State.** The `toolsets` subscriber reconciles on connection
+  `AspectState`, and its own passes create and remove bindings. Recorded as
+  State, each binding would queue a connection pass over every ToolSet that
+  could select the connection, and that pass would race the first one to
+  install the primary. The subscriber ignores `AspectMembership`, so passes
+  don't trigger more passes.
+- **Why the connection.** Bindings are listed under their connection.
+  Recorded on the ToolSet, a large ToolSet's first pass would record one
+  change per connection on a kind the subscriber does reconcile.
 - **Deleted connections.** Cleanup records the removal on the deleted
-  connection too, after its `AspectDeleted` change. The connection pass
-  ignores deleted connections.
+  connection too, after its `AspectDeleted` change.
 
 ## Failure behavior
 

@@ -125,7 +125,7 @@ func TestToolSetBindingCleanupSubscriberDeliversDeletedParents(t *testing.T) {
 	r.requireLiveTool(t, r.unaffected)
 
 	// Retirement records exactly one deletion per generated Tool and one
-	// connection State change per removed binding, even when both parents
+	// connection Membership change per removed binding, even when both parents
 	// were deleted and their events were delivered again.
 	claim, err := r.db.ClaimResourceChanges(r.ctx, 100, time.Minute)
 	require.NoError(t, err)
@@ -137,9 +137,9 @@ func TestToolSetBindingCleanupSubscriberDeliversDeletedParents(t *testing.T) {
 		{Kind: ResourceKindTool, ResourceId: r.toolSetOrphan, Namespace: "root.team_a.sub", Aspects: AspectDeleted},
 		{Kind: ResourceKindTool, ResourceId: r.connectionOrphan, Namespace: "root.team_a", Aspects: AspectDeleted},
 		{Kind: ResourceKindTool, ResourceId: r.doubleOrphan, Namespace: "root.team_a", Aspects: AspectDeleted},
-		{Kind: ResourceKindConnection, ResourceId: r.liveConnection, Namespace: "root.team_a.sub", Aspects: AspectState},
-		{Kind: ResourceKindConnection, ResourceId: r.deletedConnection, Namespace: "root.team_a", Aspects: AspectState},
-		{Kind: ResourceKindConnection, ResourceId: r.deletedConnection, Namespace: "root.team_a", Aspects: AspectState},
+		{Kind: ResourceKindConnection, ResourceId: r.liveConnection, Namespace: "root.team_a.sub", Aspects: AspectMembership},
+		{Kind: ResourceKindConnection, ResourceId: r.deletedConnection, Namespace: "root.team_a", Aspects: AspectMembership},
+		{Kind: ResourceKindConnection, ResourceId: r.deletedConnection, Namespace: "root.team_a", Aspects: AspectMembership},
 	}, recorded)
 }
 

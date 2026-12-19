@@ -169,8 +169,11 @@ func TestToolSetChangeSubscriber(t *testing.T) {
 		require.True(t, sub.Interested(connectionChange(aspects)), "aspects %d", aspects)
 	}
 
-	// Spec changes, deletions and changes to other kinds skip this pass.
+	// Spec changes, deletions and changes to other kinds skip this pass. So
+	// do membership changes, which the pass itself records when it creates or
+	// removes a binding; reacting to them would queue another pass per binding.
 	require.False(t, sub.Interested(connectionChange(AspectSpec)))
+	require.False(t, sub.Interested(connectionChange(AspectMembership)))
 	require.False(t, sub.Interested(connectionChange(AspectDeleted)))
 	require.False(t, sub.Interested(ResourceChange{Kind: ResourceKindNamespace, Namespace: "root", Aspects: AspectLabels}))
 

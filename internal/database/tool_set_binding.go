@@ -342,8 +342,8 @@ func (s *service) lockToolSetBindingMembership(
 // are live and current labels match the expected selector policy. Setup, health,
 // and primary-generation readiness do not prevent recording pending membership.
 // An existing live pair returns ErrDuplicate; this never revives a tombstone.
-// The new binding is recorded as a State change on its connection, in the same
-// transaction.
+// The new binding is recorded as a Membership change on its connection, in the
+// same transaction.
 func (s *service) CreateToolSetBinding(
 	ctx context.Context,
 	toolSetId apid.ID,
@@ -396,13 +396,15 @@ func (s *service) CreateToolSetBinding(
 		return nil, wrapDatabaseMutationError("failed to create toolset binding", err)
 	}
 
-	// A binding is not a resource, so its creation is its connection's state
-	// change: the connection now belongs to one more ToolSet.
+	// A binding is not a resource, so its creation is its connection's
+	// membership change: the connection now belongs to one more ToolSet. It is
+	// deliberately not State, which the ToolSet subscriber reconciles on, so
+	// creating a binding does not queue another membership pass.
 	if err := changes.recordChange(
 		ResourceChangeKindConnection,
 		connectionId,
 		membership.connectionNamespace,
-		ResourceChangeAspectState,
+		ResourceChangeAspectMembership,
 	); err != nil {
 		return nil, err
 	}
@@ -486,7 +488,7 @@ func (s *service) GetToolSetBindingForConnection(
 // in the same transaction, releasing their names while retaining source-key
 // tombstones and revision history. Installed generation/revision markers remain
 // as inspection history; removal does not publish a replacement inventory.
-// The removal is recorded as a State change on the connection, even when the
+// The removal is recorded as a Membership change on the connection, even when the
 // connection is deleted, alongside a Deleted change for each retired Tool.
 func (s *service) DeleteToolSetBinding(
 	ctx context.Context,
@@ -574,14 +576,14 @@ func (s *service) DeleteToolSetBinding(
 		return fmt.Errorf("failed to retire toolset binding inventory: %w", err)
 	}
 
-	// The binding's removal is its connection's state change: the connection
-	// left a ToolSet. A deleted connection records it too, so a subscriber
-	// tracking membership sees every binding end.
+	// The binding's removal is its connection's membership change: the
+	// connection left a ToolSet. A deleted connection records it too, so a
+	// subscriber tracking membership sees every binding end.
 	if err := changes.recordChange(
 		ResourceChangeKindConnection,
 		identity.ConnectionId,
 		membership.connectionNamespace,
-		ResourceChangeAspectState,
+		ResourceChangeAspectMembership,
 	); err != nil {
 		return err
 	}
