@@ -2,10 +2,22 @@ package api
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/hashicorp/go-multierror"
 	toolsetschema "github.com/rmorlok/authproxy/internal/schema/resources/toolsets"
 	"github.com/rmorlok/authproxy/internal/util"
+	"github.com/rmorlok/authproxy/internal/util/pagination"
+)
+
+// ToolSearchOrderByField identifies the ordering field for a Tool search page.
+type ToolSearchOrderByField string
+
+const (
+	ToolSearchOrderByID        ToolSearchOrderByField = "id"
+	ToolSearchOrderByCreatedAt ToolSearchOrderByField = "created_at"
+	ToolSearchOrderByUpdatedAt ToolSearchOrderByField = "updated_at"
+	ToolSearchOrderByRelevance ToolSearchOrderByField = "relevance"
 )
 
 const (
@@ -33,13 +45,16 @@ type ToolSearchQuery struct {
 	// readiness. It does not change admission or authorize execution.
 	IncludeUnavailable bool `json:"includeUnavailable,omitempty" yaml:"includeUnavailable,omitempty" form:"includeUnavailable"`
 	Limit              *int `json:"limit,omitempty" yaml:"limit,omitempty" form:"limit"`
+	// OrderBy is a field and optional asc or desc direction. Omission lists by
+	// ID ascending for a blank query or relevance descending for a text query.
+	OrderBy *string `json:"orderBy,omitempty" yaml:"orderBy,omitempty" form:"orderBy"`
 
 	// Continue is opaque. Validation does not decode or normalize its contents.
 	Continue string `json:"continue,omitempty" yaml:"continue,omitempty" form:"continue"`
 }
 
 // Validate checks query shape without parsing selectors or interpreting cursors.
-// An omitted schema/limit is valid before WithDefaults; explicit invalid values
+// An omitted schema/limit/order is valid before WithDefaults; explicit invalid values
 // are rejected rather than replaced with defaults.
 func (q *ToolSearchQuery) Validate() error {
 	if q == nil {
@@ -63,13 +78,47 @@ func (q *ToolSearchQuery) Validate() error {
 	if q.Limit != nil && (*q.Limit < 1 || *q.Limit > MaxToolSearchLimit) {
 		result = multierror.Append(result, fmt.Errorf("$.limit: must be between 1 and %d", MaxToolSearchLimit))
 	}
+	if _, _, err := q.ResolveOrderBy(); err != nil {
+		result = multierror.Append(result, fmt.Errorf("$.orderBy: %w", err))
+	}
 
 	return result.ErrorOrNil()
 }
 
+// ResolveOrderBy validates the requested ordering and determines its direction.
+// An explicit field defaults to ascending except relevance, which defaults to
+// descending and requires a nonblank search query.
+func (q ToolSearchQuery) ResolveOrderBy() (ToolSearchOrderByField, pagination.OrderBy, error) {
+	blankQuery := strings.TrimSpace(q.Query) == ""
+	if q.OrderBy == nil {
+		if blankQuery {
+			return ToolSearchOrderByID, pagination.OrderByAsc, nil
+		}
+		return ToolSearchOrderByRelevance, pagination.OrderByDesc, nil
+	}
+
+	field, direction, err := pagination.SplitOrderByParam[ToolSearchOrderByField](*q.OrderBy)
+	if err != nil {
+		return "", "", err
+	}
+	switch field {
+	case ToolSearchOrderByID, ToolSearchOrderByCreatedAt, ToolSearchOrderByUpdatedAt:
+	case ToolSearchOrderByRelevance:
+		if blankQuery {
+			return "", "", fmt.Errorf("relevance requires a nonblank query")
+		}
+		if *q.OrderBy == string(field) {
+			direction = pagination.OrderByDesc
+		}
+	default:
+		return "", "", fmt.Errorf("order field must be id, created_at, updated_at, or relevance")
+	}
+	return field, direction, nil
+}
+
 // WithDefaults returns an independent query value with omission defaults applied.
-// It detaches Limit even when supplied and preserves selector, query, and cursor
-// text exactly. It does not validate the query or repair explicit invalid values.
+// It detaches supplied pointers, canonicalizes valid ordering, and preserves
+// selector, query, and cursor text exactly. Explicit invalid values are retained.
 func (q ToolSearchQuery) WithDefaults() ToolSearchQuery {
 	if q.Schema == "" {
 		q.Schema = ToolSchemaDetailNone
@@ -79,6 +128,11 @@ func (q ToolSearchQuery) WithDefaults() ToolSearchQuery {
 		q.Limit = util.ToPtr(DefaultToolSearchLimit)
 	} else {
 		q.Limit = util.CloneValue(q.Limit)
+	}
+	if field, direction, err := q.ResolveOrderBy(); err == nil {
+		q.OrderBy = util.ToPtr(string(field) + " " + strings.ToLower(string(direction)))
+	} else {
+		q.OrderBy = util.CloneValue(q.OrderBy)
 	}
 
 	return q

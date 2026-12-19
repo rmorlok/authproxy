@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	authcore "github.com/rmorlok/authproxy/internal/apauth/core"
 	"github.com/rmorlok/authproxy/internal/apid"
@@ -17,7 +18,7 @@ import (
 
 const (
 	// A versioned purpose distinguishes discovery tokens from other resource cursors.
-	toolSearchCursorPurpose = "tool-search:v1"
+	toolSearchCursorPurpose = "tool-search:v2"
 	// The cursor contains only three fixed-size digests and a rank position.
 	maxToolSearchCursorBytes = 4096
 )
@@ -29,15 +30,16 @@ var errInvalidToolSearchCursor = fmt.Errorf("%w: invalid tool search continuatio
 // toolSearchCursor is the encrypted continuation state. The rank position
 // identifies the last emitted descriptor rather than the lookahead result.
 type toolSearchCursor struct {
-	Purpose            string  `json:"purpose"`
-	ScopeFingerprint   string  `json:"scopeFingerprint"`
-	QueryFingerprint   string  `json:"queryFingerprint"`
-	CatalogFingerprint string  `json:"catalogFingerprint"`
-	AfterID            apid.ID `json:"afterId"`
-	AfterScore         int     `json:"afterScore"`
+	Purpose            string     `json:"purpose"`
+	ScopeFingerprint   string     `json:"scopeFingerprint"`
+	QueryFingerprint   string     `json:"queryFingerprint"`
+	CatalogFingerprint string     `json:"catalogFingerprint"`
+	AfterID            apid.ID    `json:"afterId"`
+	AfterScore         int        `json:"afterScore"`
+	AfterTimestamp     *time.Time `json:"afterTimestamp,omitempty"`
 }
 
-// SearchTools returns a page of authorized usage descriptors in relevance
+// SearchTools returns a page of authorized usage descriptors in the requested
 // order. The caller repeats the query when supplying a continuation. A cursor
 // can resume only the same principal, grants, query and matching catalog;
 // each scan reauthorizes candidates and captures current descriptor readiness.
@@ -69,6 +71,10 @@ func (s *service) SearchTools(
 	}
 
 	query = query.WithDefaults()
+	orderField, _, err := query.ResolveOrderBy()
+	if err != nil {
+		return nil, fmt.Errorf("%w: %s", ErrInvalidArgument, err)
+	}
 	token := query.Continue
 	query.Continue = ""
 
@@ -95,7 +101,7 @@ func (s *service) SearchTools(
 			return nil, errInvalidToolSearchCursor
 		}
 
-		prior, err = s.parseToolSearchCursor(ctx, token, bindings, len(terms))
+		prior, err = s.parseToolSearchCursor(ctx, token, bindings, len(terms), orderField)
 		if err != nil {
 			return nil, err
 		}
@@ -103,6 +109,9 @@ func (s *service) SearchTools(
 		after = &toolSearchPosition{
 			score: prior.AfterScore,
 			id:    prior.AfterID,
+		}
+		if prior.AfterTimestamp != nil {
+			after.timestamp = *prior.AfterTimestamp
 		}
 	}
 
@@ -121,6 +130,9 @@ func (s *service) SearchTools(
 		last := batch.items[limit-1].position
 		bindings.CatalogFingerprint = batch.catalogFingerprint
 		bindings.AfterID, bindings.AfterScore = last.id, last.score
+		if orderField == api.ToolSearchOrderByCreatedAt || orderField == api.ToolSearchOrderByUpdatedAt {
+			bindings.AfterTimestamp = &last.timestamp
+		}
 
 		continuation, err = pagination.MakeCursor(ctx, s.encrypt, bindings)
 		if err != nil {
@@ -152,6 +164,7 @@ func (s *service) parseToolSearchCursor(
 	token string,
 	bindings toolSearchCursor,
 	termCount int,
+	orderField api.ToolSearchOrderByField,
 ) (*toolSearchCursor, error) {
 	if len(token) > maxToolSearchCursorBytes {
 		return nil, errInvalidToolSearchCursor
@@ -177,6 +190,16 @@ func (s *service) parseToolSearchCursor(
 
 	if digest, err := hex.DecodeString(parsed.CatalogFingerprint); err != nil || len(digest) != 32 {
 		return nil, errInvalidToolSearchCursor
+	}
+	switch orderField {
+	case api.ToolSearchOrderByCreatedAt, api.ToolSearchOrderByUpdatedAt:
+		if parsed.AfterTimestamp == nil {
+			return nil, errInvalidToolSearchCursor
+		}
+	default:
+		if parsed.AfterTimestamp != nil {
+			return nil, errInvalidToolSearchCursor
+		}
 	}
 
 	return parsed, nil

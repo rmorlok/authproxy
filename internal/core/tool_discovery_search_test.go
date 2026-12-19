@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"maps"
 	"testing"
+	"time"
 
 	"github.com/rmorlok/authproxy/internal/apid"
 	mockLog "github.com/rmorlok/authproxy/internal/aplog/mock"
@@ -41,6 +42,8 @@ func newToolSearchEntry(f *toolAuthorizationFixture, sequence int, name common.R
 	snapshot.Connection.HealthState = database.ConnectionHealthStateUnhealthy
 	snapshot.ToolLabels = database.Labels{"env": "production"}
 	snapshot.ToolSearchKeywords = "calendar"
+	snapshot.ToolCreatedAt = time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC).Add(time.Duration(sequence) * time.Minute)
+	snapshot.ToolUpdatedAt = snapshot.ToolCreatedAt.Add(time.Hour)
 	definition := f.definition
 	definition.Description = "Read a calendar item."
 	candidate := database.ToolCandidate{
@@ -50,8 +53,42 @@ func newToolSearchEntry(f *toolAuthorizationFixture, sequence int, name common.R
 		ConnectorGeneration: snapshot.Connection.ConnectorGeneration, SourceGeneration: util.CloneValue(snapshot.Revision.SourceGeneration),
 		ActiveRevision: snapshot.Revision.Revision, Description: definition.Description, Verbs: definition.Verbs,
 		ToolSetId: snapshot.ToolSetId, Labels: maps.Clone(snapshot.ToolLabels), Keywords: snapshot.ToolSearchKeywords,
+		CreatedAt: snapshot.ToolCreatedAt, UpdatedAt: snapshot.ToolUpdatedAt,
 	}
 	return toolSearchEntry{candidate: candidate, snapshot: snapshot, definition: definition}
+}
+
+// TestSearchToolDescriptorBatchSkipsChangedTimestamp verifies a Tool whose
+// requested sort timestamp changes during hydration cannot occupy a slot at
+// the captured sort position.
+func TestSearchToolDescriptorBatchSkipsChangedTimestamp(t *testing.T) {
+	const verb = "tool:calendar.lookup"
+	for _, tc := range []struct {
+		order  string
+		change func(*database.ToolExecutionSnapshot)
+	}{
+		{"created_at asc", func(s *database.ToolExecutionSnapshot) { s.ToolCreatedAt = s.ToolCreatedAt.Add(time.Second) }},
+		{"updated_at asc", func(s *database.ToolExecutionSnapshot) { s.ToolUpdatedAt = s.ToolUpdatedAt.Add(time.Second) }},
+	} {
+		t.Run(tc.order, func(t *testing.T) {
+			f := newToolDescribeFixture(t, verb)
+			ctx := t.Context()
+			auth := toolInvocationAuth(toolInvocationGrant(verb), nil)
+			stale := newToolSearchEntry(f, 1, "calendar", database.ConnectionStateConfigured)
+			current := newToolSearchEntry(f, 2, "lookup", database.ConnectionStateConfigured)
+			f.db.EXPECT().ListToolCandidates(ctx, toolScanQueryForTest("", verb)).Return(database.ToolCandidatePage{Items: []database.ToolCandidate{stale.candidate, current.candidate}}, nil)
+
+			// The first tool's sort timestamp no longer matches the candidate.
+			// Only the unchanged tool goes through readiness evaluation.
+			tc.change(&stale.snapshot)
+			expectToolSearchCapture(t, f, &stale, false)
+			expectToolSearchCapture(t, f, &current, true)
+			got, err := f.service.searchToolDescriptorBatch(ctx, auth, api.ToolSearchQuery{OrderBy: util.ToPtr(tc.order)}, nil)
+			require.NoError(t, err)
+			require.Len(t, got.items, 1)
+			require.Equal(t, current.candidate.Id.String(), got.items[0].descriptor.ToolID)
+		})
+	}
 }
 
 // expectToolSearchCapture permits one snapshot read and definition decryption.

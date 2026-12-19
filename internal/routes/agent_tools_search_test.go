@@ -1,14 +1,19 @@
 package routes
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 
+	authcore "github.com/rmorlok/authproxy/internal/apauth/core"
+	"github.com/rmorlok/authproxy/internal/apctx"
 	"github.com/rmorlok/authproxy/internal/apid"
 	"github.com/rmorlok/authproxy/internal/database"
 	schemaapi "github.com/rmorlok/authproxy/internal/schema/api"
@@ -21,9 +26,28 @@ const (
 	agentSearchCompactInputSchema = `{"type":"object","properties":{"limit":{"type":"integer","maximum":9007199254740993}}}`
 )
 
+// writeAgentSearchToolAt sets the clock on an authenticated management write so
+// the search tests exercise persisted timestamps without depending on timing.
+func writeAgentSearchToolAt(t *testing.T, s *toolsTestSetup, method, path string, body any, at time.Time) *httptest.ResponseRecorder {
+	t.Helper()
+	encoded, err := json.Marshal(body)
+	require.NoError(t, err)
+	ctx := apctx.WithFixedClock(t.Context(), at)
+	req, err := http.NewRequestWithContext(ctx, method, path, bytes.NewReader(encoded))
+	require.NoError(t, err)
+	req, err = s.AuthUtil.SignRequestHeaderAs(ctx, req, authcore.Actor{
+		ExternalId: "tool-admin", Namespace: "root", Permissions: authschema.AllPermissions(),
+	})
+	require.NoError(t, err)
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	s.Gin.ServeHTTP(w, req)
+	return w
+}
+
 // publishAgentSearchTool exercises the management publication pipeline with
 // private executor source and metadata that discovery must never return.
-func publishAgentSearchTool(t *testing.T, s *toolsTestSetup, connection *database.Connection, name, description string, verbs ...string) string {
+func publishAgentSearchTool(t *testing.T, s *toolsTestSetup, connection *database.Connection, at time.Time, name, description string, verbs ...string) string {
 	t.Helper()
 	body := javascriptToolBody(connection, name, `async function execute() { return "private executable source"; }`)
 	metadata := body["metadata"].(map[string]any)
@@ -32,7 +56,7 @@ func publishAgentSearchTool(t *testing.T, s *toolsTestSetup, connection *databas
 	spec := body["spec"].(map[string]any)
 	spec["description"], spec["verbs"] = description, verbs
 	spec["inputSchema"], spec["outputSchema"] = json.RawMessage(agentSearchInputSchema), false
-	created := s.do(t, http.MethodPost, "/tools", body, authschema.AllPermissions())
+	created := writeAgentSearchToolAt(t, s, http.MethodPost, "/tools", body, at)
 	require.Equal(t, http.StatusOK, created.Code, created.Body.String())
 	return decodeTool(t, created).Metadata.ID
 }
@@ -70,11 +94,18 @@ func TestAgentSearchTools(t *testing.T) {
 
 	// Two Tools are ready and permitted. One further permitted Tool has a
 	// disabled connection, while two ready Tools lie outside the JWT grant.
-	byName := publishAgentSearchTool(t, s, calendar, "calendar-lookup", "Find available appointments.", lookup)
-	byDescription := publishAgentSearchTool(t, s, calendar, "event-history", "Read calendar activity.", lookup)
-	unavailable := publishAgentSearchTool(t, s, crm, "calendar-unavailable", "Read scheduled activities.", lookup)
-	privateID := publishAgentSearchTool(t, s, calendar, "calendar-private", "Private results.", privateVerb)
-	outside := publishAgentSearchTool(t, s, other, "calendar-outside", "Another owner's events.", lookup)
+	base := time.Now().UTC().Truncate(time.Microsecond)
+	byName := publishAgentSearchTool(t, s, calendar, base, "calendar-lookup", "Find available appointments.", lookup)
+	byDescription := publishAgentSearchTool(t, s, calendar, base.Add(time.Minute), "event-history", "Read calendar activity.", lookup)
+	unavailable := publishAgentSearchTool(t, s, crm, base.Add(2*time.Minute), "calendar-unavailable", "Read scheduled activities.", lookup)
+	privateID := publishAgentSearchTool(t, s, calendar, base.Add(3*time.Minute), "calendar-private", "Private results.", privateVerb)
+	outside := publishAgentSearchTool(t, s, other, base.Add(4*time.Minute), "calendar-outside", "Another owner's events.", lookup)
+
+	// The first Tool is now newer by update time but remains the older Tool by
+	// creation time, making the requested date fields independently observable.
+	updated := writeAgentSearchToolAt(t, s, http.MethodPatch, "/tools/"+byName,
+		patchBody(nil, map[string]any{"description": "Find available appointments and open slots."}), base.Add(5*time.Minute))
+	require.Equal(t, http.StatusOK, updated.Code, updated.Body.String())
 	require.NoError(t, s.Db.SetConnectionState(t.Context(), crm.Id, database.ConnectionStateDisabled))
 	actor := agentDescribeGrant("root.**", apid.Nil, lookup, privateVerb, "tool:lookup", "get", "proxy")
 	scope := agentDescribeGrant("root.acme.**", apid.Nil, lookup)
@@ -99,7 +130,9 @@ func TestAgentSearchTools(t *testing.T) {
 			require.Empty(t, item.InputSchema)
 			require.Empty(t, item.OutputSchema)
 		}
-		require.ElementsMatch(t, []string{byName, byDescription}, ids)
+		expected := []string{byName, byDescription}
+		slices.Sort(expected)
+		require.Equal(t, expected, ids)
 		require.Empty(t, page.Metadata.Continue)
 		require.Nil(t, page.Metadata.RemainingItemCount)
 
@@ -111,6 +144,39 @@ func TestAgentSearchTools(t *testing.T) {
 			unavailable, privateID, outside, "calendar-private", "calendar-outside",
 		} {
 			require.NotContains(t, w.Body.String(), private)
+		}
+	})
+
+	t.Run("orders and paginates matching Tools by date, ID or relevance", func(t *testing.T) {
+		ascendingIDs := []string{byName, byDescription}
+		slices.Sort(ascendingIDs)
+		for _, tc := range []struct {
+			order string
+			want  []string
+		}{
+			{"id asc", ascendingIDs},
+			{"id desc", []string{ascendingIDs[1], ascendingIDs[0]}},
+			{"created_at asc", []string{byName, byDescription}},
+			{"created_at desc", []string{byDescription, byName}},
+			{"updated_at asc", []string{byDescription, byName}},
+			{"updated_at desc", []string{byName, byDescription}},
+			{"relevance asc", []string{byDescription, byName}},
+			{"relevance desc", []string{byName, byDescription}},
+		} {
+			t.Run(tc.order, func(t *testing.T) {
+				// All sorts preserve text matching and authorization while changing
+				// the order of the one-item pages returned by the public route.
+				params := url.Values{"query": {"calendar"}, "orderBy": {tc.order}, "limit": {"1"}}
+				first, _ := readAgentToolSearch(t, s, params, token)
+				require.Len(t, first.Items, 1)
+				require.Equal(t, tc.want[0], first.Items[0].ToolID)
+				require.NotEmpty(t, first.Metadata.Continue)
+				params.Set("continue", first.Metadata.Continue)
+				second, _ := readAgentToolSearch(t, s, params, token)
+				require.Len(t, second.Items, 1)
+				require.Equal(t, tc.want[1], second.Items[0].ToolID)
+				require.Empty(t, second.Metadata.Continue)
+			})
 		}
 	})
 
@@ -238,6 +304,7 @@ func TestAgentSearchTools(t *testing.T) {
 			"schema=", "schema=Compact", "limit=", "limit=0", "limit=-1", "limit=101", "limit=1.5", "includeUnavailable=", "includeUnavailable=maybe",
 			"schema=compact&schema=compact", "query=calendar&query=calendar", "labelSelector=env=production&labelSelector=env=production",
 			"toolSetId=&toolSetId=", "limit=1&limit=1", "includeUnavailable=true&includeUnavailable=true", "continue=&continue=",
+			"orderBy=", "orderBy=id&orderBy=id", "orderBy=unsupported", "orderBy=id+sideways", "orderBy=relevance", "query=+&orderBy=relevance+asc",
 			"continue=invalid-token", "toolSetId=" + calendar.Id.String(), "labelSelector=" + url.QueryEscape("provider in ("), "query=%zz",
 			"query=" + strings.Repeat("a", 513),
 		} {

@@ -26,6 +26,10 @@ func (s *service) searchToolDescriptorBatch(
 		return rankedToolBatch{}, fmt.Errorf("%w: tool search context is required", ErrInvalidArgument)
 	}
 	query = query.WithDefaults()
+	orderField, _, err := query.ResolveOrderBy()
+	if err != nil {
+		return rankedToolBatch{}, fmt.Errorf("%w: %s", ErrInvalidArgument, err)
+	}
 
 	return s.rankToolCandidates(
 		ctx,
@@ -43,7 +47,7 @@ func (s *service) searchToolDescriptorBatch(
 			if err != nil {
 				return nil, s.handleToolSearchCandidateError(ctx, candidate, err)
 			}
-			if !matchesToolSearchCapture(candidate, authorized) {
+			if !matchesToolSearchCapture(candidate, authorized, orderField) {
 				return nil, nil
 			}
 
@@ -95,8 +99,19 @@ func (s *service) handleToolSearchCandidateError(ctx context.Context, candidate 
 // keywords can change without a revision change. Skip a changed candidate so
 // the result's rank and selection refer to the same capture. A fresh search
 // can see the new metadata.
-func matchesToolSearchCapture(candidate database.ToolCandidate, authorized *authorizedToolInvocation) bool {
+func matchesToolSearchCapture(candidate database.ToolCandidate, authorized *authorizedToolInvocation, orderField api.ToolSearchOrderByField) bool {
 	snapshot := authorized.snapshot
+	// An updated Tool must not be projected at a stale timestamp position.
+	switch orderField {
+	case api.ToolSearchOrderByCreatedAt:
+		if !candidate.CreatedAt.Equal(snapshot.ToolCreatedAt) {
+			return false
+		}
+	case api.ToolSearchOrderByUpdatedAt:
+		if !candidate.UpdatedAt.Equal(snapshot.ToolUpdatedAt) {
+			return false
+		}
+	}
 	return candidate.Name == snapshot.ToolName &&
 		candidate.Description == authorized.definition.Description &&
 		candidate.ConnectionId == snapshot.Connection.Id &&

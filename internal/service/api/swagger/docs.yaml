@@ -3328,6 +3328,12 @@ paths:
         in: query
         name: includeUnavailable
         type: boolean
+      - description: Order by id, created_at, updated_at, or relevance, optionally
+          followed by asc or desc. Defaults to id asc without query or relevance desc
+          with query. Relevance requires query.
+        in: query
+        name: orderBy
+        type: string
       - default: 5
         description: Page size
         in: query

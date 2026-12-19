@@ -621,6 +621,12 @@
                         "in": "query"
                     },
                     {
+                        "type": "string",
+                        "description": "Order by id, created_at, updated_at, or relevance, optionally followed by asc or desc. Defaults to id asc without query or relevance desc with query. Relevance requires query.",
+                        "name": "orderBy",
+                        "in": "query"
+                    },
+                    {
                         "maximum": 100,
                         "minimum": 1,
                         "type": "integer",

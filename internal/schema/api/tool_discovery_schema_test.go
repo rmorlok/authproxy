@@ -211,7 +211,12 @@ func TestToolSearchQuerySchema(t *testing.T) {
 		`{"schema":""}`,
 		`{"schema":"none","limit":1}`,
 		`{"schema":"compact","limit":100,"includeUnavailable":true}`,
-		`{"query":"read records","labelSelector":"apxy/cxn/-/id=cxn_01example0000001","toolSetId":"tls_01example0000001","schema":"full","limit":5,"continue":"opaque"}`,
+		`{"query":"read records","labelSelector":"apxy/cxn/-/id=cxn_01example0000001","toolSetId":"tls_01example0000001","schema":"full","limit":5,"continue":"opaque","orderBy":"relevance DESC"}`,
+		`{"orderBy":"id"}`,
+		`{"orderBy":"created_at DeSC"}`,
+		`{"orderBy":"updated_at asc"}`,
+		`{"query":"calendar","orderBy":"relevance"}`,
+		`{"query":"calendar","orderBy":"relevance asc"}`,
 	} {
 		require.NoError(t, compiled.Validate(toolResultSchemaDocument(t, input)), input)
 	}
@@ -219,6 +224,9 @@ func TestToolSearchQuerySchema(t *testing.T) {
 		`{"limit":0}`, `{"limit":101}`, `{"limit":-1}`, `{"limit":1.5}`, `{"limit":null}`,
 		`{"schema":"summary"}`, `{"toolSetId":"cxn_01example0000001"}`,
 		`{"connectionId":"cxn_01example0000001"}`, `{"includeUnavailable":"true"}`,
+		`{"orderBy":""}`, `{"orderBy":null}`, `{"orderBy":"name"}`,
+		`{"orderBy":"id sideways"}`, `{"orderBy":"created_at  asc"}`, `{"orderBy":"ID desc"}`,
+		`{"orderBy":"relevance"}`, `{"query":"   ","orderBy":"relevance desc"}`,
 	} {
 		require.Error(t, compiled.Validate(toolResultSchemaDocument(t, input)), input)
 	}

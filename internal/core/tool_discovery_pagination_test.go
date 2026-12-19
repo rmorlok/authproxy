@@ -6,6 +6,7 @@ import (
 	"maps"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/golang/mock/gomock"
 	authcore "github.com/rmorlok/authproxy/internal/apauth/core"
@@ -76,9 +77,10 @@ func TestSearchToolsPaginatesAuthorizedDescriptors(t *testing.T) {
 	require.Nil(t, first.Metadata.RemainingItemCount)
 	cursor, err := pagination.ParseCursor[toolSearchCursor](ctx, cipher, first.Metadata.Continue)
 	require.NoError(t, err)
-	require.Equal(t, "tool-search:v1", cursor.Purpose)
+	require.Equal(t, "tool-search:v2", cursor.Purpose)
 	require.Equal(t, entries[3].candidate.Id, cursor.AfterID)
 	require.Positive(t, cursor.AfterScore)
+	require.Nil(t, cursor.AfterTimestamp)
 	require.NotEmpty(t, cursor.ScopeFingerprint)
 	require.NotEmpty(t, cursor.QueryFingerprint)
 	require.NotEmpty(t, cursor.CatalogFingerprint)
@@ -88,6 +90,7 @@ func TestSearchToolsPaginatesAuthorizedDescriptors(t *testing.T) {
 	candidates[0].ActiveRevision++
 	candidates[0].Keywords = "changed denied catalog"
 	query.Schema, query.Limit = api.ToolSchemaDetailNone, util.ToPtr(api.DefaultToolSearchLimit)
+	query.OrderBy = util.ToPtr("relevance DESC")
 	query.Continue = first.Metadata.Continue
 	expectToolSearchCursorDecrypt(t, f, cipher, query.Continue)
 	f.db.EXPECT().ListToolCandidates(ctx, dbQuery).Return(database.ToolCandidatePage{Items: candidates}, nil)
@@ -120,6 +123,12 @@ type toolSearchContinuationFixture struct {
 // matching Tools and returns an encrypted one-item continuation to resume.
 func newToolSearchContinuationFixture(t *testing.T) *toolSearchContinuationFixture {
 	t.Helper()
+	return newOrderedToolSearchContinuationFixture(t, nil)
+}
+
+// newOrderedToolSearchContinuationFixture issues a cursor for a selected order.
+func newOrderedToolSearchContinuationFixture(t *testing.T, orderBy *string) *toolSearchContinuationFixture {
+	t.Helper()
 	const verb, selector = "tool:calendar.lookup", "env=production"
 	f := newToolDescribeFixture(t, verb)
 	ctx := t.Context()
@@ -128,7 +137,7 @@ func newToolSearchContinuationFixture(t *testing.T) *toolSearchContinuationFixtu
 	actor.ExternalId = "owner"
 	actor.Labels = map[string]string{"team": "one"}
 	actor.Annotations = map[string]string{"tenant": "alpha"}
-	query := api.ToolSearchQuery{Query: "calendar", LabelSelector: selector, ToolSetID: f.snapshot.ToolSetId.String(), Limit: util.ToPtr(1)}
+	query := api.ToolSearchQuery{Query: "calendar", LabelSelector: selector, ToolSetID: f.snapshot.ToolSetId.String(), Limit: util.ToPtr(1), OrderBy: orderBy}
 	dbQuery := toolScanQueryForTest(selector, verb)
 	dbQuery.ToolSetId = f.snapshot.ToolSetId
 	cipher := pagination.NewRandomCursorEncryptor()
@@ -175,6 +184,8 @@ func TestSearchToolsRejectsChangedCursorScope(t *testing.T) {
 		{"schema detail", func(_ *authcore.RequestAuth, q *api.ToolSearchQuery) { q.Schema = api.ToolSchemaDetailCompact }},
 		{"availability", func(_ *authcore.RequestAuth, q *api.ToolSearchQuery) { q.IncludeUnavailable = true }},
 		{"limit", func(_ *authcore.RequestAuth, q *api.ToolSearchQuery) { q.Limit = util.ToPtr(2) }},
+		{"different order field", func(_ *authcore.RequestAuth, q *api.ToolSearchQuery) { q.OrderBy = util.ToPtr("id desc") }},
+		{"different order direction", func(_ *authcore.RequestAuth, q *api.ToolSearchQuery) { q.OrderBy = util.ToPtr("relevance asc") }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			// Copy the original caller scope and change only the selected input.
@@ -236,6 +247,7 @@ func TestSearchToolsRejectsMalformedCursor(t *testing.T) {
 		{"wrong position resource", func(c *toolSearchCursor) { c.AfterID = apid.New(apid.PrefixConnection) }},
 		{"zero score for word query", func(c *toolSearchCursor) { c.AfterScore = 0 }},
 		{"impossible score", func(c *toolSearchCursor) { c.AfterScore = 100000 }},
+		{"unexpected timestamp", func(c *toolSearchCursor) { c.AfterTimestamp = util.ToPtr(time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)) }},
 		{"invalid catalog digest", func(c *toolSearchCursor) { c.CatalogFingerprint = "invalid" }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -253,6 +265,51 @@ func TestSearchToolsRejectsMalformedCursor(t *testing.T) {
 			require.Nil(t, page)
 		})
 	}
+}
+
+// TestSearchToolsTimestampCursor checks that the date sort key is present,
+// continuation follows the requested ordering, and a change to that sort key
+// invalidates an outstanding cursor even for an already-emitted Tool.
+func TestSearchToolsTimestampCursor(t *testing.T) {
+	f := newOrderedToolSearchContinuationFixture(t, util.ToPtr("updated_at desc"))
+	ctx := t.Context()
+	valid, err := pagination.ParseCursor[toolSearchCursor](ctx, f.cipher, f.query.Continue)
+	require.NoError(t, err)
+	require.Equal(t, f.entries[1].candidate.Id, valid.AfterID)
+	require.NotNil(t, valid.AfterTimestamp)
+	require.True(t, f.entries[1].candidate.UpdatedAt.Equal(*valid.AfterTimestamp))
+
+	// A correctly encrypted date cursor still requires its timestamp key.
+	malformed := *valid
+	malformed.AfterTimestamp = nil
+	query := f.query
+	query.Continue, err = pagination.MakeCursor(ctx, f.cipher, malformed)
+	require.NoError(t, err)
+	expectToolSearchCursorDecrypt(t, f.fixture, f.cipher, query.Continue)
+	page, err := f.fixture.service.SearchTools(ctx, f.auth, query)
+	require.ErrorIs(t, err, ErrInvalidArgument)
+	require.Nil(t, page)
+
+	// The genuine cursor resumes with the older matching Tool.
+	expectToolSearchCursorDecrypt(t, f.fixture, f.cipher, f.query.Continue)
+	f.fixture.db.EXPECT().ListToolCandidates(ctx, f.dbQuery).Return(database.ToolCandidatePage{Items: []database.ToolCandidate{f.entries[0].candidate, f.entries[1].candidate}}, nil)
+	expectToolSearchCapture(t, f.fixture, &f.entries[0], true)
+	page, err = f.fixture.service.SearchTools(ctx, f.auth, f.query)
+	require.NoError(t, err)
+	require.Len(t, page.Items, 1)
+	require.Equal(t, f.entries[0].candidate.Id.String(), page.Items[0].ToolID)
+	require.Empty(t, page.Metadata.Continue)
+
+	// A later update to the previously emitted Tool changes its timestamp
+	// while leaving its position before the cursor. Reject the stale cursor.
+	changed := f.entries[1].candidate
+	changed.UpdatedAt = changed.UpdatedAt.Add(time.Second)
+	expectToolSearchCursorDecrypt(t, f.fixture, f.cipher, f.query.Continue)
+	f.fixture.db.EXPECT().ListToolCandidates(ctx, f.dbQuery).Return(database.ToolCandidatePage{Items: []database.ToolCandidate{f.entries[0].candidate, changed}}, nil)
+	expectToolSearchCapture(t, f.fixture, &f.entries[0], true)
+	page, err = f.fixture.service.SearchTools(ctx, f.auth, f.query)
+	require.ErrorIs(t, err, ErrInvalidArgument)
+	require.Nil(t, page)
 }
 
 // TestSearchToolsPropagatesCursorDecodeContextErrors preserves the caller's

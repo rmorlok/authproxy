@@ -136,12 +136,15 @@ and construct safe projections. Raw schemas and examples preserve nested nulls
 and number precision through JSON/YAML. A boolean output schema is supported.
 
 `ToolSearchQuery` selects one page using `query`, `labelSelector`, optional
-`toolSetId`, `schema`, `includeUnavailable`, `limit`, and `continue`.
+`toolSetId`, `schema`, `includeUnavailable`, `orderBy`, `limit`, and `continue`.
 `WithDefaults()` selects `schema=none` and a limit of five; explicit limits must
 be between 1 and 100. `includeUnavailable` defaults to false and can include
 permitted tools with unavailable or unknown readiness. Connection selection uses
 `labelSelector=apxy/cxn/-/id=cxn_01example0000001`; there is no separate connection
 list option. Selectors narrow permissions and are applied before pagination.
+`orderBy` accepts `id`, `created_at`, `updated_at`, and `relevance`, optionally
+followed by `asc` or `desc`. The default is ID ascending for lists and relevance
+descending for text searches. Explicit relevance requires a nonblank query.
 
 `GET /agent/tools` returns a `ToolDescriptorList` using the shared v1alpha1
 list envelope and an opaque `metadata.continue` token. Repeat the search options

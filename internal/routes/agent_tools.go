@@ -58,6 +58,7 @@ func (r *AgentToolsRoutes) Register(g gin.IRouter) {
 // @Param       toolSetId          query string false "Installed ToolSet ID"
 // @Param       schema             query string false "Schema detail" Enums(none,compact,full) default(none)
 // @Param       includeUnavailable query bool   false "Include permitted unavailable Tools" default(false)
+// @Param       orderBy            query string false "Order by id, created_at, updated_at, or relevance, optionally followed by asc or desc. Defaults to id asc without query or relevance desc with query. Relevance requires query."
 // @Param       limit              query int    false "Page size" minimum(1) maximum(100) default(5)
 // @Param       continue           query string false "Opaque continuation from the preceding page"
 // @Success     200 {object} schemaapiopenapi.ListToolDescriptorsResponseJson
@@ -101,12 +102,12 @@ func bindAgentToolSearchQuery(gctx *gin.Context) (schemaapi.ToolSearchQuery, err
 	if err != nil {
 		return query, errors.New("invalid tool search query encoding")
 	}
-	for _, key := range []string{"query", "labelSelector", "toolSetId", "schema", "includeUnavailable", "limit", "continue"} {
+	for _, key := range []string{"query", "labelSelector", "toolSetId", "schema", "includeUnavailable", "orderBy", "limit", "continue"} {
 		if len(values[key]) > 1 {
 			return query, fmt.Errorf("%s must be specified at most once", key)
 		}
 	}
-	for _, key := range []string{"schema", "includeUnavailable", "limit"} {
+	for _, key := range []string{"schema", "includeUnavailable", "orderBy", "limit"} {
 		if values.Has(key) && values.Get(key) == "" {
 			return query, fmt.Errorf("%s requires a value", key)
 		}

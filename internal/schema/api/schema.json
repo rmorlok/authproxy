@@ -461,8 +461,19 @@
         "schema": { "type": "string", "enum": ["", "none", "compact", "full"], "default": "none" },
         "includeUnavailable": { "type": "boolean" },
         "limit": { "type": "integer", "minimum": 1, "maximum": 100, "default": 5 },
+        "orderBy": {
+          "type": "string",
+          "pattern": "^(id|created_at|updated_at|relevance)( ([aA][sS][cC]|[dD][eE][sS][cC]))?$",
+          "description": "Sort field with optional asc or desc direction. Defaults to id ascending for a blank query or relevance descending for a text query. Explicit fields default to ascending, except relevance which defaults to descending and requires a nonblank query."
+        },
         "continue": { "type": "string" }
       },
+      "allOf": [
+        {
+          "if": { "required": ["orderBy"], "properties": { "orderBy": { "pattern": "^relevance( |$)" } } },
+          "then": { "required": ["query"], "properties": { "query": { "pattern": "\\S" } } }
+        }
+      ],
       "additionalProperties": false,
       "description": "Tool discovery filters. Omitted or empty schema uses none; an omitted limit uses five. Connections are filtered through labelSelector rather than a separate connection ID field."
     },
