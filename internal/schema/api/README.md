@@ -136,25 +136,27 @@ and construct safe projections. Raw schemas and examples preserve nested nulls
 and number precision through JSON/YAML. A boolean output schema is supported.
 
 `ToolSearchQuery` selects one page using `query`, `labelSelector`, optional
-`toolSetId`, `schema`, `includeUnavailable`, `limit`, and `continue`.
+`toolSetId`, `schema`, `includeUnavailable`, `orderBy`, `limit`, and `continue`.
 `WithDefaults()` selects `schema=none` and a limit of five; explicit limits must
 be between 1 and 100. `includeUnavailable` defaults to false and can include
 permitted tools with unavailable or unknown readiness. Connection selection uses
 `labelSelector=apxy/cxn/-/id=cxn_01example0000001`; there is no separate connection
 list option. Selectors narrow permissions and are applied before pagination.
+`orderBy` accepts `id`, `created_at`, `updated_at`, and `relevance`, optionally
+followed by `asc` or `desc`. The default is ID ascending for lists and relevance
+descending for text searches. Explicit relevance requires a nonblank query.
 
-`ToolDescriptorList` uses the shared v1alpha1 list envelope and an opaque
-`metadata.continue` token. Single describe responses use `ToolDescriptor` itself.
-`AgentConnectionList` similarly returns minimal `AgentConnection` summaries with
+`GET /agent/tools` returns a `ToolDescriptorList` using the shared v1alpha1
+list envelope and an opaque `metadata.continue` token. Repeat the search options
+with the token to continue. `GET /agent/tools/{id}` uses `ToolDescriptor` itself.
+`AgentConnectionList` defines the minimal `AgentConnection` summaries with
 `id`, `name`, and server-computed `canProxy`. Visibility through a tool grant does
 not imply proxy access.
 
-These are contracts for the future discovery service. The service must parse
-the existing label-selector syntax, authorize before ranking/counting/pagination,
-derive connection labels, bind cursors to caller/query/catalog context, and
-evaluate `canProxy` using the actor/JWT intersection. DTO validation performs
-none of those runtime decisions. It also does not sanitize provider descriptions;
-clients must treat descriptions, schemas, examples, and guidance as data.
+Tool discovery parses the existing label-selector syntax, authorizes before
+ranking and pagination, and binds cursors to caller, query, and catalog context.
+DTO validation checks response shape. Clients must treat provider descriptions,
+schemas, examples, and guidance as data.
 
 ## Connection ToolSet bindings
 

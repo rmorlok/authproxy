@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	sq "github.com/Masterminds/squirrel"
 	"github.com/rmorlok/authproxy/internal/apid"
@@ -67,9 +68,13 @@ type ToolCandidate struct {
 	ConnectorId         apid.ID
 	ConnectorGeneration uint64
 	ActiveRevision      uint64
-	Description         string
-	Verbs               []string
-	Labels              Labels
+	// CreatedAt identifies when this logical Tool was created. UpdatedAt also
+	// reflects metadata changes that need not advance its active revision.
+	CreatedAt   time.Time
+	UpdatedAt   time.Time
+	Description string
+	Verbs       []string
+	Labels      Labels
 	// ToolSetId is the logical owner from the installed binding, or nil for a
 	// standalone Tool. It never comes from authored or inherited labels.
 	ToolSetId apid.ID
@@ -194,6 +199,8 @@ func (s *service) listToolCandidates(
 		"c.connector_id",
 		"c.connector_generation",
 		"t.active_revision",
+		"t.created_at",
+		"t.updated_at",
 		"t.description",
 		"t.verbs",
 		"t.labels",
@@ -283,6 +290,8 @@ func (s *service) listToolCandidates(
 			&item.ConnectorId,
 			&item.ConnectorGeneration,
 			&item.ActiveRevision,
+			&item.CreatedAt,
+			&item.UpdatedAt,
 			&item.Description,
 			(*toolVerbsDB)(&item.Verbs),
 			&item.Labels,

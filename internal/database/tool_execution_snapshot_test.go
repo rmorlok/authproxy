@@ -80,6 +80,8 @@ func TestToolExecutionSnapshotCapturesConnectionAndConnector(t *testing.T) {
 	require.Equal(t, *f.connection, first.Connection)
 	require.Equal(t, *f.connector, first.Connector)
 	require.Equal(t, f.tool.Name, first.ToolName)
+	require.True(t, f.tool.CreatedAt.Equal(first.ToolCreatedAt))
+	require.True(t, f.tool.UpdatedAt.Equal(first.ToolUpdatedAt))
 	require.Equal(t, f.tool.Labels, first.ToolLabels)
 	require.Equal(t, "1", first.ToolSearchKeywords)
 	require.Equal(t, apid.Nil, first.ToolSetId)

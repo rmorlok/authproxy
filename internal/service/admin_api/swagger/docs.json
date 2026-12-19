@@ -572,6 +572,115 @@
                 ]
             }
         },
+        "/agent/tools": {
+            "get": {
+                "description": "List or search permitted Tool usage descriptors. Only ready Tools are included by default. Repeat the search options with the opaque continuation to obtain the next page.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "agent"
+                ],
+                "summary": "Search permitted Tools",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Search words across Tool names, descriptions, keywords, and labels",
+                        "name": "query",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Tool label selector",
+                        "name": "labelSelector",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Installed ToolSet ID",
+                        "name": "toolSetId",
+                        "in": "query"
+                    },
+                    {
+                        "enum": [
+                            "none",
+                            "compact",
+                            "full"
+                        ],
+                        "type": "string",
+                        "default": "none",
+                        "description": "Schema detail",
+                        "name": "schema",
+                        "in": "query"
+                    },
+                    {
+                        "type": "boolean",
+                        "default": false,
+                        "description": "Include permitted unavailable Tools",
+                        "name": "includeUnavailable",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Order by id, created_at, updated_at, or relevance, optionally followed by asc or desc. Defaults to id asc without query or relevance desc with query. Relevance requires query.",
+                        "name": "orderBy",
+                        "in": "query"
+                    },
+                    {
+                        "maximum": 100,
+                        "minimum": 1,
+                        "type": "integer",
+                        "default": 5,
+                        "description": "Page size",
+                        "name": "limit",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Opaque continuation from the preceding page",
+                        "name": "continue",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/openapi.ListToolDescriptorsResponseJson"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/routes.ErrorResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/routes.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/routes.ErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/routes.ErrorResponse"
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ]
+            }
+        },
         "/agent/tools/{id}": {
             "get": {
                 "description": "Return one Tool's authorized usage descriptor. Denied and missing Tools both return 404.",
@@ -8143,6 +8252,36 @@
                 }
             }
         },
+        "openapi.ListToolDescriptorsResponseJson": {
+            "type": "object",
+            "required": [
+                "apiVersion",
+                "items",
+                "kind",
+                "metadata"
+            ],
+            "properties": {
+                "apiVersion": {
+                    "type": "string",
+                    "enum": [
+                        "authproxy.net/v1alpha1"
+                    ],
+                    "example": "authproxy.net/v1alpha1"
+                },
+                "items": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/openapi.ToolDescriptorJson"
+                    }
+                },
+                "kind": {
+                    "type": "string"
+                },
+                "metadata": {
+                    "$ref": "#/definitions/v1alpha1.ListMeta"
+                }
+            }
+        },
         "openapi.ListToolSetsResponseJson": {
             "description": "Paginated list of ToolSets or of one ToolSet's generations",
             "type": "object",
@@ -9421,7 +9560,7 @@
                     "$ref": "#/definitions/api.ToolDescriptorHints"
                 },
                 "inputSchema": {
-                    "description": "InputSchema is a JSON Schema 2020-12 object. Its root declares type object\nfor the Tool's arguments when schema detail is full.",
+                    "description": "InputSchema is a JSON Schema 2020-12 object. Its root declares type object\nfor the Tool's arguments when schema detail is compact or full.",
                     "type": "object",
                     "additionalProperties": true
                 },
@@ -9432,7 +9571,7 @@
                     "type": "string"
                 },
                 "outputSchema": {
-                    "description": "OutputSchema is a JSON Schema 2020-12 object or boolean, included with full\ndetail when defined. Swagger 2 cannot express this union,\nso its documentation type is unconstrained."
+                    "description": "OutputSchema is a JSON Schema 2020-12 object or boolean, included with\ncompact or full detail when defined. Swagger 2 cannot express this union,\nso its documentation type is unconstrained."
                 },
                 "readiness": {
                     "$ref": "#/definitions/api.ToolReadiness"

@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"time"
 
 	sq "github.com/Masterminds/squirrel"
 	"github.com/rmorlok/authproxy/internal/apid"
@@ -25,6 +26,11 @@ import (
 type ToolExecutionSnapshot struct {
 	// ToolName is the logical Tool's name at the time of the snapshot.
 	ToolName common.ResourceName
+	// ToolCreatedAt and ToolUpdatedAt are the logical Tool's timestamps, not the
+	// captured revision's timestamps. Effective label updates can advance only
+	// ToolUpdatedAt.
+	ToolCreatedAt time.Time
+	ToolUpdatedAt time.Time
 	// ToolLabels captures effective stored Tool labels, including projected
 	// parent and self labels, for discovery filters on the captured metadata.
 	ToolLabels Labels
@@ -75,10 +81,10 @@ func (s *service) GetToolExecutionSnapshot(ctx context.Context, id apid.ID) (*To
 	columns := util.PrependStringToAll("r.", result.Revision.cols())
 	columns = append(columns, util.PrependStringToAll("cxn.", result.Connection.cols())...)
 	columns = append(columns, connectorWithDefinitionSelectCols()...)
-	columns = append(columns, "t.name", "t.labels", "source_binding.tool_set_id", "COALESCE(source_tool_set.name, '')")
+	columns = append(columns, "t.name", "t.created_at", "t.updated_at", "t.labels", "source_binding.tool_set_id", "COALESCE(source_tool_set.name, '')")
 	fields := append(result.Revision.fields(), result.Connection.fields()...)
 	fields = append(fields, result.Connector.fields()...)
-	fields = append(fields, &result.ToolName, &result.ToolLabels, &result.ToolSetId, &result.ToolSetName, &result.ToolSearchKeywords)
+	fields = append(fields, &result.ToolName, &result.ToolCreatedAt, &result.ToolUpdatedAt, &result.ToolLabels, &result.ToolSetId, &result.ToolSetName, &result.ToolSearchKeywords)
 
 	// All mutable pointers and their dependent records are read by the same
 	// statement. Separate GetConnection/GetConnectorGeneration calls could

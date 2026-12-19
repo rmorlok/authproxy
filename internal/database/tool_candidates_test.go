@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	sq "github.com/Masterminds/squirrel"
 	"github.com/rmorlok/authproxy/internal/apctx"
@@ -299,6 +300,73 @@ func TestToolCandidatesCurrentConnectionMetadata(t *testing.T) {
 	require.Equal(t, tool.Labels, again.Items[0].Labels)
 	require.Equal(t, connection.Labels, again.Items[0].ConnectionLabels)
 	require.Equal(t, tool.Verbs, again.Items[0].Verbs)
+}
+
+// TestToolCandidatesAndExecutionSnapshotTimestamps verifies both discovery
+// reads preserve the logical Tool's timestamps, including metadata-only updates.
+func TestToolCandidatesAndExecutionSnapshotTimestamps(t *testing.T) {
+	f := newToolExecutionSnapshotFixture(t)
+	query := ToolCandidateQuery{NamespaceMatchers: []string{f.tool.Namespace}, Limit: 10}
+	createdAt, firstUpdatedAt := f.tool.CreatedAt, f.tool.UpdatedAt
+	first, err := f.db.ListToolCandidates(f.ctx, query)
+	require.NoError(t, err)
+	require.Len(t, first.Items, 1)
+	firstSnapshot, err := f.db.GetToolExecutionSnapshot(f.ctx, f.tool.Id)
+	require.NoError(t, err)
+	require.True(t, createdAt.Equal(first.Items[0].CreatedAt))
+	require.True(t, firstUpdatedAt.Equal(first.Items[0].UpdatedAt))
+	require.True(t, createdAt.Equal(firstSnapshot.ToolCreatedAt))
+	require.True(t, firstUpdatedAt.Equal(firstSnapshot.ToolUpdatedAt))
+
+	// Update the Tool at a distinct instant with sub-microsecond clock digits.
+	// Compare with the returned and persisted timestamps across both providers.
+	updatedAt := apctx.GetClock(f.ctx).Now().Add(time.Hour)
+	updatedCtx := apctx.WithFixedClock(f.ctx, updatedAt)
+	f.tool.Name = "renamed-lookup"
+	written, err := f.db.UpdateStandaloneTool(updatedCtx, f.tool, 1, f.revision.EncryptedDefinition, f.revision.DefinitionDigest)
+	require.NoError(t, err)
+	second, err := f.db.ListToolCandidates(updatedCtx, query)
+	require.NoError(t, err)
+	require.Len(t, second.Items, 1)
+	secondSnapshot, err := f.db.GetToolExecutionSnapshot(updatedCtx, f.tool.Id)
+	require.NoError(t, err)
+	require.True(t, f.tool.CreatedAt.Equal(second.Items[0].CreatedAt))
+	require.True(t, f.tool.UpdatedAt.Equal(second.Items[0].UpdatedAt))
+	require.True(t, f.tool.CreatedAt.Equal(secondSnapshot.ToolCreatedAt))
+	require.True(t, written.CreatedAt.Equal(secondSnapshot.ToolUpdatedAt))
+	require.True(t, second.Items[0].UpdatedAt.After(first.Items[0].UpdatedAt))
+
+	// Reconcile inherited labels without replacing the active Tool revision.
+	// Logical updatedAt advances while revision creation time stays unchanged.
+	repairedCtx := apctx.WithFixedClock(f.ctx, updatedAt.Add(time.Hour))
+	_, err = f.db.UpdateConnectionLabels(repairedCtx, f.connection.Id, map[string]string{"tenant": "second"})
+	require.NoError(t, err)
+	changed, err := f.db.(*service).recomputeToolLabelsTx(repairedCtx, f.tool.Id)
+	require.NoError(t, err)
+	require.True(t, changed)
+	stored, err := f.db.GetTool(repairedCtx, f.tool.Id)
+	require.NoError(t, err)
+	last, err := f.db.ListToolCandidates(repairedCtx, query)
+	require.NoError(t, err)
+	require.Len(t, last.Items, 1)
+	lastSnapshot, err := f.db.GetToolExecutionSnapshot(repairedCtx, f.tool.Id)
+	require.NoError(t, err)
+	require.Equal(t, "second", last.Items[0].Labels["apxy/cxn/tenant"])
+	require.Equal(t, "second", lastSnapshot.ToolLabels["apxy/cxn/tenant"])
+	require.Equal(t, written.Revision, last.Items[0].ActiveRevision)
+	require.Equal(t, written.Revision, lastSnapshot.Revision.Revision)
+	require.True(t, createdAt.Equal(last.Items[0].CreatedAt))
+	require.True(t, createdAt.Equal(lastSnapshot.ToolCreatedAt))
+	require.True(t, stored.UpdatedAt.Equal(last.Items[0].UpdatedAt))
+	require.True(t, stored.UpdatedAt.Equal(lastSnapshot.ToolUpdatedAt))
+	require.True(t, written.CreatedAt.Equal(lastSnapshot.Revision.CreatedAt))
+	require.True(t, lastSnapshot.ToolUpdatedAt.After(lastSnapshot.Revision.CreatedAt))
+
+	// Earlier candidate and snapshot captures retain their original timestamps.
+	require.True(t, firstUpdatedAt.Equal(first.Items[0].UpdatedAt))
+	require.True(t, firstUpdatedAt.Equal(firstSnapshot.ToolUpdatedAt))
+	require.True(t, written.CreatedAt.Equal(second.Items[0].UpdatedAt))
+	require.True(t, written.CreatedAt.Equal(secondSnapshot.ToolUpdatedAt))
 }
 
 // TestToolCandidatesConnectionPin captures the connection's actual generation

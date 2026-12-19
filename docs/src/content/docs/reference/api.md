@@ -267,6 +267,37 @@ request events, task history, or other operational projections as if they were
 durable resources. See [connector migration notifications](/operations/connector-generation-migrations/#notifications)
 for the separate actor-specific notification projection and its view actions.
 
+## Agent Tool discovery
+
+Use `GET /api/v1/agent/tools` on the application or Admin API to list or search
+Tools permitted by the authenticated request. Search defaults to ready Tools
+and returns an `authproxy.net/v1alpha1` `ToolDescriptorList`. Results default to
+relevance order with search words or Tool ID order without them. An authenticated request
+with no matching grants returns an empty `items` array. Responses use
+`Cache-Control: private, no-store`.
+
+| Query parameter | Meaning |
+| --- | --- |
+| `query` | Optional case-insensitive words matched against Tool names, descriptions, keywords, and labels. Up to 512 bytes and 16 distinct words. |
+| `labelSelector` | Optional [label selector](/concepts/labels-and-annotations/#label-selectors) on Tool labels. Use `apxy/cxn/-/id=<connection-id>` to select a connection's Tools. |
+| `toolSetId` | Optional installed ToolSet ID. |
+| `schema` | Descriptor schema detail. One of `none` (default), `compact`, or `full`. |
+| `includeUnavailable` | Include permitted unavailable Tools when `true`. Defaults to `false`. |
+| `orderBy` | `id`, `created_at`, `updated_at`, or `relevance`, optionally followed by `asc` or `desc` (for example, `created_at desc`). Defaults to `id asc` without search words and `relevance desc` with search words. Relevance requires a nonblank query. |
+| `limit` | Page size from 1 to 100. Defaults to 5. |
+| `continue` | Opaque continuation token from a previous search page. |
+
+For example, `GET /api/v1/agent/tools?query=calendar&limit=5` lists up to five
+permitted calendar Tools. When `metadata.continue` is present, repeat the same
+search options with the URL-encoded token to get the next page. A changed
+authorization scope, query, or matching catalog invalidates the token and
+returns `400 Bad Request`. Restart the search to obtain a fresh page.
+
+`GET /api/v1/agent/tools?orderBy=created_at%20desc` lists the most recently
+created permitted Tools first. An explicit ID or timestamp order defaults to
+ascending. Relevance defaults to descending. Timestamp ties use Tool ID in
+the same direction, and relevance ties use ascending Tool ID.
+
 ## Agent Tool descriptor
 
 Use `GET /api/v1/agent/tools/{id}` on the application or Admin API to describe

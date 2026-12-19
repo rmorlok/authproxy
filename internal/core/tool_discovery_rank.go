@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 	"unicode"
 	"unicode/utf8"
 
@@ -31,8 +32,9 @@ const (
 // toolSearchPosition is a private ordering key. It is meaningful only within
 // one search over the same query and candidate data.
 type toolSearchPosition struct {
-	score int
-	id    apid.ID
+	score     int
+	id        apid.ID
+	timestamp time.Time
 }
 
 // rankedToolDescriptor pairs an accepted descriptor with its ordering key.
@@ -68,6 +70,7 @@ type toolSearchCatalogEntry struct {
 	Keywords            string
 	Verbs               []string
 	Score               int
+	SortTimestamp       time.Time // SortTimestamp is populated only when the chosen order uses a Tool timestamp.
 }
 
 // rankToolCandidates keeps up to limit accepted descriptors that follow after
@@ -88,6 +91,15 @@ func (s *service) rankToolCandidates(
 	}
 	if err := query.Validate(); err != nil {
 		return rankedToolBatch{}, fmt.Errorf("%w: %s", ErrInvalidArgument, err)
+	}
+
+	orderField, order, err := query.ResolveOrderBy()
+	if err != nil {
+		return rankedToolBatch{}, fmt.Errorf("%w: %s", ErrInvalidArgument, err)
+	}
+
+	compare := func(a, b toolSearchPosition) int {
+		return compareToolSearchPositions(a, b, orderField, order)
 	}
 
 	terms, err := toolSearchTerms(query.Query)
@@ -125,6 +137,12 @@ func (s *service) rankToolCandidates(
 				score: score,
 				id:    candidate.Id,
 			}
+			switch orderField {
+			case api.ToolSearchOrderByCreatedAt:
+				position.timestamp = candidate.CreatedAt.UTC()
+			case api.ToolSearchOrderByUpdatedAt:
+				position.timestamp = candidate.UpdatedAt.UTC()
+			}
 
 			// Hash matching candidates before applying the continuation or window.
 			// The scan has already checked exact permissions, so denied Tools cannot
@@ -146,15 +164,16 @@ func (s *service) rankToolCandidates(
 				Keywords:            candidate.Keywords,
 				Verbs:               candidate.Verbs,
 				Score:               score,
+				SortTimestamp:       position.timestamp,
 			}); err != nil {
 				return pagination.Stop, err
 			}
 
-			if after != nil && compareToolSearchPositions(position, *after) <= 0 {
+			if after != nil && compare(position, *after) <= 0 {
 				return pagination.Continue, nil
 			}
 
-			if len(best) == limit && compareToolSearchPositions(position, best[limit-1].position) >= 0 {
+			if len(best) == limit && compare(position, best[limit-1].position) >= 0 {
 				return pagination.Continue, nil
 			}
 
@@ -176,7 +195,7 @@ func (s *service) rankToolCandidates(
 				best,
 				position,
 				func(item rankedToolDescriptor, position toolSearchPosition) int {
-					return compareToolSearchPositions(item.position, position)
+					return compare(item.position, position)
 				},
 			)
 
@@ -198,13 +217,37 @@ func (s *service) rankToolCandidates(
 	}, nil
 }
 
-// compareToolSearchPositions puts higher scores first and breaks ties by Tool
-// ID in Go string order, independent of the database's collation.
-func compareToolSearchPositions(a, b toolSearchPosition) int {
-	if a.score != b.score {
-		return cmp.Compare(b.score, a.score)
+// compareToolSearchPositions applies the requested field and direction. Time
+// sort ties follow the same ID direction as resource lists. Relevance ties
+// retain ascending Tool IDs. Comparisons use Go string and instant order so
+// database collations and time zones cannot change the result.
+func compareToolSearchPositions(
+	a, b toolSearchPosition,
+	field api.ToolSearchOrderByField,
+	order pagination.OrderBy,
+) int {
+	var compared int
+
+	switch field {
+	case api.ToolSearchOrderByRelevance:
+		compared = cmp.Compare(a.score, b.score)
+	case api.ToolSearchOrderByCreatedAt, api.ToolSearchOrderByUpdatedAt:
+		compared = a.timestamp.Compare(b.timestamp)
+	case api.ToolSearchOrderByID:
+		compared = cmp.Compare(a.id, b.id)
 	}
-	return cmp.Compare(a.id, b.id)
+	if compared == 0 {
+		compared = cmp.Compare(a.id, b.id)
+		if field == api.ToolSearchOrderByRelevance {
+			return compared
+		}
+	}
+
+	if order.IsDesc() {
+		return -compared
+	}
+
+	return compared
 }
 
 // toolSearchTerms returns distinct lowercased words in query order. Invalid or

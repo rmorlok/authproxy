@@ -156,8 +156,11 @@ valid UTF-8 text. For example, `appointments meetings scheduling` lets agents
 find the calendar Tool using those words.
 
 The ranker inspects up to 4 KiB of each description and accepts up to 512 bytes and
-16 distinct words per query. It keeps a bounded batch and uses Tool ID as the
-tie breaker. An empty query lists by Tool ID.
+16 distinct words per query. It keeps a bounded batch in the selected order.
+By default an empty query lists by Tool ID ascending and a text search ranks by
+relevance descending. `orderBy` supports ID, creation time, update time, and
+relevance. Timestamp ties use Tool ID in the same direction. Relevance ties
+use ascending Tool ID and relevance requires a nonblank query.
 
 The internal descriptor search retains up to the requested page limit plus one
 lookahead result. It ranks the authorized metadata first and projects a
@@ -173,8 +176,8 @@ and unexpected database read errors stop the search.
 
 `SearchTools` returns one descriptor page and an encrypted continuation when
 there is a further eligible result. Repeat the original query with the
-continuation. Omitted schema and limit values use the same defaults as an
-explicit `schema=none` and `limit=5`.
+continuation. Omitted schema, limit, and ordering values use their normalized
+defaults, so explicitly supplying those defaults can resume a cursor.
 
 The continuation binds the principal, actor grants and template metadata, JWT
 restrictions, query options, and matching catalog. The catalog fingerprint
