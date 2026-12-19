@@ -102,7 +102,9 @@ func (q ToolSearchQuery) ResolveOrderBy() (ToolSearchOrderByField, pagination.Or
 		return "", "", err
 	}
 	switch field {
-	case ToolSearchOrderByID, ToolSearchOrderByCreatedAt, ToolSearchOrderByUpdatedAt:
+	case ToolSearchOrderByID,
+		ToolSearchOrderByCreatedAt,
+		ToolSearchOrderByUpdatedAt:
 	case ToolSearchOrderByRelevance:
 		if blankQuery {
 			return "", "", fmt.Errorf("relevance requires a nonblank query")
@@ -113,6 +115,7 @@ func (q ToolSearchQuery) ResolveOrderBy() (ToolSearchOrderByField, pagination.Or
 	default:
 		return "", "", fmt.Errorf("order field must be id, created_at, updated_at, or relevance")
 	}
+
 	return field, direction, nil
 }
 
@@ -129,6 +132,7 @@ func (q ToolSearchQuery) WithDefaults() ToolSearchQuery {
 	} else {
 		q.Limit = util.CloneValue(q.Limit)
 	}
+
 	if field, direction, err := q.ResolveOrderBy(); err == nil {
 		q.OrderBy = util.ToPtr(string(field) + " " + strings.ToLower(string(direction)))
 	} else {
