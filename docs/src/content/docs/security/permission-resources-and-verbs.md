@@ -17,7 +17,7 @@ dimension. Prefer the explicit values below for least-privilege grants.
 |---|---|---|
 | `actors` | `create`, `delete`, `get`, `list`, `update` | Actor records, permissions, labels, annotations, and signing keys |
 | `app-metrics` | `query`, `schema` | Aggregate application-metric queries and metric-schema discovery |
-| `connections` | `create`, `disconnect`, `force_state`, `get`, `list`, `proxy`, `update`, and Tool-defined verbs | Connection setup, configuration, lifecycle, ToolSet binding migration, authenticated proxy requests, agent Tool descriptors, and internal Tool candidate and invocation authorization |
+| `connections` | `create`, `disconnect`, `force_state`, `get`, `list`, `proxy`, `update`, and Tool-defined verbs | Connection setup, configuration, lifecycle, ToolSet binding migration, authenticated proxy requests, agent Tool search and descriptors, and internal Tool invocation |
 | `connectors` | `archive`, `create`, `disconnect_all`, `force_state`, `get`, `list`, `list/generations`, `update` | Connector definitions, generations, metadata, and lifecycle operations |
 | `keys` | `create`, `delete`, `get`, `list`, `update` | Reusable signing and encryption-key resources; `delete` also gates `DELETE /keys/{id}/unused`, which rejects namespace references and encryption history |
 | `namespaces` | `create`, `get`, `list`, `update` | Namespace records, metadata, and namespace key assignments |
@@ -64,6 +64,12 @@ on the `connections` resource, using the bound connection's namespace and ID.
 At least one of those exact verbs must be allowed by both the actor and any JWT
 restrictions. A missing Tool and a Tool the authenticated caller cannot describe
 both return `404 Not Found`.
+
+`GET /agent/tools` applies the same alias check to each matching Tool before
+ranking and pagination. Search returns only permitted Tools. A request without
+matching grants receives an empty page. Label and ToolSet selectors narrow
+the authorized result set. Continuations bind the caller's permissions and
+search options to the matching catalog.
 
 For example, if a Tool declares `tool:read` and `tool:inspect`, granting the
 actor only `tool:read` and the JWT only `tool:inspect` does not authorize it.

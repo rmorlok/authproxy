@@ -267,6 +267,31 @@ request events, task history, or other operational projections as if they were
 durable resources. See [connector migration notifications](/operations/connector-generation-migrations/#notifications)
 for the separate actor-specific notification projection and its view actions.
 
+## Agent Tool discovery
+
+Use `GET /api/v1/agent/tools` on the application or Admin API to list or search
+Tools permitted by the authenticated request. Search defaults to ready Tools
+and returns an `authproxy.net/v1alpha1` `ToolDescriptorList` in relevance order.
+Without search words, results are ordered by Tool ID. An authenticated request
+with no matching grants returns an empty `items` array. Responses use
+`Cache-Control: private, no-store`.
+
+| Query parameter | Meaning |
+| --- | --- |
+| `query` | Optional case-insensitive words matched against Tool names, descriptions, keywords, and labels. Up to 512 bytes and 16 distinct words. |
+| `labelSelector` | Optional [label selector](/concepts/labels-and-annotations/#label-selectors) on Tool labels. Use `apxy/cxn/-/id=<connection-id>` to select a connection's Tools. |
+| `toolSetId` | Optional installed ToolSet ID. |
+| `schema` | Descriptor schema detail. One of `none` (default), `compact`, or `full`. |
+| `includeUnavailable` | Include permitted unavailable Tools when `true`. Defaults to `false`. |
+| `limit` | Page size from 1 to 100. Defaults to 5. |
+| `continue` | Opaque continuation token from a previous search page. |
+
+For example, `GET /api/v1/agent/tools?query=calendar&limit=5` lists up to five
+permitted calendar Tools. When `metadata.continue` is present, repeat the same
+search options with the URL-encoded token to get the next page. A changed
+authorization scope, query, or matching catalog invalidates the token and
+returns `400 Bad Request`. Restart the search to obtain a fresh page.
+
 ## Agent Tool descriptor
 
 Use `GET /api/v1/agent/tools/{id}` on the application or Admin API to describe

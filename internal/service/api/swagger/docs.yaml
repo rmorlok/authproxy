@@ -985,6 +985,27 @@ definitions:
     - kind
     - metadata
     type: object
+  openapi.ListToolDescriptorsResponseJson:
+    properties:
+      apiVersion:
+        enum:
+        - authproxy.net/v1alpha1
+        example: authproxy.net/v1alpha1
+        type: string
+      items:
+        items:
+          $ref: '#/definitions/openapi.ToolDescriptorJson'
+        type: array
+      kind:
+        type: string
+      metadata:
+        $ref: '#/definitions/v1alpha1.ListMeta'
+    required:
+    - apiVersion
+    - items
+    - kind
+    - metadata
+    type: object
   openapi.ListToolSetsResponseJson:
     description: Paginated list of ToolSets or of one ToolSet's generations
     properties:
@@ -1889,7 +1910,7 @@ definitions:
         additionalProperties: true
         description: |-
           InputSchema is a JSON Schema 2020-12 object. Its root declares type object
-          for the Tool's arguments when schema detail is full.
+          for the Tool's arguments when schema detail is compact or full.
         type: object
       kind:
         type: string
@@ -1897,8 +1918,8 @@ definitions:
         type: string
       outputSchema:
         description: |-
-          OutputSchema is a JSON Schema 2020-12 object or boolean, included with full
-          detail when defined. Swagger 2 cannot express this union,
+          OutputSchema is a JSON Schema 2020-12 object or boolean, included with
+          compact or full detail when defined. Swagger 2 cannot express this union,
           so its documentation type is unconstrained.
       readiness:
         $ref: '#/definitions/api.ToolReadiness'
@@ -3275,6 +3296,77 @@ paths:
       summary: Update actor by external ID
       tags:
       - actors
+  /agent/tools:
+    get:
+      description: List or search permitted Tool usage descriptors. Only ready Tools
+        are included by default. Repeat the search options with the opaque continuation
+        to obtain the next page.
+      parameters:
+      - description: Search words across Tool names, descriptions, keywords, and labels
+        in: query
+        name: query
+        type: string
+      - description: Tool label selector
+        in: query
+        name: labelSelector
+        type: string
+      - description: Installed ToolSet ID
+        in: query
+        name: toolSetId
+        type: string
+      - default: none
+        description: Schema detail
+        enum:
+        - none
+        - compact
+        - full
+        in: query
+        name: schema
+        type: string
+      - default: false
+        description: Include permitted unavailable Tools
+        in: query
+        name: includeUnavailable
+        type: boolean
+      - default: 5
+        description: Page size
+        in: query
+        maximum: 100
+        minimum: 1
+        name: limit
+        type: integer
+      - description: Opaque continuation from the preceding page
+        in: query
+        name: continue
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/openapi.ListToolDescriptorsResponseJson'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/routes.ErrorResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/routes.ErrorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/routes.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/routes.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Search permitted Tools
+      tags:
+      - agent
   /agent/tools/{id}:
     get:
       description: Return one Tool's authorized usage descriptor. Denied and missing
