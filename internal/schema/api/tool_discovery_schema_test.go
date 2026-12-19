@@ -231,3 +231,20 @@ func TestToolSearchQuerySchema(t *testing.T) {
 		require.Error(t, compiled.Validate(toolResultSchemaDocument(t, input)), input)
 	}
 }
+
+// TestAgentConnectionListQuerySchema documents the minimal paginated query and
+// enforces the same explicit size bounds as the Go contract.
+func TestAgentConnectionListQuerySchema(t *testing.T) {
+	compiled := compileRefSchema(t, "./schema.json#/$defs/AgentConnectionListQuery")
+	for _, input := range []string{
+		`{}`, `{"limit":1}`, `{"limit":100,"continue":" opaque+/= "}`,
+	} {
+		require.NoError(t, compiled.Validate(toolResultSchemaDocument(t, input)), input)
+	}
+	for _, input := range []string{
+		`{"limit":0}`, `{"limit":-1}`, `{"limit":101}`, `{"limit":1.5}`, `{"limit":null}`, `{"limit":"5"}`,
+		`{"continue":5}`, `{"connectionId":"cxn_01example0000001"}`,
+	} {
+		require.Error(t, compiled.Validate(toolResultSchemaDocument(t, input)), input)
+	}
+}

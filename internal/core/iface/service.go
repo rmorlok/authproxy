@@ -708,6 +708,11 @@ type C interface {
 	// are scoped to the caller, query, and matching catalog.
 	SearchTools(ctx context.Context, ra *authcore.RequestAuth, query schemaapi.ToolSearchQuery) (*schemaapi.ToolDescriptorList, error)
 
+	// ListAgentConnections returns unique minimal connection identities visible
+	// through current Tool grants or independent proxy permission. Continuations
+	// are bound to the request's effective authorization and visible catalog.
+	ListAgentConnections(ctx context.Context, ra *authcore.RequestAuth, query schemaapi.AgentConnectionListQuery) (*schemaapi.AgentConnectionList, error)
+
 	// CreateTool resolves the connection, compiles the definition, and publishes
 	// revision 1 of a new standalone Tool. Generated ownership cannot be created.
 	CreateTool(ctx context.Context, resource *toolschema.Tool) (Tool, error)
