@@ -43,9 +43,6 @@ forward each event to its own queue, such as Kafka.
   later on top of the same table (see [Later work](#later-work)).
 - **Replacing the outbox.** Internal subscribers keep using the relay and
   asynq. The event table is a second output of the relay.
-- **Long-term history.** The stream keeps days of events, enough to resume
-  after an outage. Audit and history queries over months belong in the
-  optional archive (see [Archive](#archive)).
 
 ## Why not read the outbox directly
 
@@ -124,38 +121,6 @@ subscribers. The event table does not: it gets one event per outbox row.
   consumer shouldn't have to reason about.
 - The cost is volume. A namespace relabel records one row per affected
   connection either way, so merging saves little for the common bulk case.
-
-## Storage
-
-The event table lives in the main database, PostgreSQL or SQLite, next to the
-outbox. Request events are stored in the `app_metrics` database, which is
-often ClickHouse, but that store doesn't fit a reliable stream:
-
-- **Exactly once needs the same transaction.** Events are written in the
-  transaction that marks the outbox rows published. ClickHouse can't join that
-  transaction. Writing to it before marking risks duplicates if marking fails,
-  and writing after risks losing events in a crash between the two.
-- **Positions need commit-ordered visibility.** A consumer resumes after
-  sequence N, so a lower sequence must never appear after a higher one. That
-  comes from the counter-row lock held until commit. ClickHouse inserts can
-  become visible late and out of order, especially with async inserts or
-  replicas, which would let a cursor skip events.
-- **Request events are analytics.** They go through the buffered
-  `app_metrics` store, which batches writes and can lose a buffer in a crash.
-  That's acceptable for metrics, not for a stream hosts build records from.
-- **ClickHouse is optional.** The `app_metrics` database can be ClickHouse,
-  PostgreSQL or SQLite, so a stream stored there would have different
-  guarantees depending on how analytics is configured.
-- **The volume fits.** About 1–2 GB on PostgreSQL for 1 million changes a day
-  at 7 days of retention (see [Operations](#operations)), and every read is
-  bounded to one window of the primary key.
-
-Moving the stream itself to ClickHouse only makes sense at volumes PostgreSQL
-can't handle. Sequences would still be assigned in the main database. A
-shipper would copy events with synchronous, deduplicated inserts and record
-the highest sequence it had copied, and the API would read only up to that
-mark. That adds a shipper, a watermark and deduplication, so it is left until
-it's needed.
 
 ## Table
 
@@ -428,31 +393,6 @@ loop and prints events as JSON lines, as a reference consumer.
 - **Relay cost.** The publish transaction gains one counter update and one
   multi-row insert per batch. Batches are already 100 rows.
 
-## Archive
-
-Hosts and operators may also want history the stream doesn't keep, such as
-who changed a connection last quarter or how many connections were created
-each week. An optional archive copies events to the `app_metrics` database,
-where they can be kept for months and queried alongside request events.
-
-- **Copying.** A periodic task reads `resource_events` after the position it
-  last archived and writes the events to an `app_metrics` table, keyed by
-  `sequence`. It stores its position in `task_checkpoints` only after a write
-  succeeds, so a crash repeats a batch rather than skipping one. On
-  ClickHouse the table is a `ReplacingMergeTree` ordered by `sequence`, so
-  repeated batches collapse.
-- **Not a stream.** The archive is for queries, not for resuming: it has no
-  `continue` token and makes no ordering promise while copies are in flight.
-  Hosts that forward events still read `/api/v1/resource-events`.
-- **Retention.** A separate `resource_events.archive.retention` setting,
-  defaulting to the `app_metrics` retention, so the main database can keep a
-  short stream while the archive keeps more.
-- **Off by default.** It is enabled with `resource_events.archive.enabled`, and
-  only makes sense where the `app_metrics` database is a separate warehouse.
-- **Access.** Archive queries would be a separate endpoint, or part of the
-  application metrics API, behind the same `resource-events:list` permission
-  and namespace filtering. Its shape is left for when it is built.
-
 ## Alternatives considered
 
 - **Add a sequence column to `resource_changes`.** It avoids copying rows,
@@ -464,11 +404,6 @@ where they can be kept for months and queried alongside request events.
 - **Use the outbox `id` with a safety lag.** Reading only rows older than a
   few seconds narrows the commit-order gap but doesn't close it, since a
   transaction can stay open longer than any fixed lag.
-- **Store the stream in ClickHouse.** It can't join the publish
-  transaction or guarantee commit-ordered visibility, so the stream would
-  need a shipper, a watermark and deduplication (see [Storage](#storage)).
-  It remains an option for very large deployments, and ClickHouse is used
-  for the archive instead.
 - **Webhooks first.** Push delivery needs retries, signing, endpoint
   management and back-pressure. A pull API is simpler to make reliable, and
   webhooks can later read from the same table.
@@ -491,8 +426,6 @@ where they can be kept for months and queried alongside request events.
 4. **Waiting.** The publish notification and `wait`.
 5. **Client and docs.** `resource-events tail` in the CLI, and an
    integration guide that shows forwarding to a queue.
-6. **Archive (optional).** The copy task, the `app_metrics` table for each
-   provider, retention, and the query endpoint.
 
 ## Open questions
 
