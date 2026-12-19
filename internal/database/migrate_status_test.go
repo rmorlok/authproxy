@@ -21,7 +21,7 @@ func TestMigrationStatusAndDirectionsSQLite(t *testing.T) {
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 
 	// The bundled schema includes pending ToolSet binding validation failures.
-	const latestVersion = uint(30)
+	const latestVersion = uint(31)
 	missing := MigrationStatus(ctx, cfg)
 	require.Equal(t, migration.StateMissing, missing.State)
 	require.Equal(t, latestVersion, missing.AvailableVersion)
