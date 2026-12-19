@@ -137,14 +137,21 @@ candidate reaches search only when the actor and JWT restrictions allow the
 same Tool verb on its connection. The scan continues through batches with no
 authorized candidates. Descriptor projection checks permissions again on the
 captured revision because the Tool may have changed since the scan.
+The optional `toolSetId` filter selects generated Tools by their installed
+binding's ToolSet identity. It combines with the label selector and permissions.
 
 The search ranker matches case-insensitive word prefixes in the Tool's name,
-description, and labels. For example, `calendar europe` can match a Tool named
-`list-calendar-events` with the label `region=europe`. A name match carries more
-weight than a description match, followed by a label key or value. Whole words
-score higher than prefixes in the same field. Every query word must match, and
-repeating a word adds no weight. Reserved `apxy/` labels are available through
-label selectors.
+description, keywords, and labels. For example, `calendar europe` can match a
+Tool named `list-calendar-events` with the label `region=europe`. Name matches
+carry the most weight, followed by description, keyword, and label matches.
+Whole words score higher than prefixes in the same field. Every query word must
+match, and repeating a word adds no weight. Reserved `apxy/` labels are
+available through label selectors.
+
+Keywords come from the Tool's `agent.authproxy.net/keywords` annotation.
+The scan projects this one annotation when it contains at most 1024 bytes of
+valid UTF-8 text. For example, `appointments meetings scheduling` lets agents
+find the calendar Tool using those words.
 
 The ranker inspects up to 4 KiB of each description and accepts up to 512 bytes and
 16 distinct words per query. It keeps a bounded batch and uses Tool ID as the

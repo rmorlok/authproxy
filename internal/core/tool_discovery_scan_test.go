@@ -55,7 +55,7 @@ func TestWalkAuthorizedToolCandidatesContinuesAfterDeniedPage(t *testing.T) {
 
 	// Only the later authorized Tool reaches the visitor, with its metadata intact.
 	var seen []database.ToolCandidate
-	require.NoError(t, svc.walkAuthorizedToolCandidates(ctx, toolInvocationAuth(actor, token), selector,
+	require.NoError(t, svc.walkAuthorizedToolCandidates(ctx, toolInvocationAuth(actor, token), selector, apid.Nil,
 		func(candidate database.ToolCandidate) (pagination.KeepGoing, error) {
 			seen = append(seen, candidate)
 			return pagination.Continue, nil
@@ -82,7 +82,7 @@ func TestWalkAuthorizedToolCandidatesRequiresOneSharedAlias(t *testing.T) {
 		Return(database.ToolCandidatePage{Items: []database.ToolCandidate{candidate}}, nil)
 
 	visited := false
-	require.NoError(t, svc.walkAuthorizedToolCandidates(ctx, toolInvocationAuth(actor, token), "",
+	require.NoError(t, svc.walkAuthorizedToolCandidates(ctx, toolInvocationAuth(actor, token), "", apid.Nil,
 		func(database.ToolCandidate) (pagination.KeepGoing, error) {
 			visited = true
 			return pagination.Continue, nil
@@ -105,7 +105,7 @@ func TestWalkAuthorizedToolCandidatesFindsShortChildNamespace(t *testing.T) {
 
 	// The token's finite namespace continues to the per-connection ACL check.
 	var seen []database.ToolCandidate
-	require.NoError(t, svc.walkAuthorizedToolCandidates(ctx, toolInvocationAuth(actor, token), "",
+	require.NoError(t, svc.walkAuthorizedToolCandidates(ctx, toolInvocationAuth(actor, token), "", apid.Nil,
 		func(candidate database.ToolCandidate) (pagination.KeepGoing, error) {
 			seen = append(seen, candidate)
 			return pagination.Continue, nil
@@ -125,7 +125,7 @@ func TestWalkAuthorizedToolCandidatesWildcard(t *testing.T) {
 
 	// The Tool need not declare a literal wildcard alias for this grant to work.
 	var seen []database.ToolCandidate
-	require.NoError(t, svc.walkAuthorizedToolCandidates(ctx, toolInvocationAuth(grant, grant), "",
+	require.NoError(t, svc.walkAuthorizedToolCandidates(ctx, toolInvocationAuth(grant, grant), "", apid.Nil,
 		func(candidate database.ToolCandidate) (pagination.KeepGoing, error) {
 			seen = append(seen, candidate)
 			return pagination.Continue, nil
@@ -166,7 +166,7 @@ func TestWalkAuthorizedToolCandidatesStops(t *testing.T) {
 
 			// Only one row is visited. The strict mock also forbids a follow-up read.
 			visits := 0
-			err := svc.walkAuthorizedToolCandidates(ctx, toolInvocationAuth(toolInvocationGrant(verb), nil), "",
+			err := svc.walkAuthorizedToolCandidates(ctx, toolInvocationAuth(toolInvocationGrant(verb), nil), "", apid.Nil,
 				func(database.ToolCandidate) (pagination.KeepGoing, error) {
 					visits++
 					return test.visit(cancel)

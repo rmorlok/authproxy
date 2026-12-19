@@ -11,6 +11,7 @@ import (
 	"github.com/rmorlok/authproxy/internal/schema/common"
 	"github.com/rmorlok/authproxy/internal/schema/config"
 	"github.com/rmorlok/authproxy/internal/schema/resources/namespace"
+	toolschema "github.com/rmorlok/authproxy/internal/schema/resources/tools"
 	"github.com/rmorlok/authproxy/internal/util/pagination"
 )
 
@@ -27,6 +28,10 @@ type ToolCandidateQuery struct {
 
 	// LabelSelector matches Tool labels, including inherited connection identity.
 	LabelSelector string `json:"labelSelector"`
+
+	// ToolSetId selects Tools actually owned by this logical ToolSet through
+	// their installed binding. Nil omits the filter.
+	ToolSetId apid.ID `json:"toolSetId,omitempty"`
 
 	// AnyVerbs matches exact literal aliases, never permission wildcard patterns.
 	// Nil omits this prefilter; a nonnil empty slice matches nothing. The caller
@@ -47,8 +52,9 @@ type toolCandidateCursor struct {
 }
 
 // ToolCandidate contains current metadata needed for later authorization and
-// discovery preparation. No executable source, schemas, annotations, resolved
-// configuration, or credentials are read. It is not a public descriptor.
+// discovery preparation. Only the bounded keywords annotation is read from
+// annotations. No executable source, schemas, resolved configuration, or
+// credentials are read. It is not a public descriptor.
 type ToolCandidate struct {
 	Id             apid.ID
 	Namespace      string
@@ -59,6 +65,12 @@ type ToolCandidate struct {
 	Description    string
 	Verbs          []string
 	Labels         Labels
+	// ToolSetId is the logical owner from the installed binding, or nil for a
+	// standalone Tool. It never comes from authored or inherited labels.
+	ToolSetId apid.ID
+	// Keywords is the bounded plain-text search annotation owned by this Tool.
+	// An absent, oversized, invalid, or non-string value contributes no text.
+	Keywords string
 	// ConnectionLabels is the current connection row's own label snapshot,
 	// rather than the Tool's potentially lagging inherited label projection.
 	ConnectionLabels Labels
@@ -82,6 +94,11 @@ type ToolCandidatePage struct {
 func (q ToolCandidateQuery) validate() (LabelSelector, error) {
 	if q.Limit < 1 || q.Limit > MaxToolCandidateLimit {
 		return nil, fmt.Errorf("tool candidate limit must be between 1 and %d", MaxToolCandidateLimit)
+	}
+	if !q.ToolSetId.IsNil() {
+		if err := validateToolSetID(q.ToolSetId); err != nil {
+			return nil, err
+		}
 	}
 
 	for _, matcher := range q.NamespaceMatchers {
@@ -170,11 +187,14 @@ func (s *service) listToolCandidates(
 		"t.verbs",
 		"t.labels",
 		"c.labels",
+		"source_binding.tool_set_id",
 	).
+		Column(s.toolCandidateKeywords()).
 		From(ToolsTable + " t").
 		Join(NamespacesTable + " n ON n.path = t.namespace").
 		Join(ConnectionsTable + " c ON c.id = t.connection_id AND c.namespace = t.namespace").
 		Join(ToolRevisionsTable + " r ON r.tool_id = t.id AND r.revision = t.active_revision AND r.connection_id = t.connection_id").
+		LeftJoin(ToolSetBindingsTable + " source_binding ON source_binding.id = t.binding_id").
 		Where(sq.Eq{
 			"t.deleted_at": nil,
 			"n.deleted_at": nil,
@@ -206,6 +226,9 @@ func (s *service) listToolCandidates(
 		"t.labels",
 		s.cfg.GetProvider(),
 	)
+	if !params.ToolSetId.IsNil() {
+		q = q.Where(sq.Eq{"source_binding.tool_set_id": params.ToolSetId})
+	}
 
 	if !afterID.IsNil() {
 		q = q.Where(sq.Gt{"t.id": afterID})
@@ -249,9 +272,12 @@ func (s *service) listToolCandidates(
 			(*toolVerbsDB)(&item.Verbs),
 			&item.Labels,
 			&item.ConnectionLabels,
+			&item.ToolSetId,
+			&item.Keywords,
 		); err != nil {
 			return ToolCandidatePage{}, err
 		}
+		item.Keywords = toolschema.BoundedSearchKeywords(item.Keywords)
 
 		page.Items = append(page.Items, item)
 	}
@@ -276,4 +302,20 @@ func (s *service) listToolCandidates(
 	}
 
 	return page, nil
+}
+
+// toolCandidateKeywords selects one annotation value after checking its JSON
+// type and byte length. Avoids transferring the unrelated annotation map or
+// oversized text for a candidate on either database provider.
+func (s *service) toolCandidateKeywords() sq.Sqlizer {
+	key := toolschema.SearchKeywordsAnnotation
+	if s.cfg.GetProvider() == config.DatabaseProviderPostgres {
+		return sq.Expr(`CASE WHEN jsonb_typeof(t.annotations -> CAST(? AS text)) = 'string'
+			AND octet_length(t.annotations ->> CAST(? AS text)) <= ?
+			THEN t.annotations ->> CAST(? AS text) ELSE '' END`, key, key, toolschema.MaxSearchKeywordsBytes, key)
+	}
+	path := `$."` + key + `"`
+	return sq.Expr(`CASE WHEN json_type(t.annotations, ?) = 'text'
+		AND length(CAST(json_extract(t.annotations, ?) AS BLOB)) <= ?
+		THEN json_extract(t.annotations, ?) ELSE '' END`, path, path, toolschema.MaxSearchKeywordsBytes, path)
 }

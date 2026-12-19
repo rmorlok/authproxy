@@ -39,7 +39,7 @@ func TestRankToolCandidatesChecksAllAuthorizedBatches(t *testing.T) {
 	)
 
 	// Only the strongest authorized match occupies the one retained slot.
-	got, err := svc.rankToolCandidates(ctx, auth, "calendar", selector, 1, nil)
+	got, err := svc.rankToolCandidates(ctx, auth, api.ToolSearchQuery{Query: "calendar", LabelSelector: selector}, 1, nil)
 	require.NoError(t, err)
 	require.Len(t, got, 1)
 	require.Equal(t, later, got[0].candidate)
@@ -64,32 +64,73 @@ func TestRankToolCandidatesMatchesSearchFields(t *testing.T) {
 	labels.Id, labels.Name = "tol_000000000000002", "events"
 	labels.Description = "Find a café."
 	labels.Labels = database.Labels{"daily": "reports"}
+	keywordPrefix := newToolScanCandidate("root.product.owner", connectionID, verb)
+	keywordPrefix.Id, keywordPrefix.Name = "tol_000000000000003", "events"
+	keywordPrefix.Description = "Find a café."
+	keywordPrefix.Keywords = "dailyish, reports"
+	keywords := newToolScanCandidate("root.product.owner", connectionID, verb)
+	keywords.Id, keywords.Name = "tol_000000000000004", "events"
+	keywords.Description = "Find a café."
+	keywords.Keywords = "DAILY, reports"
 	description := newToolScanCandidate("root.product.owner", connectionID, verb)
-	description.Id, description.Name = "tol_000000000000003", "events"
+	description.Id, description.Name = "tol_000000000000005", "events"
 	description.Description = "Find the daILY café reports."
 	prefix := newToolScanCandidate("root.product.owner", connectionID, verb)
-	prefix.Id, prefix.Name, prefix.Description = "tol_000000000000004", "dailyish-reports", "Find a café."
+	prefix.Id, prefix.Name, prefix.Description = "tol_000000000000006", "dailyish-reports", "Find a café."
 	exact := newToolScanCandidate("root.product.owner", connectionID, verb)
-	exact.Id, exact.Name, exact.Description = "tol_000000000000005", "daily-reports", "Find a café."
+	exact.Id, exact.Name, exact.Description = "tol_000000000000007", "daily-reports", "Find a café."
 	partial := newToolScanCandidate("root.product.owner", connectionID, verb)
-	partial.Id, partial.Name = "tol_000000000000006", "daily-reports"
+	partial.Id, partial.Name = "tol_000000000000008", "daily-reports"
 	long := newToolScanCandidate("root.product.owner", connectionID, verb)
-	long.Id, long.Name = "tol_000000000000007", "daily-reports"
+	long.Id, long.Name = "tol_000000000000009", "daily-reports"
 	long.Description = strings.Repeat("x", maxToolSearchDescriptionBytes) + " Café"
 	page := database.ToolCandidatePage{
-		Items: []database.ToolCandidate{reserved, labels, description, prefix, exact, partial, long},
+		Items: []database.ToolCandidate{reserved, labels, keywordPrefix, keywords, description, prefix, exact, partial, long},
 	}
 	db.EXPECT().ListToolCandidates(ctx, toolScanQueryForTest("", verb)).Return(page, nil)
 
 	// Case and punctuation are normalized. Whole words score above prefixes in
 	// the same field, and matches beyond the description budget are ignored.
-	got, err := svc.rankToolCandidates(ctx, auth, " DAILY, CAFÉ/reports daILy! ", "", 6, nil)
+	query := api.ToolSearchQuery{Query: " DAILY, CAFÉ/reports daILy! "}
+	got, err := svc.rankToolCandidates(ctx, auth, query, 9, nil)
 	require.NoError(t, err)
-	require.Len(t, got, 4)
+	require.Len(t, got, 6)
 	require.Equal(t, exact.Id, got[0].candidate.Id)
 	require.Equal(t, prefix.Id, got[1].candidate.Id)
 	require.Equal(t, description.Id, got[2].candidate.Id)
-	require.Equal(t, labels.Id, got[3].candidate.Id)
+	require.Equal(t, keywords.Id, got[3].candidate.Id)
+	require.Equal(t, keywordPrefix.Id, got[4].candidate.Id)
+	require.Equal(t, labels.Id, got[5].candidate.Id)
+}
+
+// TestRankToolCandidatesToolSetFilterRequiresGrant checks ToolSet and label
+// filters are passed to the database without bypassing the Tool connection ACL.
+func TestRankToolCandidatesToolSetFilterRequiresGrant(t *testing.T) {
+	const verb, selector = "tool:calendar.lookup", "env=production"
+	ctx := t.Context()
+	svc, db, _, _, _, _ := FullMockService(t, gomock.NewController(t))
+	toolSetID := apid.New(apid.PrefixToolSet)
+	connectionID := apid.New(apid.PrefixConnection)
+	token := toolInvocationGrant(verb)
+	token[0].ResourceIds = []string{connectionID.String()}
+	auth := toolInvocationAuth(toolInvocationGrant(verb), token)
+
+	// Both candidates belong to the selected ToolSet and match the selector,
+	// but only one is on a connection permitted by the JWT.
+	allowed := newToolScanCandidate("root.product.owner", connectionID, verb)
+	denied := newToolScanCandidate("root.product.owner", apid.New(apid.PrefixConnection), verb)
+	allowed.ToolSetId, denied.ToolSetId = toolSetID, toolSetID
+	allowed.Labels, denied.Labels = database.Labels{"env": "production"}, database.Labels{"env": "production"}
+	expected := toolScanQueryForTest(selector, verb)
+	expected.ToolSetId = toolSetID
+	db.EXPECT().ListToolCandidates(ctx, expected).Return(database.ToolCandidatePage{Items: []database.ToolCandidate{allowed, denied}}, nil)
+
+	// A Tool invocation grant is enough to discover the matching permitted Tool.
+	query := api.ToolSearchQuery{ToolSetID: toolSetID.String(), LabelSelector: selector}
+	got, err := svc.rankToolCandidates(ctx, auth, query, 2, nil)
+	require.NoError(t, err)
+	require.Len(t, got, 1)
+	require.Equal(t, allowed, got[0].candidate)
 }
 
 // TestRankToolCandidatesResumesAfterRankPosition checks that score ties break
@@ -114,17 +155,18 @@ func TestRankToolCandidatesResumesAfterRankPosition(t *testing.T) {
 
 	// The third match falls after the cursor even though it scores the same as
 	// the preceding result. An empty query simply lists candidates by ID.
-	got, err := svc.rankToolCandidates(ctx, auth, "calendar", "", 2, nil)
+	query := api.ToolSearchQuery{Query: "calendar"}
+	got, err := svc.rankToolCandidates(ctx, auth, query, 2, nil)
 	require.NoError(t, err)
 	require.Len(t, got, 2)
 	require.Equal(t, best.Id, got[0].candidate.Id)
 	require.Equal(t, first.Id, got[1].candidate.Id)
 	require.Equal(t, first.Id, got[1].position.id)
-	next, err := svc.rankToolCandidates(ctx, auth, "calendar", "", 2, &got[1].position)
+	next, err := svc.rankToolCandidates(ctx, auth, query, 2, &got[1].position)
 	require.NoError(t, err)
 	require.Len(t, next, 1)
 	require.Equal(t, second.Id, next[0].candidate.Id)
-	listed, err := svc.rankToolCandidates(ctx, auth, " \t", "", 2, nil)
+	listed, err := svc.rankToolCandidates(ctx, auth, api.ToolSearchQuery{Query: " \t"}, 2, nil)
 	require.NoError(t, err)
 	require.Len(t, listed, 2)
 	require.Equal(t, first.Id, listed[0].candidate.Id)
@@ -152,17 +194,19 @@ func TestRankToolCandidatesValidatesBounds(t *testing.T) {
 		{"over limit", "", api.MaxToolSearchLimit + 2},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			_, err := svc.rankToolCandidates(t.Context(), auth, tc.query, "", tc.limit, nil)
+			_, err := svc.rankToolCandidates(t.Context(), auth, api.ToolSearchQuery{Query: tc.query}, tc.limit, nil)
 			require.ErrorIs(t, err, ErrInvalidArgument)
 		})
 	}
 
 	// A punctuation-only query produces no result without reading candidates.
-	got, err := svc.rankToolCandidates(ctx, auth, "!,?", "", api.MaxToolSearchLimit+1, nil)
+	got, err := svc.rankToolCandidates(ctx, auth, api.ToolSearchQuery{Query: "!,?"}, api.MaxToolSearchLimit+1, nil)
 	require.NoError(t, err)
 	require.Empty(t, got)
-	_, err = svc.rankToolCandidates(ctx, auth, "!,?", "provider in (", 1, nil)
+	_, err = svc.rankToolCandidates(ctx, auth, api.ToolSearchQuery{Query: "!,?", LabelSelector: "provider in ("}, 1, nil)
 	require.Error(t, err)
+	_, err = svc.rankToolCandidates(ctx, auth, api.ToolSearchQuery{Query: "!,?", ToolSetID: apid.New(apid.PrefixTool).String()}, 1, nil)
+	require.ErrorIs(t, err, ErrInvalidArgument)
 }
 
 // TestScoreToolCandidateDropsTruncatedDescriptionWord ensures the description
