@@ -101,3 +101,19 @@ milliseconds; `maxInputBytes`, `maxOutputBytes`, `maxResponseBytes`, and
 counts. Omission inherits runtime policy. Runtime defaults, operator ceilings,
 the shared aggregate content budget, and enforcement remain execution-layer
 responsibilities; these contracts do not make any limit unlimited.
+
+## Search keywords
+
+Standalone Tools and explicit ToolSet templates can add synonyms for search
+through a metadata annotation.
+
+```yaml
+metadata:
+  annotations:
+    agent.authproxy.net/keywords: "appointments meetings scheduling"
+```
+
+Search matches words and word prefixes in the annotation using up to 1024 bytes
+of valid UTF-8 text. Oversized or invalid values contribute no keywords. The
+annotation carries descriptive data and has no effect on Tool permissions or
+execution.

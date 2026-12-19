@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	authcore "github.com/rmorlok/authproxy/internal/apauth/core"
+	"github.com/rmorlok/authproxy/internal/apid"
 	"github.com/rmorlok/authproxy/internal/database"
 	authschema "github.com/rmorlok/authproxy/internal/schema/auth"
 	"github.com/rmorlok/authproxy/internal/util/pagination"
@@ -22,6 +23,7 @@ func (s *service) walkAuthorizedToolCandidates(
 	ctx context.Context,
 	ra *authcore.RequestAuth,
 	labelSelector string,
+	toolSetID apid.ID,
 	visit func(database.ToolCandidate) (pagination.KeepGoing, error),
 ) error {
 	if err := ctx.Err(); err != nil {
@@ -31,19 +33,30 @@ func (s *service) walkAuthorizedToolCandidates(
 		return nil
 	}
 
-	page, err := s.db.ListToolCandidates(ctx, toolCandidateScanQuery(ra, labelSelector))
+	page, err := s.db.ListToolCandidates(
+		ctx,
+		toolCandidateScanQuery(ra, labelSelector, toolSetID),
+	)
 	for err == nil {
 		for _, candidate := range page.Items {
 			if err := ctx.Err(); err != nil {
 				return err
 			}
-			if !allowsAnyToolVerb(ra, candidate.Namespace, candidate.ConnectionId, candidate.Verbs) {
+
+			if !allowsAnyToolVerb(
+				ra,
+				candidate.Namespace,
+				candidate.ConnectionId,
+				candidate.Verbs,
+			) {
 				continue
 			}
+
 			keepGoing, err := visit(candidate)
 			if err != nil {
 				return err
 			}
+
 			if keepGoing == pagination.Stop {
 				return ctx.Err()
 			}
@@ -54,8 +67,10 @@ func (s *service) walkAuthorizedToolCandidates(
 		if page.Cursor == "" {
 			return nil
 		}
+
 		page, err = s.db.ListToolCandidatesFromCursor(ctx, page.Cursor)
 	}
+
 	return err
 }
 
@@ -64,7 +79,11 @@ func (s *service) walkAuthorizedToolCandidates(
 // grants. This preserves the existing actor namespace constraint and templating
 // without intersecting namespace patterns in the scan. The exact check still
 // evaluates both sides and their connection ID restrictions for each alias.
-func toolCandidateScanQuery(ra *authcore.RequestAuth, labelSelector string) database.ToolCandidateQuery {
+func toolCandidateScanQuery(
+	ra *authcore.RequestAuth,
+	labelSelector string,
+	toolSetID apid.ID,
+) database.ToolCandidateQuery {
 	scopeAuth := ra
 	if restrictions := ra.GetPermissions(); len(restrictions) > 0 {
 		actor := *ra.GetActor()
@@ -88,6 +107,7 @@ func toolCandidateScanQuery(ra *authcore.RequestAuth, labelSelector string) data
 
 	query := database.ToolCandidateQuery{
 		LabelSelector: labelSelector,
+		ToolSetId:     toolSetID,
 		Limit:         database.MaxToolCandidateLimit,
 	}
 	namespaces := make(map[string]struct{})
@@ -97,9 +117,11 @@ func toolCandidateScanQuery(ra *authcore.RequestAuth, labelSelector string) data
 		if len(scopes) == 0 {
 			continue
 		}
+
 		for _, scope := range scopes {
 			namespaces[scope] = struct{}{}
 		}
+
 		if verb == authschema.PermissionWildcard {
 			wildcard = true
 		} else {
@@ -113,5 +135,6 @@ func toolCandidateScanQuery(ra *authcore.RequestAuth, labelSelector string) data
 		// means the SQL verb prefilter must be omitted.
 		query.AnyVerbs = nil
 	}
+
 	return query
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"fmt"
+	"strings"
 	"testing"
 
 	sq "github.com/Masterminds/squirrel"
@@ -11,6 +12,7 @@ import (
 	"github.com/rmorlok/authproxy/internal/apid"
 	"github.com/rmorlok/authproxy/internal/encfield"
 	"github.com/rmorlok/authproxy/internal/schema/common"
+	toolschema "github.com/rmorlok/authproxy/internal/schema/resources/tools"
 	"github.com/rmorlok/authproxy/internal/util/pagination"
 	"github.com/stretchr/testify/require"
 )
@@ -294,6 +296,132 @@ func TestToolCandidatesCurrentConnectionMetadata(t *testing.T) {
 	require.Equal(t, tool.Verbs, again.Items[0].Verbs)
 }
 
+// TestToolCandidatesToolSetFilter reads installed ownership independently of
+// labels and preserves the selected owner throughout paginated traversal.
+func TestToolCandidatesToolSetFilter(t *testing.T) {
+	f := explicitInventoryForTest(t, 2)
+	first := &f.request.Tools[0]
+	second := &f.request.Tools[1]
+	// Interleave nonmatching rows with matching ones using fixed numeric IDs.
+	first.Tool.Id = "tol_0000000000000002"
+	second.Tool.Id = "tol_0000000000000004"
+	first.Tool.Annotations[toolschema.SearchKeywordsAnnotation] = "meeting agenda"
+	_, err := f.db.InstallExplicitToolSetInventory(f.ctx, f.request)
+	require.NoError(t, err)
+
+	standalone := &Tool{
+		Id:           "tol_0000000000000001",
+		Namespace:    f.connection.Namespace,
+		ConnectionId: f.connection.Id,
+		Description:  first.Tool.Description,
+		Verbs:        first.Tool.Verbs,
+		Labels:       Labels{"apxy/tls/-/id": f.toolSet.Id.String()},
+	}
+	_, err = f.db.CreateStandaloneTool(f.ctx, standalone, first.EncryptedDefinition, first.DefinitionDigest)
+	require.NoError(t, err)
+
+	// Another ToolSet installed on the same connection owns a distinct Tool.
+	other := toolSetForDatabaseTest(f.toolSet.Namespace, "other-tools")
+	require.NoError(t, f.db.CreateToolSet(f.ctx, other))
+	generation, err := f.db.CreateToolSetGeneration(f.ctx, other.Id, first.EncryptedDefinition)
+	require.NoError(t, err)
+	_, err = f.db.PublishToolSetGeneration(f.ctx, other.Id, generation.Generation, generation.Revision)
+	require.NoError(t, err)
+	binding, err := f.db.CreateToolSetBinding(f.ctx, other.Id, f.connection.Id, other.SelectorRevision)
+	require.NoError(t, err)
+	otherTool := *first
+	otherTool.Tool = copyToolMetadataForTest(&first.Tool)
+	otherTool.Tool.Id = "tol_0000000000000003"
+	otherTool.Tool.BindingId = binding.Id
+	_, err = f.db.InstallExplicitToolSetInventory(f.ctx, ToolSetInventoryInstall{
+		BindingId: binding.Id, ExpectedEpoch: binding.Epoch, ExpectedSelectorRevision: other.SelectorRevision,
+		Generation: generation.Generation, Tools: []PreparedToolSetTool{otherTool},
+	})
+	require.NoError(t, err)
+
+	// Unfiltered metadata carries the actual owner for generated Tools only.
+	query := ToolCandidateQuery{NamespaceMatchers: []string{f.connection.Namespace}, Limit: 10}
+	all, err := f.db.ListToolCandidates(f.ctx, query)
+	require.NoError(t, err)
+	require.Equal(t, []apid.ID{standalone.Id, first.Tool.Id, otherTool.Tool.Id, second.Tool.Id}, toolCandidateIDsForTest(all))
+	require.Equal(t, apid.Nil, all.Items[0].ToolSetId)
+	require.Equal(t, f.toolSet.Id, all.Items[1].ToolSetId)
+	require.Equal(t, other.Id, all.Items[2].ToolSetId)
+	require.Equal(t, f.toolSet.Id, all.Items[3].ToolSetId)
+	require.Equal(t, "meeting agenda", all.Items[1].Keywords)
+	require.Empty(t, all.Items[3].Keywords)
+
+	// The filter intersects other criteria and remains in the opaque cursor.
+	query.ToolSetId, query.Limit = f.toolSet.Id, 1
+	query.LabelSelector, query.AnyVerbs = "apxy/cxn/-/id="+f.connection.Id.String(), []string{"read"}
+	page, err := f.db.ListToolCandidates(f.ctx, query)
+	require.NoError(t, err)
+	require.Equal(t, []apid.ID{first.Tool.Id}, toolCandidateIDsForTest(page))
+	require.NotEmpty(t, page.Cursor)
+	next, err := f.db.ListToolCandidatesFromCursor(f.ctx, page.Cursor)
+	require.NoError(t, err)
+	require.Equal(t, []apid.ID{second.Tool.Id}, toolCandidateIDsForTest(next))
+	require.Empty(t, next.Cursor)
+
+	query.ToolSetId = other.Id
+	page, err = f.db.ListToolCandidates(f.ctx, query)
+	require.NoError(t, err)
+	require.Equal(t, []apid.ID{otherTool.Tool.Id}, toolCandidateIDsForTest(page))
+	require.Empty(t, page.Cursor)
+	query.ToolSetId = apid.New(apid.PrefixToolSet)
+	page, err = f.db.ListToolCandidates(f.ctx, query)
+	require.NoError(t, err)
+	require.Empty(t, page.Items)
+	require.Empty(t, page.Cursor)
+}
+
+// TestToolCandidatesKeywords projects just the named Tool annotation, accepts
+// bounded text on both providers, and ignores unusable values.
+func TestToolCandidatesKeywords(t *testing.T) {
+	ctx, db, tool, definition := standaloneToolForTest(t)
+	key := toolschema.SearchKeywordsAnnotation
+	_, err := db.UpdateConnectionAnnotations(ctx, tool.ConnectionId, map[string]string{key: "parent-only text"})
+	require.NoError(t, err)
+	query := ToolCandidateQuery{NamespaceMatchers: []string{tool.Namespace}, Limit: 10}
+	// Read the same Tool after each annotation replacement. Parent metadata and
+	// unrelated keys deliberately contain distinct text that must not be read.
+	for _, test := range []struct {
+		name        string
+		annotations Annotations
+		want        string
+	}{
+		{"missing", nil, ""},
+		{"similar key", Annotations{"agent.authproxy.net/keyword": "other text", "note": "unrelated"}, ""},
+		{"quoted Unicode", Annotations{key: `résumé "meeting" 日本語`, "note": "unrelated"}, `résumé "meeting" 日本語`},
+		{"exact byte limit", Annotations{key: strings.Repeat("é", toolschema.MaxSearchKeywordsBytes/2)}, strings.Repeat("é", toolschema.MaxSearchKeywordsBytes/2)},
+		{"oversized Unicode", Annotations{key: strings.Repeat("é", toolschema.MaxSearchKeywordsBytes/2+1)}, ""},
+		{"oversized ASCII", Annotations{key: strings.Repeat("x", toolschema.MaxSearchKeywordsBytes+1)}, ""},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			tool.Annotations = test.annotations
+			_, err := db.UpdateStandaloneTool(ctx, tool, tool.ActiveRevision, definition.EncryptedDefinition, definition.DefinitionDigest)
+			require.NoError(t, err)
+			page, err := db.ListToolCandidates(ctx, query)
+			require.NoError(t, err)
+			require.Len(t, page.Items, 1)
+			require.Equal(t, test.want, page.Items[0].Keywords)
+		})
+	}
+
+	// Legacy or corrupted JSON values that aren't annotation strings must not
+	// be coerced into searchable text or make the Tool disappear from the scan.
+	s := db.(*service)
+	for _, value := range []string{`["array keyword"]`, `{"object":"keyword"}`, `17`, `true`, `null`} {
+		_, err := s.sq.Update(ToolsTable).Set("annotations", fmt.Sprintf(`{"%s":%s}`, key, value)).
+			Where(sq.Eq{"id": tool.Id}).RunWith(s.db).ExecContext(ctx)
+		require.NoError(t, err)
+		page, err := db.ListToolCandidates(ctx, query)
+		require.NoError(t, err)
+		require.Len(t, page.Items, 1)
+		require.Empty(t, page.Items[0].Keywords, value)
+	}
+}
+
 // TestToolCandidatesValidation validates inputs even when an empty namespace or
 // alias scope would otherwise short-circuit the query, and honors cancellation.
 func TestToolCandidatesValidation(t *testing.T) {
@@ -307,6 +435,7 @@ func TestToolCandidatesValidation(t *testing.T) {
 		{"large limit", func(q *ToolCandidateQuery) { q.Limit = MaxToolCandidateLimit + 1 }},
 		{"matcher", func(q *ToolCandidateQuery) { q.NamespaceMatchers = []string{"root.**", "invalid**"} }},
 		{"selector", func(q *ToolCandidateQuery) { q.LabelSelector = "key in (" }},
+		{"toolset id", func(q *ToolCandidateQuery) { q.ToolSetId = apid.New(apid.PrefixConnection) }},
 		{"blank verb", func(q *ToolCandidateQuery) { q.AnyVerbs = []string{"read", " \t"} }},
 		{"padded verb", func(q *ToolCandidateQuery) { q.AnyVerbs = []string{"read "} }},
 	} {
@@ -376,6 +505,7 @@ func TestToolCandidatesCursorErrors(t *testing.T) {
 		{"large limit", func(c *toolCandidateCursor) { c.Limit = MaxToolCandidateLimit + 1 }},
 		{"matcher", func(c *toolCandidateCursor) { c.NamespaceMatchers = []string{"invalid**"} }},
 		{"selector", func(c *toolCandidateCursor) { c.LabelSelector = "key in (" }},
+		{"toolset id", func(c *toolCandidateCursor) { c.ToolSetId = base.ConnectionId }},
 		{"blank verb", func(c *toolCandidateCursor) { c.AnyVerbs = []string{" "} }},
 	} {
 		t.Run(test.name, func(t *testing.T) {

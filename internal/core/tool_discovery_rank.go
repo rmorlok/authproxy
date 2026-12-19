@@ -45,30 +45,33 @@ type rankedToolCandidate struct {
 func (s *service) rankToolCandidates(
 	ctx context.Context,
 	ra *authcore.RequestAuth,
-	query, labelSelector string,
+	query api.ToolSearchQuery,
 	limit int,
 	after *toolSearchPosition,
 ) ([]rankedToolCandidate, error) {
 	if limit < 1 || limit > api.MaxToolSearchLimit+1 {
 		return nil, fmt.Errorf("%w: tool candidate rank limit must be between 1 and %d", ErrInvalidArgument, api.MaxToolSearchLimit+1)
 	}
+	if err := query.Validate(); err != nil {
+		return nil, fmt.Errorf("%w: %s", ErrInvalidArgument, err)
+	}
 
-	terms, err := toolSearchTerms(query)
+	terms, err := toolSearchTerms(query.Query)
 	if err != nil {
 		return nil, err
 	}
 
-	if len(terms) == 0 && strings.TrimSpace(query) != "" {
+	if len(terms) == 0 && strings.TrimSpace(query.Query) != "" {
 		// A punctuation-only query has no matches. Still validate the selector
 		// so malformed filters fail the same way as they would during the scan.
-		if _, err := database.ParseLabelSelector(labelSelector); err != nil {
+		if _, err := database.ParseLabelSelector(query.LabelSelector); err != nil {
 			return nil, err
 		}
 		return []rankedToolCandidate{}, ctx.Err()
 	}
 
 	best := make([]rankedToolCandidate, 0, limit)
-	err = s.walkAuthorizedToolCandidates(ctx, ra, labelSelector, func(candidate database.ToolCandidate) (pagination.KeepGoing, error) {
+	err = s.walkAuthorizedToolCandidates(ctx, ra, query.LabelSelector, apid.ID(query.ToolSetID), func(candidate database.ToolCandidate) (pagination.KeepGoing, error) {
 		score, matches := scoreToolCandidate(candidate, terms)
 		if !matches {
 			return pagination.Continue, nil
@@ -149,7 +152,7 @@ func scoreToolCandidate(candidate database.ToolCandidate, terms []string) (int, 
 
 	// A complete word adds one point, so each field's prefix still outranks
 	// a complete word in a lower-priority field.
-	scoreToolSearchField(terms, termScores, string(candidate.Name), 5)
+	scoreToolSearchField(terms, termScores, string(candidate.Name), 7)
 
 	description := candidate.Description
 	if len(description) > maxToolSearchDescriptionBytes {
@@ -162,7 +165,8 @@ func scoreToolCandidate(candidate database.ToolCandidate, terms []string) (int, 
 		)
 	}
 
-	scoreToolSearchField(terms, termScores, description, 3)
+	scoreToolSearchField(terms, termScores, description, 5)
+	scoreToolSearchField(terms, termScores, candidate.Keywords, 3)
 	for key, value := range candidate.Labels {
 		if strings.HasPrefix(key, meta.SystemLabelPrefix) {
 			continue
