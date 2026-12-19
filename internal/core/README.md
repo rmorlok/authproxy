@@ -155,5 +155,13 @@ find the calendar Tool using those words.
 
 The ranker inspects up to 4 KiB of each description and accepts up to 512 bytes and
 16 distinct words per query. It keeps a bounded batch and uses Tool ID as the
-tie breaker. An empty query lists by Tool ID. Readiness and descriptor checks
-still apply before a public result page is filled.
+tie breaker. An empty query lists by Tool ID.
+
+The internal descriptor search retains up to the requested page limit plus one
+lookahead result. It ranks the authorized metadata first and projects a
+descriptor only when the candidate could enter that batch. Each projection
+reauthorizes the captured revision and verifies its name, binding, labels,
+description, and keywords against the candidate. If a Tool changes during the
+scan, a later search can include its new metadata. Ready Tools fill the batch by
+default. `includeUnavailable` also allows descriptors with other readiness
+states, while probe health remains a separate observation.

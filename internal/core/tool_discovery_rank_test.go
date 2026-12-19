@@ -11,6 +11,15 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+// projectRankedToolForTest converts candidate metadata into a usage descriptor
+// without testing the database hydration or readiness policies.
+func projectRankedToolForTest(candidate database.ToolCandidate) (*api.ToolDescriptor, error) {
+	return &api.ToolDescriptor{
+		ToolID: candidate.Id.String(), Revision: candidate.ActiveRevision,
+		Name: string(candidate.Name), Description: candidate.Description,
+	}, nil
+}
+
 // TestRankToolCandidatesChecksAllAuthorizedBatches verifies early lower-ranked
 // hits and denied exact matches cannot crowd out better matches on later pages.
 func TestRankToolCandidatesChecksAllAuthorizedBatches(t *testing.T) {
@@ -39,10 +48,10 @@ func TestRankToolCandidatesChecksAllAuthorizedBatches(t *testing.T) {
 	)
 
 	// Only the strongest authorized match occupies the one retained slot.
-	got, err := svc.rankToolCandidates(ctx, auth, api.ToolSearchQuery{Query: "calendar", LabelSelector: selector}, 1, nil)
+	got, err := svc.rankToolCandidates(ctx, auth, api.ToolSearchQuery{Query: "calendar", LabelSelector: selector}, 1, nil, projectRankedToolForTest)
 	require.NoError(t, err)
 	require.Len(t, got, 1)
-	require.Equal(t, later, got[0].candidate)
+	require.Equal(t, later.Id.String(), got[0].descriptor.ToolID)
 }
 
 // TestRankToolCandidatesMatchesSearchFields checks term normalization, field
@@ -92,15 +101,15 @@ func TestRankToolCandidatesMatchesSearchFields(t *testing.T) {
 	// Case and punctuation are normalized. Whole words score above prefixes in
 	// the same field, and matches beyond the description budget are ignored.
 	query := api.ToolSearchQuery{Query: " DAILY, CAFÉ/reports daILy! "}
-	got, err := svc.rankToolCandidates(ctx, auth, query, 9, nil)
+	got, err := svc.rankToolCandidates(ctx, auth, query, 9, nil, projectRankedToolForTest)
 	require.NoError(t, err)
 	require.Len(t, got, 6)
-	require.Equal(t, exact.Id, got[0].candidate.Id)
-	require.Equal(t, prefix.Id, got[1].candidate.Id)
-	require.Equal(t, description.Id, got[2].candidate.Id)
-	require.Equal(t, keywords.Id, got[3].candidate.Id)
-	require.Equal(t, keywordPrefix.Id, got[4].candidate.Id)
-	require.Equal(t, labels.Id, got[5].candidate.Id)
+	require.Equal(t, exact.Id.String(), got[0].descriptor.ToolID)
+	require.Equal(t, prefix.Id.String(), got[1].descriptor.ToolID)
+	require.Equal(t, description.Id.String(), got[2].descriptor.ToolID)
+	require.Equal(t, keywords.Id.String(), got[3].descriptor.ToolID)
+	require.Equal(t, keywordPrefix.Id.String(), got[4].descriptor.ToolID)
+	require.Equal(t, labels.Id.String(), got[5].descriptor.ToolID)
 }
 
 // TestRankToolCandidatesToolSetFilterRequiresGrant checks ToolSet and label
@@ -127,10 +136,10 @@ func TestRankToolCandidatesToolSetFilterRequiresGrant(t *testing.T) {
 
 	// A Tool invocation grant is enough to discover the matching permitted Tool.
 	query := api.ToolSearchQuery{ToolSetID: toolSetID.String(), LabelSelector: selector}
-	got, err := svc.rankToolCandidates(ctx, auth, query, 2, nil)
+	got, err := svc.rankToolCandidates(ctx, auth, query, 2, nil, projectRankedToolForTest)
 	require.NoError(t, err)
 	require.Len(t, got, 1)
-	require.Equal(t, allowed, got[0].candidate)
+	require.Equal(t, allowed.Id.String(), got[0].descriptor.ToolID)
 }
 
 // TestRankToolCandidatesResumesAfterRankPosition checks that score ties break
@@ -156,21 +165,21 @@ func TestRankToolCandidatesResumesAfterRankPosition(t *testing.T) {
 	// The third match falls after the cursor even though it scores the same as
 	// the preceding result. An empty query simply lists candidates by ID.
 	query := api.ToolSearchQuery{Query: "calendar"}
-	got, err := svc.rankToolCandidates(ctx, auth, query, 2, nil)
+	got, err := svc.rankToolCandidates(ctx, auth, query, 2, nil, projectRankedToolForTest)
 	require.NoError(t, err)
 	require.Len(t, got, 2)
-	require.Equal(t, best.Id, got[0].candidate.Id)
-	require.Equal(t, first.Id, got[1].candidate.Id)
+	require.Equal(t, best.Id.String(), got[0].descriptor.ToolID)
+	require.Equal(t, first.Id.String(), got[1].descriptor.ToolID)
 	require.Equal(t, first.Id, got[1].position.id)
-	next, err := svc.rankToolCandidates(ctx, auth, query, 2, &got[1].position)
+	next, err := svc.rankToolCandidates(ctx, auth, query, 2, &got[1].position, projectRankedToolForTest)
 	require.NoError(t, err)
 	require.Len(t, next, 1)
-	require.Equal(t, second.Id, next[0].candidate.Id)
-	listed, err := svc.rankToolCandidates(ctx, auth, api.ToolSearchQuery{Query: " \t"}, 2, nil)
+	require.Equal(t, second.Id.String(), next[0].descriptor.ToolID)
+	listed, err := svc.rankToolCandidates(ctx, auth, api.ToolSearchQuery{Query: " \t"}, 2, nil, projectRankedToolForTest)
 	require.NoError(t, err)
 	require.Len(t, listed, 2)
-	require.Equal(t, first.Id, listed[0].candidate.Id)
-	require.Equal(t, second.Id, listed[1].candidate.Id)
+	require.Equal(t, first.Id.String(), listed[0].descriptor.ToolID)
+	require.Equal(t, second.Id.String(), listed[1].descriptor.ToolID)
 }
 
 // TestRankToolCandidatesValidatesBounds checks that invalid queries fail before
@@ -194,18 +203,18 @@ func TestRankToolCandidatesValidatesBounds(t *testing.T) {
 		{"over limit", "", api.MaxToolSearchLimit + 2},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			_, err := svc.rankToolCandidates(t.Context(), auth, api.ToolSearchQuery{Query: tc.query}, tc.limit, nil)
+			_, err := svc.rankToolCandidates(t.Context(), auth, api.ToolSearchQuery{Query: tc.query}, tc.limit, nil, projectRankedToolForTest)
 			require.ErrorIs(t, err, ErrInvalidArgument)
 		})
 	}
 
 	// A punctuation-only query produces no result without reading candidates.
-	got, err := svc.rankToolCandidates(ctx, auth, api.ToolSearchQuery{Query: "!,?"}, api.MaxToolSearchLimit+1, nil)
+	got, err := svc.rankToolCandidates(ctx, auth, api.ToolSearchQuery{Query: "!,?"}, api.MaxToolSearchLimit+1, nil, projectRankedToolForTest)
 	require.NoError(t, err)
 	require.Empty(t, got)
-	_, err = svc.rankToolCandidates(ctx, auth, api.ToolSearchQuery{Query: "!,?", LabelSelector: "provider in ("}, 1, nil)
+	_, err = svc.rankToolCandidates(ctx, auth, api.ToolSearchQuery{Query: "!,?", LabelSelector: "provider in ("}, 1, nil, projectRankedToolForTest)
 	require.Error(t, err)
-	_, err = svc.rankToolCandidates(ctx, auth, api.ToolSearchQuery{Query: "!,?", ToolSetID: apid.New(apid.PrefixTool).String()}, 1, nil)
+	_, err = svc.rankToolCandidates(ctx, auth, api.ToolSearchQuery{Query: "!,?", ToolSetID: apid.New(apid.PrefixTool).String()}, 1, nil, projectRankedToolForTest)
 	require.ErrorIs(t, err, ErrInvalidArgument)
 }
 
