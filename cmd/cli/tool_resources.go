@@ -12,6 +12,7 @@ import (
 	"github.com/rmorlok/authproxy/internal/apid"
 	"github.com/rmorlok/authproxy/internal/apserde"
 	"github.com/rmorlok/authproxy/internal/cli/apply"
+	clioutput "github.com/rmorlok/authproxy/internal/cli/output"
 	"github.com/rmorlok/authproxy/internal/schema/common"
 	"github.com/rmorlok/authproxy/internal/schema/resources/meta"
 	"github.com/rmorlok/authproxy/internal/schema/resources/namespace"
@@ -244,7 +245,7 @@ func toolResourceFlags(cmd *cobra.Command, defaultOutput string) *toolResourceOp
 
 // prepare validates the output expression before resolving credentials and
 // constructing the authenticated management client.
-func (r *toolResourceOptions) prepare() (*apply.Client, applyPrinter, error) {
+func (r *toolResourceOptions) prepare() (*apply.Client, clioutput.Projection, error) {
 	if r.timeout < 0 {
 		return nil, nil, fmt.Errorf("--request-timeout cannot be negative")
 	}
@@ -262,7 +263,7 @@ func (r *toolResourceOptions) prepare() (*apply.Client, applyPrinter, error) {
 // leave a partial result on stdout.
 func (r *toolResourceOptions) write(
 	cmd *cobra.Command,
-	printer applyPrinter,
+	printer clioutput.Projection,
 	resources []*apply.LiveResource,
 	single bool,
 ) error {
@@ -285,7 +286,7 @@ func (r *toolResourceOptions) write(
 
 // writeValues sanitizes and formats resources or action acknowledgments. A
 // single result is rendered as one object for JSON, YAML, and expressions.
-func (r *toolResourceOptions) writeValues(cmd *cobra.Command, printer applyPrinter, values []any, single bool) error {
+func (r *toolResourceOptions) writeValues(cmd *cobra.Command, printer clioutput.Projection, values []any, single bool) error {
 	w := cmd.OutOrStdout()
 	objects := make([]any, 0, len(values))
 	sanitize := apserde.SanitizeJSONForAPI
