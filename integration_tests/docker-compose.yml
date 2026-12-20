@@ -34,7 +34,8 @@ services:
       retries: 10
 
   clickhouse:
-    image: clickhouse/clickhouse-server:latest
+    # The health check needs /bin/sh and wget, which the default image omits since 26.12.
+    image: clickhouse/clickhouse-server:26.12.2.9-ubuntu@sha256:0a8fd3f2c183032a847fd01d7aacc05c1db3855373428d91add44d2d6d722483
     ports:
       - "8124:8123"
     environment:

@@ -140,7 +140,6 @@ type DB interface {
 	CreateToolSet(ctx context.Context, toolSet *ToolSet) error
 	GetToolSet(ctx context.Context, id apid.ID) (*ToolSet, error)
 	GetToolSetByName(ctx context.Context, namespace string, name scommon.ResourceName) (*ToolSet, error)
-	UpdateToolSetConnectionSelector(ctx context.Context, id apid.ID, expectedRevision uint64, selector toolsetschema.ConnectionSelector) (*ToolSet, error)
 	DeleteToolSet(ctx context.Context, id apid.ID) error
 
 	// UpdateToolSetMetadata replaces the logical name, user labels, and

@@ -360,7 +360,11 @@ func TestReplaceExplicitToolSetInventoryFences(t *testing.T) {
 		{"expected generation", func(_ *testing.T, _ *toolSetInventoryFixture, expected *uint64) { *expected = 2 }, ErrToolSetBindingGenerationConflict},
 		{"epoch", func(_ *testing.T, f *toolSetInventoryFixture, _ *uint64) { f.request.ExpectedEpoch-- }, ErrToolSetBindingEpochConflict},
 		{"selector", func(t *testing.T, f *toolSetInventoryFixture, _ *uint64) {
-			_, err := f.db.UpdateToolSetConnectionSelector(f.ctx, f.toolSet.Id, 1, f.toolSet.ConnectionSelector)
+			// Advance the revision without changing membership so the replacement is stale.
+			_, err := f.db.WriteToolSetRelease(f.ctx, f.toolSet.Id, ToolSetReleaseWrite{
+				Selector:                 &f.toolSet.ConnectionSelector,
+				ExpectedSelectorRevision: f.toolSet.SelectorRevision,
+			})
 			require.NoError(t, err)
 		}, ErrToolSetSelectorRevisionConflict},
 		{"membership", func(t *testing.T, f *toolSetInventoryFixture, _ *uint64) {

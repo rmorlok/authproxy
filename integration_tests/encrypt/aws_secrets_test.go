@@ -23,6 +23,8 @@ import (
 
 const awsSecretsTestEnv = "AUTH_PROXY_AWS_SECRETS_TEST"
 
+// TestAwsSecretsManagerKeySyncAndReencrypt checks that rotating the wrapping
+// secret preserves the data encryption key and the actor's ciphertext.
 func TestAwsSecretsManagerKeySyncAndReencrypt(t *testing.T) {
 	if os.Getenv(awsSecretsTestEnv) != "1" {
 		t.Skipf("%s is not set to 1", awsSecretsTestEnv)
@@ -107,27 +109,45 @@ func TestAwsSecretsManagerKeySyncAndReencrypt(t *testing.T) {
 		EncryptedKey: &encrypted,
 	}))
 
+	// Rotate once and use the version assigned by Secrets Manager as the target.
 	keyV2 := randomBytes(t, 32)
-	_, err = sm.PutSecretValue(ctx, &secretsmanager.PutSecretValueInput{
+	putOut, err := sm.PutSecretValue(ctx, &secretsmanager.PutSecretValueInput{
 		SecretId:     aws.String(secretID),
 		SecretBinary: keyV2,
 	})
 	require.NoError(t, err)
+	wantVersion := aws.ToString(putOut.VersionId)
+	require.NotEmpty(t, wantVersion)
+	require.NotEqual(t, currentV1.ProviderVersion, wantVersion)
 
-	require.NoError(t, encrypt.SyncKeysToDatabase(ctx, env.Cfg, env.Db, env.Logger, nil))
+	// AWSCURRENT can still point at the previous version just after the write.
+	// Retry only that stale read. A different DEK or unexpected version is a failure.
+	syncCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	for {
+		require.NoError(t, encrypt.SyncKeysToDatabase(syncCtx, env.Cfg, env.Db, env.Logger, nil))
+		current, err := env.Db.GetCurrentDataEncryptionKeyForKey(syncCtx, ekID)
+		require.NoError(t, err)
+		require.Equal(t, currentV1.Id, current.Id)
+		if current.ProviderVersion != currentV1.ProviderVersion {
+			require.Equal(t, wantVersion, current.ProviderVersion)
+			break
+		}
+		select {
+		case <-syncCtx.Done():
+			t.Fatalf("key sync still sees secret version %q, want %q", current.ProviderVersion, wantVersion)
+		case <-time.After(500 * time.Millisecond):
+		}
+	}
+
+	// Reload the rotated key and verify re-encryption leaves the actor readable.
 	require.NoError(t, env.DM.GetEncryptService().SyncKeysFromDbToMemory(ctx))
-
-	currentV2, err := env.Db.GetCurrentDataEncryptionKeyForKey(ctx, ekID)
-	require.NoError(t, err)
-	require.Equal(t, currentV1.Id, currentV2.Id)
-	require.NotEqual(t, currentV1.ProviderVersion, currentV2.ProviderVersion)
-
 	require.NoError(t, runReencryptAll(ctx, env))
 
 	updated, err := env.Db.GetActor(ctx, actorID)
 	require.NoError(t, err)
 	require.NotNil(t, updated.EncryptedKey)
-	require.Equal(t, currentV2.Id, updated.EncryptedKey.ID)
+	require.Equal(t, currentV1.Id, updated.EncryptedKey.ID)
 	require.Equal(t, encrypted.Data, updated.EncryptedKey.Data)
 
 	decrypted, err := env.DM.GetEncryptService().DecryptString(ctx, *updated.EncryptedKey)

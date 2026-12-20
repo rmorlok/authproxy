@@ -504,8 +504,8 @@ func TestToolSetChangesReachSubscriber(t *testing.T) {
 	require.Empty(t, r.enqueuedOfType(taskTypeReconcileToolSet))
 }
 
-// TestUpdateToolSetCombinedPatchReconcile covers one patch changing the selector
-// and publishing a generation, which commit as separate writes.
+// TestUpdateToolSetCombinedPatchReconcile verifies that a selector change and
+// publication commit together, so reconciliation sees the new primary immediately.
 func TestUpdateToolSetCombinedPatchReconcile(t *testing.T) {
 	calendar := map[string]string{"provider": "calendar"}
 	crm := map[string]string{"provider": "crm"}
@@ -521,7 +521,7 @@ func TestUpdateToolSetCombinedPatchReconcile(t *testing.T) {
 		return patch
 	}
 
-	t.Run("a pass after any commit installs the new primary", func(t *testing.T) {
+	t.Run("a pass at release commit installs the new primary", func(t *testing.T) {
 		r := newToolSetReconcileTest(t)
 		id := r.toolSet(t, "calendar-tools", toolsetschema.ToolSetReleaseStatePrimary, toolTemplate("list"))
 		r.deliverToolSetChanges(t)
@@ -530,15 +530,14 @@ func TestUpdateToolSetCombinedPatchReconcile(t *testing.T) {
 		connection := r.connection(t, "root.team_a", "crm", database.ConnectionStateConfigured, crm)
 		r.deliverToolSetChanges(t)
 
-		// Deliver every change as soon as its write commits, as the fastest
-		// possible relay and worker would.
+		// Run the relay immediately after each commit to expose any partial release.
 		delivering := &deliverOnCommitDB{DB: r.db, deliver: func() { r.deliverToolSetChanges(t) }}
 		r.service.db = delivering
 		updated, err := r.service.UpdateToolSet(r.ctx, id, combinedPatch())
 		r.service.db = r.db
 		require.NoError(t, err)
 		require.Equal(t, uint64(2), updated.GetGeneration())
-		require.Positive(t, delivering.deliveries)
+		require.Equal(t, 1, delivering.deliveries)
 
 		// The response shows the selector the patch wrote.
 		require.Equal(t, crm, updated.GetResource().Spec.ConnectionSelector.MatchLabels)
@@ -565,8 +564,8 @@ func TestUpdateToolSetCombinedPatchReconcile(t *testing.T) {
 		r.service.db = r.db
 		require.ErrorIs(t, err, ErrToolSetConflict)
 
-		// Nothing in the release committed: generation 1 is still primary and
-		// no draft was created.
+		// The whole release rolled back. Generation 1 remains primary and no
+		// draft was created.
 		primary, err := r.db.GetToolSetGenerationByState(r.ctx, id, toolsetschema.ToolSetReleaseStatePrimary)
 		require.NoError(t, err)
 		require.Equal(t, uint64(1), primary.Generation)
@@ -583,8 +582,8 @@ func TestUpdateToolSetCombinedPatchReconcile(t *testing.T) {
 	})
 }
 
-// deliverOnCommitDB runs deliver after each ToolSet write commits, so a test can
-// see what a membership pass would do between the writes of one request.
+// deliverOnCommitDB runs a membership pass after each ToolSet write commits
+// so the test can detect any intermediate state visible to a fast relay.
 type deliverOnCommitDB struct {
 	database.DB
 	deliver    func()
@@ -608,18 +607,6 @@ func (d *deliverOnCommitDB) UpdateToolSetMetadata(
 	annotations map[string]string,
 ) (*database.ToolSet, error) {
 	logical, err := d.DB.UpdateToolSetMetadata(ctx, id, name, labels, annotations)
-	d.afterCommit(err)
-	return logical, err
-}
-
-// UpdateToolSetConnectionSelector commits through the real database, then delivers.
-func (d *deliverOnCommitDB) UpdateToolSetConnectionSelector(
-	ctx context.Context,
-	id apid.ID,
-	expectedRevision uint64,
-	selector toolsetschema.ConnectionSelector,
-) (*database.ToolSet, error) {
-	logical, err := d.DB.UpdateToolSetConnectionSelector(ctx, id, expectedRevision, selector)
 	d.afterCommit(err)
 	return logical, err
 }
@@ -686,7 +673,11 @@ func (d *competingSelectorDB) WriteToolSetRelease(
 ) (*database.ToolSetReleaseResult, error) {
 	logical, err := d.DB.GetToolSet(ctx, id)
 	require.NoError(d.t, err)
-	_, err = d.DB.UpdateToolSetConnectionSelector(ctx, id, logical.SelectorRevision, logical.ConnectionSelector)
+	// Reapply the current policy to advance its revision without changing membership.
+	_, err = d.DB.WriteToolSetRelease(ctx, id, database.ToolSetReleaseWrite{
+		Selector:                 &logical.ConnectionSelector,
+		ExpectedSelectorRevision: logical.SelectorRevision,
+	})
 	require.NoError(d.t, err)
 	return d.DB.WriteToolSetRelease(ctx, id, w)
 }
