@@ -529,11 +529,10 @@ func TestKey(t *testing.T) {
 		}
 		require.NoError(t, db.CreateKey(ctx, ek))
 
-		var dekIDs []apid.ID
+		// Store historical and current DEKs for the key being deleted.
 		for i := int64(1); i <= 3; i++ {
 			dek := validTestDataEncryptionKey(ek.Id, fmt.Sprintf("v%d", i), i == 3)
 			require.NoError(t, db.CreateDataEncryptionKey(ctx, dek))
-			dekIDs = append(dekIDs, dek.Id)
 		}
 
 		otherEk := &Key{
@@ -550,6 +549,7 @@ func TestKey(t *testing.T) {
 		require.NoError(t, err)
 		require.Len(t, deks, 3)
 
+		// Deleting the parent removes it and its DEK history from live lookups.
 		err = db.DeleteKey(ctx, ek.Id)
 		require.NoError(t, err)
 
@@ -560,11 +560,7 @@ func TestKey(t *testing.T) {
 		require.NoError(t, err)
 		require.Empty(t, deks)
 
-		for _, dekID := range dekIDs {
-			_, err = db.GetDataEncryptionKey(ctx, dekID)
-			require.ErrorIs(t, err, ErrNotFound)
-		}
-
+		// The other key retains its own DEK.
 		otherDEKs, err := db.ListDataEncryptionKeysForKey(ctx, otherEk.Id)
 		require.NoError(t, err)
 		require.Len(t, otherDEKs, 1)
@@ -651,11 +647,14 @@ func TestDeleteUnusedKey(t *testing.T) {
 		db, _, key := setup(t)
 		dekID := createDependencyDEK(t, ctx, db, key.Id)
 
+		// A live DEK blocks deletion and remains available with its parent.
 		require.ErrorIs(t, db.DeleteUnusedKey(ctx, key.Id), ErrProtected)
 		_, err := db.GetKey(ctx, key.Id)
 		require.NoError(t, err)
-		_, err = db.GetDataEncryptionKey(ctx, dekID)
+		deks, err := db.ListDataEncryptionKeysForKey(ctx, key.Id)
 		require.NoError(t, err)
+		require.Len(t, deks, 1)
+		require.Equal(t, dekID, deks[0].Id)
 	})
 
 	t.Run("protects a key referenced by a deleted data encryption key", func(t *testing.T) {

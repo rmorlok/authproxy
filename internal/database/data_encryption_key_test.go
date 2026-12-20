@@ -35,13 +35,17 @@ func TestDataEncryptionKey(t *testing.T) {
 			IsCurrent: true,
 		}
 
+		// Create a current DEK and verify its generated ID and timestamps.
 		require.NoError(t, db.CreateDataEncryptionKey(ctx, dek))
 		require.True(t, dek.Id.HasPrefix(apid.PrefixDataEncryptionKey))
 		require.True(t, now.Equal(dek.CreatedAt))
 		require.True(t, now.Equal(dek.UpdatedAt))
 
-		got, err := db.GetDataEncryptionKey(ctx, dek.Id)
+		// Read the stored DEK back through its parent key and verify its fields.
+		listed, err := db.ListDataEncryptionKeysForKey(ctx, ekID)
 		require.NoError(t, err)
+		require.Len(t, listed, 1)
+		got := listed[0]
 		require.Equal(t, dek.Id, got.Id)
 		require.Equal(t, ekID, got.KeyId)
 		require.Equal(t, "mock_kms", got.Provider)
@@ -53,11 +57,7 @@ func TestDataEncryptionKey(t *testing.T) {
 		require.Equal(t, "wrapped", got.ProtectedData.WrappedData)
 		require.Equal(t, "v", got.ProtectedData.Metadata["k"])
 
-		listed, err := db.ListDataEncryptionKeysForKey(ctx, ekID)
-		require.NoError(t, err)
-		require.Len(t, listed, 1)
-		require.Equal(t, dek.Id, listed[0].Id)
-
+		// The current lookup should resolve to the same DEK.
 		current, err := db.GetCurrentDataEncryptionKeyForKey(ctx, ekID)
 		require.NoError(t, err)
 		require.Equal(t, dek.Id, current.Id)
@@ -95,83 +95,44 @@ func TestDataEncryptionKey(t *testing.T) {
 		ctx := apctx.NewBuilderBackground().Build()
 		ekID := apid.New(apid.PrefixKey)
 
+		// Give two parent keys their own current DEKs before rotating the first.
 		first := validTestDataEncryptionKey(ekID, "v1", true)
 		require.NoError(t, db.CreateDataEncryptionKey(ctx, first))
+		otherKeyID := apid.New(apid.PrefixKey)
+		other := validTestDataEncryptionKey(otherKeyID, "v1", true)
+		require.NoError(t, db.CreateDataEncryptionKey(ctx, other))
 
 		second := validTestDataEncryptionKey(ekID, "v2", true)
 		require.NoError(t, db.CreateDataEncryptionKey(ctx, second))
 
-		gotFirst, err := db.GetDataEncryptionKey(ctx, first.Id)
+		// Rotation retains the first DEK so older fields can still use it.
+		listed, err := db.ListDataEncryptionKeysForKey(ctx, ekID)
 		require.NoError(t, err)
-		require.False(t, gotFirst.IsCurrent)
+		require.Len(t, listed, 2)
+		isCurrentByID := make(map[apid.ID]bool, len(listed))
+		for _, dek := range listed {
+			isCurrentByID[dek.Id] = dek.IsCurrent
+		}
+		require.Equal(t, map[apid.ID]bool{first.Id: false, second.Id: true}, isCurrentByID)
 
-		gotSecond, err := db.GetDataEncryptionKey(ctx, second.Id)
-		require.NoError(t, err)
-		require.True(t, gotSecond.IsCurrent)
-
+		// Current lookups resolve the replacement and the unaffected parent key.
 		current, err := db.GetCurrentDataEncryptionKeyForKey(ctx, ekID)
 		require.NoError(t, err)
 		require.Equal(t, second.Id, current.Id)
-	})
-
-	t.Run("current flag updates", func(t *testing.T) {
-		_, db := MustApplyBlankTestDbConfig(t, nil)
-		now := time.Date(1985, time.October, 26, 1, 20, 0, 0, time.UTC)
-		fakeClock := clock.NewFakeClock(now)
-		ctx := apctx.NewBuilderBackground().WithClock(fakeClock).Build()
-
-		ekID := apid.New(apid.PrefixKey)
-		otherKeyID := apid.New(apid.PrefixKey)
-
-		first := validTestDataEncryptionKey(ekID, "v1", true)
-		require.NoError(t, db.CreateDataEncryptionKey(ctx, first))
-
-		second := validTestDataEncryptionKey(ekID, "v2", false)
-		require.NoError(t, db.CreateDataEncryptionKey(ctx, second))
-
-		other := validTestDataEncryptionKey(otherKeyID, "v1", true)
-		require.NoError(t, db.CreateDataEncryptionKey(ctx, other))
-
-		current, err := db.GetCurrentDataEncryptionKeyForKey(ctx, ekID)
-		require.NoError(t, err)
-		require.Equal(t, first.Id, current.Id)
-
-		fakeClock.Step(time.Hour)
-		require.NoError(t, db.SetDataEncryptionKeyCurrentFlag(ctx, second.Id, true))
-
-		gotFirst, err := db.GetDataEncryptionKey(ctx, first.Id)
-		require.NoError(t, err)
-		require.False(t, gotFirst.IsCurrent)
-
-		gotSecond, err := db.GetDataEncryptionKey(ctx, second.Id)
-		require.NoError(t, err)
-		require.True(t, gotSecond.IsCurrent)
-		require.True(t, now.Add(time.Hour).Equal(gotSecond.UpdatedAt))
-
-		current, err = db.GetCurrentDataEncryptionKeyForKey(ctx, ekID)
-		require.NoError(t, err)
-		require.Equal(t, second.Id, current.Id)
-
 		otherCurrent, err := db.GetCurrentDataEncryptionKeyForKey(ctx, otherKeyID)
 		require.NoError(t, err)
 		require.Equal(t, other.Id, otherCurrent.Id)
-
-		fakeClock.Step(time.Hour)
-		require.NoError(t, db.ClearCurrentDataEncryptionKeyFlagForKey(ctx, ekID))
-
-		_, err = db.GetCurrentDataEncryptionKeyForKey(ctx, ekID)
-		require.ErrorIs(t, err, ErrNotFound)
-
-		otherCurrent, err = db.GetCurrentDataEncryptionKeyForKey(ctx, otherKeyID)
-		require.NoError(t, err)
-		require.Equal(t, other.Id, otherCurrent.Id)
 	})
 
-	t.Run("current flag update missing id", func(t *testing.T) {
+	t.Run("no current dek among historical deks", func(t *testing.T) {
 		_, db := MustApplyBlankTestDbConfig(t, nil)
 		ctx := apctx.NewBuilderBackground().Build()
+		ekID := apid.New(apid.PrefixKey)
 
-		err := db.SetDataEncryptionKeyCurrentFlag(ctx, apid.New(apid.PrefixDataEncryptionKey), true)
+		// A retained non-current DEK is ineligible for current lookup.
+		historical := validTestDataEncryptionKey(ekID, "v1", false)
+		require.NoError(t, db.CreateDataEncryptionKey(ctx, historical))
+		_, err := db.GetCurrentDataEncryptionKeyForKey(ctx, ekID)
 		require.ErrorIs(t, err, ErrNotFound)
 	})
 

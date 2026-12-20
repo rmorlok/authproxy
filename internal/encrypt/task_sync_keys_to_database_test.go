@@ -71,6 +71,29 @@ func createDataEncryptionKeyForTest(
 	return dek, append([]byte(nil), generated.Data...)
 }
 
+// requireDataEncryptionKeyForTest returns the live DEK with the given ID under
+// its parent key, regardless of which DEK is currently selected for writes.
+func requireDataEncryptionKeyForTest(
+	t *testing.T,
+	ctx context.Context,
+	db database.DB,
+	keyID apid.ID,
+	dekID apid.ID,
+) *database.DataEncryptionKey {
+	t.Helper()
+
+	deks, err := db.ListDataEncryptionKeysForKey(ctx, keyID)
+	require.NoError(t, err)
+	for _, dek := range deks {
+		if dek.Id == dekID {
+			return dek
+		}
+	}
+
+	t.Fatalf("data encryption key %s not found for key %s", dekID, keyID)
+	return nil
+}
+
 type mockKMSSyncTestEnv struct {
 	ctx       context.Context
 	cfg       config.C
@@ -452,15 +475,14 @@ func TestSyncKeysToDatabase(t *testing.T) {
 
 	t.Run("logs non-global rewrap errors without failing startup", func(t *testing.T) {
 		env := setupMockKMSKeySyncTest(t)
-		before, err := env.db.GetDataEncryptionKey(env.ctx, env.dekV1ID)
-		require.NoError(t, err)
+		before := requireDataEncryptionKeyForTest(t, env.ctx, env.db, env.ekID, env.dekV1ID)
 
 		sconfig.ResetKeyDataMockKMSRegistry()
 
 		require.NoError(t, syncKeysToDatabase(env.ctx, env.cfg, env.db, env.logger, nil))
 
-		after, err := env.db.GetDataEncryptionKey(env.ctx, env.dekV1ID)
-		require.NoError(t, err)
+		// A provider failure leaves the original DEK's wrapping intact.
+		after := requireDataEncryptionKeyForTest(t, env.ctx, env.db, env.ekID, env.dekV1ID)
 		require.Equal(t, before.ProviderVersion, after.ProviderVersion)
 		require.Equal(t, before.ProtectedData, after.ProtectedData)
 	})
@@ -525,16 +547,15 @@ func TestSyncKeysToDatabase(t *testing.T) {
 	t.Run("rewraps stale dek with current provider material", func(t *testing.T) {
 		env := setupRewrapSyncTest(t)
 
-		before, err := env.db.GetDataEncryptionKey(env.ctx, env.dekID)
-		require.NoError(t, err)
+		before := requireDataEncryptionKeyForTest(t, env.ctx, env.db, env.keyID, env.dekID)
 		beforePlaintext := unwrapDataEncryptionKeyForTest(t, env.ctx, env.keyData, before)
 
 		sconfig.KeyDataMockAddVersion("namespace-secret", "mock-secret-key", "v2", util.MustGenerateSecureRandomKey(32))
 
 		require.NoError(t, syncKeysToDatabase(env.ctx, env.cfg, env.db, env.logger, nil))
 
-		after, err := env.db.GetDataEncryptionKey(env.ctx, env.dekID)
-		require.NoError(t, err)
+		// The same DEK keeps its identity and material after its wrapping changes.
+		after := requireDataEncryptionKeyForTest(t, env.ctx, env.db, env.keyID, env.dekID)
 		require.Equal(t, env.dekID, after.Id)
 		require.Equal(t, before.KeyId, after.KeyId)
 		require.Equal(t, before.IsCurrent, after.IsCurrent)
@@ -568,8 +589,8 @@ func TestSyncKeysToDatabase(t *testing.T) {
 
 		require.NoError(t, syncKeysToDatabase(env.ctx, env.cfg, env.db, env.logger, nil))
 
-		afterDEK, err := env.db.GetDataEncryptionKey(env.ctx, env.dekID)
-		require.NoError(t, err)
+		// Compare the persisted wrapping and the encrypted application field separately.
+		afterDEK := requireDataEncryptionKeyForTest(t, env.ctx, env.db, env.keyID, env.dekID)
 		require.Equal(t, "v2", afterDEK.ProviderVersion)
 
 		actorAfter, err := env.db.GetActor(env.ctx, actorID)
@@ -582,13 +603,12 @@ func TestSyncKeysToDatabase(t *testing.T) {
 	t.Run("no-op when wrapping material is current", func(t *testing.T) {
 		env := setupRewrapSyncTest(t)
 
-		before, err := env.db.GetDataEncryptionKey(env.ctx, env.dekID)
-		require.NoError(t, err)
+		before := requireDataEncryptionKeyForTest(t, env.ctx, env.db, env.keyID, env.dekID)
 
 		require.NoError(t, syncKeysToDatabase(env.ctx, env.cfg, env.db, env.logger, nil))
 
-		after, err := env.db.GetDataEncryptionKey(env.ctx, env.dekID)
-		require.NoError(t, err)
+		// Existing wrapping and its timestamp survive a no-op sync.
+		after := requireDataEncryptionKeyForTest(t, env.ctx, env.db, env.keyID, env.dekID)
 		require.Equal(t, before.Provider, after.Provider)
 		require.Equal(t, before.ProviderID, after.ProviderID)
 		require.Equal(t, before.ProviderVersion, after.ProviderVersion)
@@ -598,31 +618,29 @@ func TestSyncKeysToDatabase(t *testing.T) {
 
 	t.Run("unwrap failure leaves dek unchanged", func(t *testing.T) {
 		env := setupRewrapSyncTest(t)
-		before, err := env.db.GetDataEncryptionKey(env.ctx, env.dekID)
-		require.NoError(t, err)
+		before := requireDataEncryptionKeyForTest(t, env.ctx, env.db, env.keyID, env.dekID)
 
 		sconfig.KeyDataMockAddVersion("namespace-secret", "mock-secret-key", "v2", util.MustGenerateSecureRandomKey(32))
 		sconfig.KeyDataMockRemoveVersion("namespace-secret", "v1")
 
 		require.NoError(t, syncKeysToDatabase(env.ctx, env.cfg, env.db, env.logger, nil))
 
-		after, getErr := env.db.GetDataEncryptionKey(env.ctx, env.dekID)
-		require.NoError(t, getErr)
+		// Check the original row after the old wrapping version becomes unavailable.
+		after := requireDataEncryptionKeyForTest(t, env.ctx, env.db, env.keyID, env.dekID)
 		require.Equal(t, before.ProviderVersion, after.ProviderVersion)
 		require.Equal(t, before.ProtectedData, after.ProtectedData)
 	})
 
 	t.Run("wrap failure leaves dek unchanged", func(t *testing.T) {
 		env := setupRewrapSyncTest(t)
-		before, err := env.db.GetDataEncryptionKey(env.ctx, env.dekID)
-		require.NoError(t, err)
+		before := requireDataEncryptionKeyForTest(t, env.ctx, env.db, env.keyID, env.dekID)
 
 		sconfig.KeyDataMockAddVersion("namespace-secret", "mock-secret-key", "v2", []byte("bad"))
 
 		require.NoError(t, syncKeysToDatabase(env.ctx, env.cfg, env.db, env.logger, nil))
 
-		after, getErr := env.db.GetDataEncryptionKey(env.ctx, env.dekID)
-		require.NoError(t, getErr)
+		// Check the original row after the replacement wrapping version fails.
+		after := requireDataEncryptionKeyForTest(t, env.ctx, env.db, env.keyID, env.dekID)
 		require.Equal(t, before.ProviderVersion, after.ProviderVersion)
 		require.Equal(t, before.ProtectedData, after.ProtectedData)
 	})
@@ -631,16 +649,15 @@ func TestSyncKeysToDatabase(t *testing.T) {
 		env := setupMockKMSKeySyncTest(t)
 		keyData := sconfig.NewKeyDataMockKMS("namespace-kms")
 
-		before, err := env.db.GetDataEncryptionKey(env.ctx, env.dekV1ID)
-		require.NoError(t, err)
+		before := requireDataEncryptionKeyForTest(t, env.ctx, env.db, env.ekID, env.dekV1ID)
 		beforePlaintext := unwrapDataEncryptionKeyForTest(t, env.ctx, keyData, before)
 
 		sconfig.KeyDataMockKMSAddVersion("namespace-kms", "mock-kms-key", "v2", util.MustGenerateSecureRandomKey(32))
 
 		require.NoError(t, syncKeysToDatabase(env.ctx, env.cfg, env.db, env.logger, nil))
 
-		after, err := env.db.GetDataEncryptionKey(env.ctx, env.dekV1ID)
-		require.NoError(t, err)
+		// The rewrap records the new provider version while preserving the DEK's material.
+		after := requireDataEncryptionKeyForTest(t, env.ctx, env.db, env.ekID, env.dekV1ID)
 		require.Equal(t, env.dekV1ID, after.Id)
 		require.Equal(t, "v2", after.ProviderVersion)
 		require.Equal(t, "v2", after.ProtectedData.Metadata["kek_version"])

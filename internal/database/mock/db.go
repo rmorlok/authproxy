@@ -319,20 +319,6 @@ func (mr *MockDBMockRecorder) ClaimResourceChanges(ctx, limit, lease interface{}
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ClaimResourceChanges", reflect.TypeOf((*MockDB)(nil).ClaimResourceChanges), ctx, limit, lease)
 }
 
-// ClearCurrentDataEncryptionKeyFlagForKey mocks base method.
-func (m *MockDB) ClearCurrentDataEncryptionKeyFlagForKey(ctx context.Context, keyId apid.ID) error {
-	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "ClearCurrentDataEncryptionKeyFlagForKey", ctx, keyId)
-	ret0, _ := ret[0].(error)
-	return ret0
-}
-
-// ClearCurrentDataEncryptionKeyFlagForKey indicates an expected call of ClearCurrentDataEncryptionKeyFlagForKey.
-func (mr *MockDBMockRecorder) ClearCurrentDataEncryptionKeyFlagForKey(ctx, keyId interface{}) *gomock.Call {
-	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ClearCurrentDataEncryptionKeyFlagForKey", reflect.TypeOf((*MockDB)(nil).ClearCurrentDataEncryptionKeyFlagForKey), ctx, keyId)
-}
-
 // CountPendingResourceChanges mocks base method.
 func (m *MockDB) CountPendingResourceChanges(ctx context.Context) (*database.ResourceChangeBacklog, error) {
 	m.ctrl.T.Helper()
@@ -1129,21 +1115,6 @@ func (m *MockDB) GetCurrentToolRevision(ctx context.Context, id apid.ID) (*datab
 func (mr *MockDBMockRecorder) GetCurrentToolRevision(ctx, id interface{}) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetCurrentToolRevision", reflect.TypeOf((*MockDB)(nil).GetCurrentToolRevision), ctx, id)
-}
-
-// GetDataEncryptionKey mocks base method.
-func (m *MockDB) GetDataEncryptionKey(ctx context.Context, id apid.ID) (*database.DataEncryptionKey, error) {
-	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "GetDataEncryptionKey", ctx, id)
-	ret0, _ := ret[0].(*database.DataEncryptionKey)
-	ret1, _ := ret[1].(error)
-	return ret0, ret1
-}
-
-// GetDataEncryptionKey indicates an expected call of GetDataEncryptionKey.
-func (mr *MockDBMockRecorder) GetDataEncryptionKey(ctx, id interface{}) *gomock.Call {
-	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetDataEncryptionKey", reflect.TypeOf((*MockDB)(nil).GetDataEncryptionKey), ctx, id)
 }
 
 // GetKey mocks base method.
@@ -2481,20 +2452,6 @@ func (m *MockDB) SetCursorEncryptor(e pagination.CursorEncryptor) {
 func (mr *MockDBMockRecorder) SetCursorEncryptor(e interface{}) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "SetCursorEncryptor", reflect.TypeOf((*MockDB)(nil).SetCursorEncryptor), e)
-}
-
-// SetDataEncryptionKeyCurrentFlag mocks base method.
-func (m *MockDB) SetDataEncryptionKeyCurrentFlag(ctx context.Context, id apid.ID, isCurrent bool) error {
-	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "SetDataEncryptionKeyCurrentFlag", ctx, id, isCurrent)
-	ret0, _ := ret[0].(error)
-	return ret0
-}
-
-// SetDataEncryptionKeyCurrentFlag indicates an expected call of SetDataEncryptionKeyCurrentFlag.
-func (mr *MockDBMockRecorder) SetDataEncryptionKeyCurrentFlag(ctx, id, isCurrent interface{}) *gomock.Call {
-	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "SetDataEncryptionKeyCurrentFlag", reflect.TypeOf((*MockDB)(nil).SetDataEncryptionKeyCurrentFlag), ctx, id, isCurrent)
 }
 
 // SetKeyState mocks base method.
