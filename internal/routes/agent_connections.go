@@ -41,7 +41,11 @@ func (r *AgentToolsRoutes) listConnections(gctx *gin.Context) {
 	}
 	// Core applies the effective grants for the request before exposing any
 	// connection identities, including for actors without connections:list.
-	page, err := r.core.ListAgentConnections(gctx.Request.Context(), auth.MustGetAuthFromGinContext(gctx), query)
+	page, err := r.core.ListAgentConnections(
+		gctx.Request.Context(),
+		auth.MustGetAuthFromGinContext(gctx),
+		query,
+	)
 	if err != nil {
 		if errors.Is(err, coreiface.ErrInvalidArgument) {
 			apgin.WriteError(gctx, nil, httperr.BadRequestErr(err, httperr.WithPublicErr(err)))
@@ -50,10 +54,12 @@ func (r *AgentToolsRoutes) listConnections(gctx *gin.Context) {
 		}
 		return
 	}
+
 	if err := page.Validate(); err != nil {
 		apgin.WriteError(gctx, nil, httperr.InternalServerError(httperr.WithInternalErr(err)))
 		return
 	}
+
 	apgin.APIJSON(gctx, http.StatusOK, page)
 }
 
@@ -66,16 +72,20 @@ func bindAgentConnectionListQuery(gctx *gin.Context) (schemaapi.AgentConnectionL
 	if err != nil {
 		return query, errors.New("invalid agent connection list query encoding")
 	}
+
 	for _, key := range []string{"limit", "continue"} {
 		if len(values[key]) > 1 {
 			return query, fmt.Errorf("%s must be specified at most once", key)
 		}
 	}
+
 	if values.Has("limit") && values.Get("limit") == "" {
 		return query, errors.New("limit requires a value")
 	}
+
 	if err := gctx.ShouldBindQuery(&query); err != nil {
 		return query, err
 	}
+
 	return query, nil
 }
