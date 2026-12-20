@@ -239,7 +239,12 @@ func (s *service) DeleteAllOAuth2TokensForConnection(
 		Build()
 	logger.Debug("deleting all oauth tokens for connection")
 
-	affected, err := s.softDeleteActiveOAuth2Tokens(ctx, s.db, connectionId, apctx.GetClock(ctx).Now())
+	affected, err := s.softDeleteActiveOAuth2Tokens(
+		ctx,
+		s.db,
+		connectionId,
+		apctx.GetClock(ctx).Now(),
+	)
 	if err != nil {
 		return err
 	}
@@ -258,7 +263,10 @@ func (s *service) softDeleteActiveOAuth2Tokens(
 ) (int64, error) {
 	result, err := s.sq.Update(OAuth2TokensTable).
 		Set("deleted_at", deletedAt).
-		Where(sq.Eq{"connection_id": connectionId, "deleted_at": nil}).
+		Where(sq.Eq{
+			"connection_id": connectionId,
+			"deleted_at":    nil,
+		}).
 		RunWith(runner).
 		ExecContext(ctx)
 	if err != nil {
@@ -269,6 +277,7 @@ func (s *service) softDeleteActiveOAuth2Tokens(
 	if err != nil {
 		return 0, fmt.Errorf("failed to count soft-deleted oauth tokens for connection: %w", err)
 	}
+
 	return affected, nil
 }
 
@@ -296,12 +305,21 @@ func (s *service) InsertOAuth2Token(
 	var newToken *OAuth2Token
 
 	err := s.transaction(ctx, func(tx *sql.Tx) error {
-		if err := s.lockLiveConnectionForCredentialWrite(ctx, tx, connectionId); err != nil {
+		if err := s.lockLiveConnectionForCredentialWrite(
+			ctx,
+			tx,
+			connectionId,
+		); err != nil {
 			return err
 		}
 
 		now := apctx.GetNowUtcMicrosecond(ctx)
-		affected, err := s.softDeleteActiveOAuth2Tokens(ctx, tx, connectionId, now)
+		affected, err := s.softDeleteActiveOAuth2Tokens(
+			ctx,
+			tx,
+			connectionId,
+			now,
+		)
 		if err != nil {
 			return err
 		}
