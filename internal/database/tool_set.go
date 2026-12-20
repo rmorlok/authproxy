@@ -319,30 +319,6 @@ func (s *service) GetToolSetByName(
 	return s.getToolSet(ctx, s.db, sq.Eq{"namespace": ns, "name": name})
 }
 
-// UpdateToolSetConnectionSelector atomically replaces a live ToolSet's policy
-// only if expectedRevision is still current. Every accepted write advances the
-// revision, even for identical policy. Membership jobs use it to detect stale
-// work; no generation or installed inventory is changed here.
-func (s *service) UpdateToolSetConnectionSelector(
-	ctx context.Context,
-	id apid.ID,
-	expectedRevision uint64,
-	selector toolsetschema.ConnectionSelector,
-) (*ToolSet, error) {
-	// The release path locks the ToolSet before reading its revision. Otherwise
-	// a concurrent SQLite writer can leave us with a stale read snapshot that
-	// cannot be upgraded to a write transaction to check the revision.
-	result, err := s.WriteToolSetRelease(ctx, id, ToolSetReleaseWrite{
-		Selector:                 &selector,
-		ExpectedSelectorRevision: expectedRevision,
-	})
-	if err != nil {
-		return nil, err
-	}
-
-	return result.ToolSet, nil
-}
-
 // UpdateToolSetMetadata replaces a live ToolSet's name, user labels, and
 // annotations in one transaction. userLabels must not contain apxy/ keys; the
 // existing system labels are retained and the self-implicit identity labels are

@@ -183,12 +183,15 @@ func TestCurrentGeneratedToolDeferredPolicy(t *testing.T) {
 
 	// A selector edit also leaves the installed inventory visible until removal.
 	selector := toolsetschema.ConnectionSelector{MatchLabels: map[string]string{"env": "staging"}}
-	updated, err := f.db.UpdateToolSetConnectionSelector(f.ctx, f.toolSet.Id, f.toolSet.SelectorRevision, selector)
+	release, err := f.db.WriteToolSetRelease(f.ctx, f.toolSet.Id, ToolSetReleaseWrite{
+		Selector:                 &selector,
+		ExpectedSelectorRevision: f.toolSet.SelectorRevision,
+	})
 	require.NoError(t, err)
 	requireGeneratedToolCurrentForTest(t, f, true)
 
 	// Reconciliation retires the binding and both reads stop returning its Tool.
-	require.NoError(t, f.db.DeleteToolSetBinding(f.ctx, f.binding.Id, f.binding.Epoch, updated.SelectorRevision))
+	require.NoError(t, f.db.DeleteToolSetBinding(f.ctx, f.binding.Id, f.binding.Epoch, release.ToolSet.SelectorRevision))
 	requireGeneratedToolCurrentForTest(t, f, false)
 }
 

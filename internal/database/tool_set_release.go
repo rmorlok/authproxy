@@ -25,7 +25,8 @@ import (
 type ToolSetReleaseWrite struct {
 	// Selector, when set, replaces the connection selector. The write fails
 	// with ErrToolSetSelectorRevisionConflict, changing nothing, unless the
-	// stored selector revision still equals ExpectedSelectorRevision.
+	// stored selector revision still equals ExpectedSelectorRevision. Even an
+	// identical replacement advances the revision to invalidate stale membership work.
 	Selector                 *toolsetschema.ConnectionSelector
 	ExpectedSelectorRevision uint64
 
@@ -114,8 +115,9 @@ func (s *service) WriteToolSetRelease(
 
 	result := &ToolSetReleaseResult{}
 	err := s.transactionWithResourceChanges(ctx, func(tx *sql.Tx, changes *resourceChangeRecorder) error {
-		// Lock the parent first, as every generation write does, so allocation,
-		// draft edits, publication and deletion serialize with this write.
+		// Lock the parent before reading even for selector-only writes. A
+		// concurrent SQLite writer can otherwise leave us with a stale snapshot
+		// that cannot be upgraded to a write transaction.
 		if _, err := s.lockToolSetForGenerationWrite(ctx, tx, id); err != nil {
 			return err
 		}

@@ -161,8 +161,11 @@ func TestToolSetNamesAndDeletion(t *testing.T) {
 	require.ErrorIs(t, err, ErrNotFound)
 	require.ErrorIs(t, db.DeleteToolSet(ctx, first.Id), ErrNotFound)
 
-	// Cannot make updates
-	_, err = db.UpdateToolSetConnectionSelector(ctx, first.Id, 1, first.ConnectionSelector)
+	// Even a selector-only release must reject the deleted ToolSet.
+	_, err = db.WriteToolSetRelease(ctx, first.Id, ToolSetReleaseWrite{
+		Selector:                 &first.ConnectionSelector,
+		ExpectedSelectorRevision: 1,
+	})
 	require.ErrorIs(t, err, ErrNotFound)
 
 	// Check the times in the database
@@ -202,7 +205,7 @@ func TestToolSetSelectorCompareAndSwap(t *testing.T) {
 	toolSet.Labels, toolSet.Annotations = Labels{"team": "support"}, Annotations{"note": "stable"}
 	require.NoError(t, db.CreateToolSet(ctx, toolSet))
 
-	// Update the selector
+	// Replace the selector without changing metadata or creating a generation.
 	selector := toolsetschema.ConnectionSelector{
 		Namespace: "root.product.user-1.**",
 		MatchLabels: map[string]string{
@@ -212,8 +215,13 @@ func TestToolSetSelectorCompareAndSwap(t *testing.T) {
 	}
 	updatedAt := createdAt.Add(time.Minute)
 	ctx = apctx.WithFixedClock(ctx, updatedAt)
-	updated, err := db.UpdateToolSetConnectionSelector(ctx, toolSet.Id, 1, selector)
+	release, err := db.WriteToolSetRelease(ctx, toolSet.Id, ToolSetReleaseWrite{
+		Selector:                 &selector,
+		ExpectedSelectorRevision: 1,
+	})
 	require.NoError(t, err)
+	require.Nil(t, release.Generation)
+	updated := release.ToolSet
 	require.Equal(t, uint64(2), updated.SelectorRevision)
 	require.Equal(t, selector, updated.ConnectionSelector)
 	require.Equal(t, toolSet.Labels, updated.Labels)
@@ -223,8 +231,11 @@ func TestToolSetSelectorCompareAndSwap(t *testing.T) {
 	require.True(t, createdAt.Equal(updated.CreatedAt))
 	require.True(t, updatedAt.Equal(updated.UpdatedAt))
 
-	// Try update back with initial revision
-	_, err = db.UpdateToolSetConnectionSelector(ctx, toolSet.Id, 1, toolSet.ConnectionSelector)
+	// A stale release cannot restore the original selector.
+	_, err = db.WriteToolSetRelease(ctx, toolSet.Id, ToolSetReleaseWrite{
+		Selector:                 &toolSet.ConnectionSelector,
+		ExpectedSelectorRevision: 1,
+	})
 	require.ErrorIs(t, err, ErrToolSetSelectorRevisionConflict)
 
 	stored, err := db.GetToolSet(ctx, toolSet.Id)
@@ -232,9 +243,13 @@ func TestToolSetSelectorCompareAndSwap(t *testing.T) {
 	require.Equal(t, selector, stored.ConnectionSelector)
 	require.Equal(t, uint64(2), stored.SelectorRevision)
 
-	updated, err = db.UpdateToolSetConnectionSelector(ctx, toolSet.Id, 2, selector)
+	// Replacing a selector with an equivalent policy still fences older jobs.
+	release, err = db.WriteToolSetRelease(ctx, toolSet.Id, ToolSetReleaseWrite{
+		Selector:                 &selector,
+		ExpectedSelectorRevision: 2,
+	})
 	require.NoError(t, err)
-	require.Equal(t, uint64(3), updated.SelectorRevision, "accepted equivalent replacements still fence older jobs")
+	require.Equal(t, uint64(3), release.ToolSet.SelectorRevision)
 
 	// Attempt updates with invalid selectors
 	for _, invalid := range []toolsetschema.ConnectionSelector{
@@ -250,18 +265,29 @@ func TestToolSetSelectorCompareAndSwap(t *testing.T) {
 			MatchLabels: map[string]string{},
 		},
 	} {
-		_, err := db.UpdateToolSetConnectionSelector(ctx, toolSet.Id, 3, invalid)
+		_, err := db.WriteToolSetRelease(ctx, toolSet.Id, ToolSetReleaseWrite{
+			Selector:                 &invalid,
+			ExpectedSelectorRevision: 3,
+		})
 		require.Error(t, err)
 	}
 
+	// Reject revisions that cannot advance within the database's integer range.
 	for _, revision := range []uint64{0, math.MaxInt64, math.MaxUint64} {
-		_, err := db.UpdateToolSetConnectionSelector(ctx, toolSet.Id, revision, selector)
+		_, err := db.WriteToolSetRelease(ctx, toolSet.Id, ToolSetReleaseWrite{
+			Selector:                 &selector,
+			ExpectedSelectorRevision: revision,
+		})
 		require.Error(t, err)
 	}
 
-	// Do a valid update that still works
-	updated, err = db.UpdateToolSetConnectionSelector(ctx, toolSet.Id, 3, toolSet.ConnectionSelector)
+	// None of the rejected writes consumed revision 3.
+	release, err = db.WriteToolSetRelease(ctx, toolSet.Id, ToolSetReleaseWrite{
+		Selector:                 &toolSet.ConnectionSelector,
+		ExpectedSelectorRevision: 3,
+	})
 	require.NoError(t, err)
+	updated = release.ToolSet
 	require.Equal(t, uint64(4), updated.SelectorRevision)
 	require.NotNil(t, updated.ConnectionSelector.MatchLabels)
 	require.Empty(t, updated.ConnectionSelector.MatchLabels)
@@ -273,33 +299,31 @@ func TestToolSetConcurrentSelectorUpdates(t *testing.T) {
 	_, db := MustApplyBlankTestDbConfig(t, nil)
 	ctx := context.Background()
 
-	// Create a toolset
+	// Both writers target the same initial selector revision.
 	toolSet := toolSetForDatabaseTest("root", "concurrent")
 	require.NoError(t, db.CreateToolSet(ctx, toolSet))
 
 	start := make(chan struct{})
 	type outcome struct {
-		choice string
-		value  *ToolSet
-		err    error
+		choice  string
+		release *ToolSetReleaseResult
+		err     error
 	}
 	results := make(chan outcome, 2)
 	for _, choice := range []string{"first", "second"} {
 		go func(choice string) {
 			<-start
-			value, err := db.UpdateToolSetConnectionSelector(
-				ctx,
-				toolSet.Id,
-				1,
-				toolsetschema.ConnectionSelector{
-					MatchLabels: map[string]string{
-						"choice": choice,
-					},
+			release, err := db.WriteToolSetRelease(ctx, toolSet.Id, ToolSetReleaseWrite{
+				Selector: &toolsetschema.ConnectionSelector{
+					MatchLabels: map[string]string{"choice": choice},
 				},
-			)
-			results <- outcome{choice, value, err}
+				ExpectedSelectorRevision: 1,
+			})
+			results <- outcome{choice, release, err}
 		}(choice)
 	}
+
+	// Release both writers together. The loser must see a revision conflict.
 	close(start)
 	winner := ""
 	for range 2 {
@@ -310,9 +334,11 @@ func TestToolSetConcurrentSelectorUpdates(t *testing.T) {
 		}
 		require.Empty(t, winner, "only one writer may commit revision 2")
 		winner = result.choice
-		require.Equal(t, uint64(2), result.value.SelectorRevision)
+		require.Equal(t, uint64(2), result.release.ToolSet.SelectorRevision)
 	}
 	require.NotEmpty(t, winner)
+
+	// Only the winning selector should be visible on a fresh read.
 	stored, err := db.GetToolSet(ctx, toolSet.Id)
 	require.NoError(t, err)
 	require.Equal(t, uint64(2), stored.SelectorRevision)
@@ -324,19 +350,26 @@ func TestToolSetConcurrentSelectorUpdates(t *testing.T) {
 func TestToolSetLookupValidation(t *testing.T) {
 	_, db := MustApplyBlankTestDbConfig(t, nil)
 	ctx := context.Background()
-	selector := toolsetschema.ConnectionSelector{MatchLabels: map[string]string{}}
+	write := ToolSetReleaseWrite{
+		Selector:                 &toolsetschema.ConnectionSelector{MatchLabels: map[string]string{}},
+		ExpectedSelectorRevision: 1,
+	}
+
+	// Malformed IDs are invalid for both reads and writes.
 	for _, id := range []apid.ID{apid.Nil, apid.New(apid.PrefixConnection)} {
 		_, err := db.GetToolSet(ctx, id)
 		require.Error(t, err)
 		require.Error(t, db.DeleteToolSet(ctx, id))
-		_, err = db.UpdateToolSetConnectionSelector(ctx, id, 1, selector)
+		_, err = db.WriteToolSetRelease(ctx, id, write)
 		require.Error(t, err)
 	}
+
+	// A well-formed ID with no live row must report a missing ToolSet.
 	missing := apid.New(apid.PrefixToolSet)
 	_, err := db.GetToolSet(ctx, missing)
 	require.ErrorIs(t, err, ErrNotFound)
 	require.ErrorIs(t, db.DeleteToolSet(ctx, missing), ErrNotFound)
-	_, err = db.UpdateToolSetConnectionSelector(ctx, missing, 1, selector)
+	_, err = db.WriteToolSetRelease(ctx, missing, write)
 	require.ErrorIs(t, err, ErrNotFound)
 	for _, identity := range [][2]string{{"root..invalid", "name"}, {"root", "invalid/name"}, {"root", ""}} {
 		_, err := db.GetToolSetByName(ctx, identity[0], scommon.ResourceName(identity[1]))

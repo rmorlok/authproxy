@@ -509,7 +509,11 @@ func TestExplicitToolSetInventoryFences(t *testing.T) {
 	}{
 		{"epoch", func(_ *testing.T, f *toolSetInventoryFixture) { f.request.ExpectedEpoch++ }, ErrToolSetBindingEpochConflict},
 		{"selector", func(t *testing.T, f *toolSetInventoryFixture) {
-			_, err := f.db.UpdateToolSetConnectionSelector(f.ctx, f.toolSet.Id, 1, f.toolSet.ConnectionSelector)
+			// Advance the revision without changing membership so the install is stale.
+			_, err := f.db.WriteToolSetRelease(f.ctx, f.toolSet.Id, ToolSetReleaseWrite{
+				Selector:                 &f.toolSet.ConnectionSelector,
+				ExpectedSelectorRevision: f.toolSet.SelectorRevision,
+			})
 			require.NoError(t, err)
 		}, ErrToolSetSelectorRevisionConflict},
 		{"draft", func(t *testing.T, f *toolSetInventoryFixture) {

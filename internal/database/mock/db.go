@@ -2879,21 +2879,6 @@ func (mr *MockDBMockRecorder) UpdateStandaloneTool(ctx, tool, expectedRevision, 
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "UpdateStandaloneTool", reflect.TypeOf((*MockDB)(nil).UpdateStandaloneTool), ctx, tool, expectedRevision, definition, digest)
 }
 
-// UpdateToolSetConnectionSelector mocks base method.
-func (m *MockDB) UpdateToolSetConnectionSelector(ctx context.Context, id apid.ID, expectedRevision uint64, selector toolsets.ConnectionSelector) (*database.ToolSet, error) {
-	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "UpdateToolSetConnectionSelector", ctx, id, expectedRevision, selector)
-	ret0, _ := ret[0].(*database.ToolSet)
-	ret1, _ := ret[1].(error)
-	return ret0, ret1
-}
-
-// UpdateToolSetConnectionSelector indicates an expected call of UpdateToolSetConnectionSelector.
-func (mr *MockDBMockRecorder) UpdateToolSetConnectionSelector(ctx, id, expectedRevision, selector interface{}) *gomock.Call {
-	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "UpdateToolSetConnectionSelector", reflect.TypeOf((*MockDB)(nil).UpdateToolSetConnectionSelector), ctx, id, expectedRevision, selector)
-}
-
 // UpdateToolSetGenerationDraft mocks base method.
 func (m *MockDB) UpdateToolSetGenerationDraft(ctx context.Context, id apid.ID, generation, expectedRevision uint64, definition encfield.EncryptedField) (*database.ToolSetGeneration, error) {
 	m.ctrl.T.Helper()
