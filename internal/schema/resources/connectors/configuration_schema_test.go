@@ -5,7 +5,7 @@ import (
 	"testing"
 
 	"github.com/rmorlok/authproxy/internal/schema/common"
-	jsonschemav5 "github.com/santhosh-tekuri/jsonschema/v5"
+	"github.com/rmorlok/authproxy/internal/thirdparty/jsonschema"
 	"github.com/stretchr/testify/require"
 )
 
@@ -51,7 +51,7 @@ func TestConnectionConfigurationJSONSchema(t *testing.T) {
 		"additionalProperties":true
 	}`, string(schemaJSON))
 
-	compiled, err := jsonschemav5.CompileString("connection-configuration.json", string(schemaJSON))
+	compiled, err := jsonschema.CompileString("connection-configuration.json", string(schemaJSON))
 	require.NoError(t, err)
 	require.Error(t, compiled.Validate(map[string]any{"tenant": "acme"}))
 	require.Error(t, compiled.Validate(map[string]any{"workspace": "sales"}))
@@ -113,7 +113,7 @@ func TestConnectionConfigurationJSONSchemaCombinesDuplicateFields(t *testing.T) 
 	require.NoError(t, json.Unmarshal(schemaJSON, &schema))
 	require.Len(t, schema.Properties["account"].AnyOf, 2)
 
-	compiled, err := jsonschemav5.CompileString("connection-configuration.json", string(schemaJSON))
+	compiled, err := jsonschema.CompileString("connection-configuration.json", string(schemaJSON))
 	require.NoError(t, err)
 	require.NoError(t, compiled.Validate(map[string]any{"account": "acme"}))
 	require.NoError(t, compiled.Validate(map[string]any{"account": float64(42)}))

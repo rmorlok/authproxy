@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	jsonschemav5 "github.com/santhosh-tekuri/jsonschema/v5"
+	"github.com/rmorlok/authproxy/internal/thirdparty/jsonschema"
 	"github.com/stretchr/testify/require"
 )
 
@@ -15,7 +15,7 @@ type schemaIdEnvelope struct {
 	Id string `json:"$id"`
 }
 
-func loadSchemaInto(t *testing.T, c *jsonschemav5.Compiler, path string) string {
+func loadSchemaInto(t *testing.T, c *jsonschema.Compiler, path string) string {
 	schemaBytes, err := os.ReadFile(path)
 	require.NoError(t, err)
 
@@ -26,7 +26,7 @@ func loadSchemaInto(t *testing.T, c *jsonschemav5.Compiler, path string) string 
 }
 
 func TestSchemaId(t *testing.T) {
-	c := jsonschemav5.NewCompiler()
+	c := jsonschema.NewCompiler()
 	_ = loadSchemaInto(t, c, "../../common/schema.json")
 	_ = loadSchemaInto(t, c, "../meta/schema.json")
 	_ = loadSchemaInto(t, c, "../namespace/schema.json")
@@ -130,7 +130,7 @@ func TestSchema(t *testing.T) {
 		t.Run(entity.Name, func(t *testing.T) {
 			for _, test := range entity.Tests {
 				t.Run(test.Name, func(t *testing.T) {
-					c := jsonschemav5.NewCompiler()
+					c := jsonschema.NewCompiler()
 					_ = loadSchemaInto(t, c, "../../common/schema.json")
 					_ = loadSchemaInto(t, c, "../meta/schema.json")
 					_ = loadSchemaInto(t, c, "../namespace/schema.json")

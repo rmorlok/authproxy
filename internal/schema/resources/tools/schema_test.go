@@ -9,15 +9,15 @@ import (
 
 	"github.com/rmorlok/authproxy/internal/schema"
 	"github.com/rmorlok/authproxy/internal/schema/resources/tools"
+	"github.com/rmorlok/authproxy/internal/thirdparty/jsonschema"
 	"github.com/rmorlok/authproxy/internal/util"
-	jsonschemav5 "github.com/santhosh-tekuri/jsonschema/v5"
 	"github.com/stretchr/testify/require"
 	"gopkg.in/yaml.v3"
 )
 
 // compileToolSchema exercises the production embedded-schema loader, so a
 // package-local schema file that was accidentally omitted from embedding fails.
-func compileToolSchema(t *testing.T) *jsonschemav5.Schema {
+func compileToolSchema(t *testing.T) *jsonschema.Schema {
 	t.Helper()
 	compiled, err := schema.CompileSchema(tools.SchemaIDTools)
 	require.NoError(t, err)
@@ -27,7 +27,7 @@ func compileToolSchema(t *testing.T) *jsonschemav5.Schema {
 // TestToolSchemaFieldsCompose allows a future flat Tool spec to add its
 // connection reference while both that spec and authored definitions stay closed.
 func TestToolSchemaFieldsCompose(t *testing.T) {
-	compiler := jsonschemav5.NewCompiler()
+	compiler := jsonschema.NewCompiler()
 	definitionSchema, err := os.ReadFile("schema.json")
 	require.NoError(t, err)
 	require.NoError(t, compiler.AddResource(tools.SchemaIDTools, bytes.NewReader(definitionSchema)))

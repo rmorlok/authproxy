@@ -6,12 +6,12 @@ import (
 	"os"
 	"testing"
 
-	jsonschemav5 "github.com/santhosh-tekuri/jsonschema/v5"
+	"github.com/rmorlok/authproxy/internal/thirdparty/jsonschema"
 	"github.com/stretchr/testify/require"
 )
 
 func TestConnectionSchema(t *testing.T) {
-	compiler := jsonschemav5.NewCompiler()
+	compiler := jsonschema.NewCompiler()
 	for _, path := range []string{
 		"../../common/schema.json",
 		"../meta/schema.json",

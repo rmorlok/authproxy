@@ -9,8 +9,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/rmorlok/authproxy/internal/thirdparty/jsonschema"
 	"github.com/rmorlok/authproxy/internal/util"
-	jsonschemav5 "github.com/santhosh-tekuri/jsonschema/v5"
 	"github.com/stretchr/testify/require"
 )
 
@@ -18,7 +18,7 @@ type schemaId struct {
 	Id string `json:"$id"`
 }
 
-func loadSchema(t *testing.T, c *jsonschemav5.Compiler, path string) string {
+func loadSchema(t *testing.T, c *jsonschema.Compiler, path string) string {
 	schemaBytes, err := os.ReadFile(path)
 	require.NoError(t, err)
 
@@ -33,7 +33,7 @@ func loadSchema(t *testing.T, c *jsonschemav5.Compiler, path string) string {
 }
 
 func Test_SchemaAgainstRealData(t *testing.T) {
-	c := jsonschemav5.NewCompiler()
+	c := jsonschema.NewCompiler()
 
 	_ = loadSchema(t, c, "../resources/namespace/schema.json")
 	_ = loadSchema(t, c, "../resources/meta/schema.json")
@@ -99,7 +99,7 @@ func Test_SchemaAgainstRealData(t *testing.T) {
 }
 
 func Test_SchemaAppMetricsShape(t *testing.T) {
-	c := jsonschemav5.NewCompiler()
+	c := jsonschema.NewCompiler()
 
 	_ = loadSchema(t, c, "../resources/namespace/schema.json")
 	_ = loadSchema(t, c, "../resources/meta/schema.json")
@@ -167,8 +167,8 @@ type entities struct {
 	Tests  []test
 }
 
-func compileTestSchema(t *testing.T, schemaJSON string) *jsonschemav5.Schema {
-	c := jsonschemav5.NewCompiler()
+func compileTestSchema(t *testing.T, schemaJSON string) *jsonschema.Schema {
+	c := jsonschema.NewCompiler()
 
 	_ = loadSchema(t, c, "../resources/namespace/schema.json")
 	_ = loadSchema(t, c, "../resources/meta/schema.json")

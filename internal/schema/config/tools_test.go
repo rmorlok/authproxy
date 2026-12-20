@@ -8,8 +8,8 @@ import (
 	"time"
 
 	"github.com/rmorlok/authproxy/internal/schema/common"
+	"github.com/rmorlok/authproxy/internal/thirdparty/jsonschema"
 	"github.com/rmorlok/authproxy/internal/util"
-	jsonschemav5 "github.com/santhosh-tekuri/jsonschema/v5"
 	"github.com/stretchr/testify/require"
 	"gopkg.in/yaml.v3"
 )
@@ -169,7 +169,7 @@ func TestToolsRejectUnknownFields(t *testing.T) {
 // TestToolsSchema verifies the published configuration shape using the actual
 // root schema and its dependencies rather than a standalone test projection.
 func TestToolsSchema(t *testing.T) {
-	c := jsonschemav5.NewCompiler()
+	c := jsonschema.NewCompiler()
 	for _, path := range []string{
 		"../resources/namespace/schema.json", "../resources/meta/schema.json", "../auth/schema.json",
 		"../common/schema.json", "../resources/connectors/schema-oauth.json", "../resources/connectors/schema.json",

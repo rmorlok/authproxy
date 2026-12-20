@@ -6,7 +6,7 @@ import (
 	"os"
 	"testing"
 
-	jsonschemav5 "github.com/santhosh-tekuri/jsonschema/v5"
+	"github.com/rmorlok/authproxy/internal/thirdparty/jsonschema"
 	"github.com/stretchr/testify/require"
 )
 
@@ -14,7 +14,7 @@ type schemaIDEnvelope struct {
 	ID string `json:"$id"`
 }
 
-func addSchema(t *testing.T, compiler *jsonschemav5.Compiler, path string) string {
+func addSchema(t *testing.T, compiler *jsonschema.Compiler, path string) string {
 	t.Helper()
 	contents, err := os.ReadFile(path)
 	require.NoError(t, err)
@@ -24,9 +24,9 @@ func addSchema(t *testing.T, compiler *jsonschemav5.Compiler, path string) strin
 	return envelope.ID
 }
 
-func compileActorSchema(t *testing.T) *jsonschemav5.Schema {
+func compileActorSchema(t *testing.T) *jsonschema.Schema {
 	t.Helper()
-	compiler := jsonschemav5.NewCompiler()
+	compiler := jsonschema.NewCompiler()
 	addSchema(t, compiler, "../../common/schema.json")
 	addSchema(t, compiler, "../../auth/schema.json")
 	addSchema(t, compiler, "../meta/schema.json")
@@ -39,7 +39,7 @@ func compileActorSchema(t *testing.T) *jsonschemav5.Schema {
 }
 
 func TestSchemaID(t *testing.T) {
-	compiler := jsonschemav5.NewCompiler()
+	compiler := jsonschema.NewCompiler()
 	require.Equal(t, SchemaIdActor, addSchema(t, compiler, "./schema.json"))
 }
 
@@ -97,7 +97,7 @@ func TestSchema(t *testing.T) {
 }
 
 func TestActorPatchSchema(t *testing.T) {
-	compiler := jsonschemav5.NewCompiler()
+	compiler := jsonschema.NewCompiler()
 	addSchema(t, compiler, "../../common/schema.json")
 	addSchema(t, compiler, "../../auth/schema.json")
 	addSchema(t, compiler, "../meta/schema.json")

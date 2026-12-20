@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	jsonschemav5 "github.com/santhosh-tekuri/jsonschema/v5"
+	"github.com/rmorlok/authproxy/internal/thirdparty/jsonschema"
 	"github.com/stretchr/testify/require"
 )
 
@@ -15,7 +15,7 @@ type schemaIdEnvelope struct {
 	Id string `json:"$id"`
 }
 
-func loadSchemaInto(t *testing.T, c *jsonschemav5.Compiler, path string) string {
+func loadSchemaInto(t *testing.T, c *jsonschema.Compiler, path string) string {
 	schemaBytes, err := os.ReadFile(path)
 	require.NoError(t, err)
 
@@ -28,7 +28,7 @@ func loadSchemaInto(t *testing.T, c *jsonschemav5.Compiler, path string) string 
 // TestSchemaId asserts the file-declared $id matches the Go-side constant
 // so callers compiling by id resolve to the same artefact.
 func TestSchemaId(t *testing.T) {
-	c := jsonschemav5.NewCompiler()
+	c := jsonschema.NewCompiler()
 	id := loadSchemaInto(t, c, "./schema.json")
 	require.Equal(t, SchemaIdRateLimit, id)
 }
@@ -214,7 +214,7 @@ func TestSchema(t *testing.T) {
 
 	for _, e := range entities {
 		t.Run(e.Name, func(t *testing.T) {
-			c := jsonschemav5.NewCompiler()
+			c := jsonschema.NewCompiler()
 			_ = loadSchemaInto(t, c, "../../common/schema.json")
 			_ = loadSchemaInto(t, c, "../meta/schema.json")
 			_ = loadSchemaInto(t, c, "../namespace/schema.json")
@@ -241,7 +241,7 @@ func TestSchema(t *testing.T) {
 }
 
 func TestResourceSchema(t *testing.T) {
-	c := jsonschemav5.NewCompiler()
+	c := jsonschema.NewCompiler()
 	_ = loadSchemaInto(t, c, "../../common/schema.json")
 	_ = loadSchemaInto(t, c, "../meta/schema.json")
 	_ = loadSchemaInto(t, c, "../namespace/schema.json")

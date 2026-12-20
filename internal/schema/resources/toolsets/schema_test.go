@@ -12,17 +12,17 @@ import (
 	"github.com/rmorlok/authproxy/internal/schema/common"
 	"github.com/rmorlok/authproxy/internal/schema/resources/meta"
 	"github.com/rmorlok/authproxy/internal/schema/resources/toolsets"
+	"github.com/rmorlok/authproxy/internal/thirdparty/jsonschema"
 	"github.com/rmorlok/authproxy/internal/util"
-	jsonschemav5 "github.com/santhosh-tekuri/jsonschema/v5"
 	"github.com/stretchr/testify/require"
 	"gopkg.in/yaml.v3"
 )
 
 // compileToolSetSchema loads only repository-owned schemas and forbids any
 // fallback resource loading, including network access, while resolving refs.
-func compileToolSetSchema(t *testing.T, fragment string) *jsonschemav5.Schema {
+func compileToolSetSchema(t *testing.T, fragment string) *jsonschema.Schema {
 	t.Helper()
-	compiler := jsonschemav5.NewCompiler()
+	compiler := jsonschema.NewCompiler()
 	compiler.LoadURL = func(url string) (io.ReadCloser, error) {
 		return nil, fmt.Errorf("unexpected external schema resource %q", url)
 	}
