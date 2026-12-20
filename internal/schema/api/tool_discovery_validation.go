@@ -129,7 +129,7 @@ func (d *ToolDescriptor) validateDetail(vc *common.ValidationContext) error {
 	}
 
 	if len(d.Examples) != 0 {
-		if err := validateDescriptorExamples(d.Examples); err != nil {
+		if err := ValidateToolDescriptorExamples(d.Examples); err != nil {
 			result = multierror.Append(result, vc.NewErrorForField("examples", err.Error()))
 		}
 	}
@@ -153,9 +153,10 @@ func validateDescriptorOutputSchema(raw common.RawJSON) error {
 	return nil
 }
 
-// validateDescriptorExamples requires an array of invocation argument objects.
-// Decoding into raw messages avoids changing nested values or number precision.
-func validateDescriptorExamples(raw common.RawJSON) error {
+// ValidateToolDescriptorExamples requires an array of invocation argument
+// objects. Producers can check optional examples before including them in a
+// descriptor. Decoding into raw messages preserves nested values and precision.
+func ValidateToolDescriptorExamples(raw common.RawJSON) error {
 	var examples []json.RawMessage
 
 	if err := json.Unmarshal(raw, &examples); err != nil || examples == nil {

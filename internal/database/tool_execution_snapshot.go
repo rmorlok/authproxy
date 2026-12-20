@@ -37,6 +37,11 @@ type ToolExecutionSnapshot struct {
 	// ToolSearchKeywords is the bounded plain-text search annotation on the
 	// Tool. It is captured alongside the active revision and ToolLabels.
 	ToolSearchKeywords string
+	// ToolUsage is the size-bounded usage guidance annotation on the Tool.
+	ToolUsage string
+	// ToolExamples is the size-bounded string encoding example arguments. The
+	// descriptor projection validates its JSON before returning it to callers.
+	ToolExamples string
 
 	// Revision is the active Tool definition, including its schemas, aliases,
 	// and captured source generation. It belongs to Connection.Id.
@@ -84,13 +89,16 @@ func (s *service) GetToolExecutionSnapshot(ctx context.Context, id apid.ID) (*To
 	columns = append(columns, "t.name", "t.created_at", "t.updated_at", "t.labels", "source_binding.tool_set_id", "COALESCE(source_tool_set.name, '')")
 	fields := append(result.Revision.fields(), result.Connection.fields()...)
 	fields = append(fields, result.Connector.fields()...)
-	fields = append(fields, &result.ToolName, &result.ToolCreatedAt, &result.ToolUpdatedAt, &result.ToolLabels, &result.ToolSetId, &result.ToolSetName, &result.ToolSearchKeywords)
+	fields = append(fields, &result.ToolName, &result.ToolCreatedAt, &result.ToolUpdatedAt, &result.ToolLabels, &result.ToolSetId, &result.ToolSetName)
+	fields = append(fields, &result.ToolSearchKeywords, &result.ToolUsage, &result.ToolExamples)
 
 	// All mutable pointers and their dependent records are read by the same
 	// statement. Separate GetConnection/GetConnectorGeneration calls could
 	// otherwise combine an older Tool definition with a newly migrated client.
 	err := s.sq.Select(columns...).
-		Column(s.toolSearchKeywordsColumn()).
+		Column(s.boundedToolAnnotationColumn(toolschema.SearchKeywordsAnnotation, toolschema.MaxSearchKeywordsBytes)).
+		Column(s.boundedToolAnnotationColumn(toolschema.UsageAnnotation, toolschema.MaxUsageAnnotationBytes)).
+		Column(s.boundedToolAnnotationColumn(toolschema.ExamplesAnnotation, toolschema.MaxExamplesAnnotationBytes)).
 		From(ToolsTable + " t").
 		Join(ToolRevisionsTable + " r ON r.tool_id = t.id AND r.revision = t.active_revision").
 		Join(ConnectionsTable + " cxn ON cxn.id = t.connection_id AND cxn.id = r.connection_id AND cxn.namespace = t.namespace").

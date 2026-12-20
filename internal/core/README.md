@@ -155,6 +155,13 @@ The scan projects this one annotation when it contains at most 1024 bytes of
 valid UTF-8 text. For example, `appointments meetings scheduling` lets agents
 find the calendar Tool using those words.
 
+Full `DescribeTool` responses can include `usage` and `examples` from the
+authorized Tool's `agent.authproxy.net/usage` and `agent.authproxy.net/examples`
+annotations. The snapshot reads only those keys, with 2 KiB and 8 KiB limits.
+Examples are preserved as raw JSON argument objects. Invalid optional values
+are omitted independently. Search pages use the shared descriptor projection
+without this additional metadata.
+
 The ranker inspects up to 4 KiB of each description and accepts up to 512 bytes and
 16 distinct words per query. It keeps a bounded batch in the selected order.
 By default an empty query lists by Tool ID ascending and a text search ranks by

@@ -6,10 +6,12 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	authcore "github.com/rmorlok/authproxy/internal/apauth/core"
 	"github.com/rmorlok/authproxy/internal/apid"
 	"github.com/rmorlok/authproxy/internal/schema/api"
+	"github.com/rmorlok/authproxy/internal/schema/common"
 	connectionschema "github.com/rmorlok/authproxy/internal/schema/resources/connection"
 	toolschema "github.com/rmorlok/authproxy/internal/schema/resources/tools"
 )
@@ -19,8 +21,9 @@ const maxToolDescriptorDescriptionRunes = 512
 
 // DescribeTool returns usage metadata for the same captured revision and
 // connection that passed invocation authorization. It supports none, compact,
-// or full schemas, with full as the default. Missing Tools and Tools without a
-// matching invocation grant both return ErrNotFound.
+// or full schemas, with full as the default. Full descriptions may include
+// bounded usage guidance and argument examples from the authorized Tool.
+// Missing Tools and Tools without a matching invocation grant return ErrNotFound.
 func (s *service) DescribeTool(
 	ctx context.Context,
 	ra *authcore.RequestAuth,
@@ -46,7 +49,25 @@ func (s *service) DescribeTool(
 	if err != nil {
 		return nil, err
 	}
-	return s.projectToolDescriptor(ctx, authorized, detail)
+	descriptor, err := s.projectToolDescriptor(ctx, authorized, detail)
+	if err != nil || detail != api.ToolSchemaDetailFull {
+		return descriptor, err
+	}
+
+	// Optional display annotations must never prevent discovery of the Tool.
+	// Read only the fields captured with the authorized revision, and leave them
+	// out of the shared projection so search pages stay focused on finding Tools.
+	snapshot := authorized.snapshot
+	if usage := snapshot.ToolUsage; len(usage) <= toolschema.MaxUsageAnnotationBytes && utf8.ValidString(usage) {
+		descriptor.Usage = strings.TrimSpace(usage)
+	}
+	if text := snapshot.ToolExamples; len(text) != 0 && len(text) <= toolschema.MaxExamplesAnnotationBytes && utf8.ValidString(text) {
+		examples := common.RawJSON(text)
+		if api.ValidateToolDescriptorExamples(examples) == nil {
+			descriptor.Examples = examples
+		}
+	}
+	return descriptor, nil
 }
 
 // projectToolDescriptor constructs usage metadata and evaluates readiness from
