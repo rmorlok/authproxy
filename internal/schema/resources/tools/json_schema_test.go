@@ -64,6 +64,16 @@ func TestCompileOutputSchemaChecksValues(t *testing.T) {
 	assert.Nil(t, schema)
 }
 
+// TestCompiledSchemaEnumDiagnostic preserves literal percent signs in enum
+// values when the native engine reports a mismatch.
+func TestCompiledSchemaEnumDiagnostic(t *testing.T) {
+	schema, err := CompileOutputSchema(common.RawJSON(`{"enum":["50%"]}`))
+	require.NoError(t, err)
+
+	// The enum text has already been formatted before it reaches validation.
+	require.ErrorContains(t, schema.Validate("75%"), `value must be "50%"`)
+}
+
 // TestCompileInputSchemaBoundsNumbers verifies that the digit budget includes
 // the mantissa and the magnitude of either exponent sign.
 func TestCompileInputSchemaBoundsNumbers(t *testing.T) {
