@@ -205,8 +205,8 @@ func validateToolSetSelectorRevision(revision uint64) error {
 
 // replaceToolSetSelectorTx replaces existing's connection selector within tx
 // when its selector revision still equals expectedRevision, advancing the
-// revision even for an identical policy. existing must be the live row read
-// within tx. It records nothing; the caller records the Spec change.
+// revision even for an identical policy. The caller must lock the ToolSet
+// before reading existing within tx and record the Spec change on success.
 func (s *service) replaceToolSetSelectorTx(
 	ctx context.Context,
 	tx *sql.Tx,
@@ -224,8 +224,7 @@ func (s *service) replaceToolSetSelectorTx(
 		return nil, fmt.Errorf("invalid toolset connection selector: %w", err)
 	}
 
-	// The conditional UPDATE is the concurrency guarantee when the caller has
-	// not locked the row.
+	// Enforce the expected revision on the write as well as the locked read.
 	var result ToolSet
 	err := s.sq.
 		Update(ToolSetsTable).

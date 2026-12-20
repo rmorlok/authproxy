@@ -329,41 +329,18 @@ func (s *service) UpdateToolSetConnectionSelector(
 	expectedRevision uint64,
 	selector toolsetschema.ConnectionSelector,
 ) (*ToolSet, error) {
-	if err := validateToolSetSelectorRevision(expectedRevision); err != nil {
-		return nil, err
-	}
-
-	var result *ToolSet
-	err := s.transactionWithResourceChanges(ctx, func(tx *sql.Tx, changes *resourceChangeRecorder) error {
-		existing, err := s.getToolSet(ctx, tx, sq.Eq{"id": id})
-		if err != nil {
-			return err
-		}
-
-		if result, err = s.replaceToolSetSelectorTx(
-			ctx,
-			tx,
-			existing,
-			expectedRevision,
-			selector,
-		); err != nil {
-			return err
-		}
-
-		// Every accepted selector write is a spec change, matching the revision
-		// bump.
-		return changes.recordChange(
-			ResourceChangeKindToolSet,
-			result.Id,
-			result.Namespace,
-			ResourceChangeAspectSpec,
-		)
+	// The release path locks the ToolSet before reading its revision. Otherwise
+	// a concurrent SQLite writer can leave us with a stale read snapshot that
+	// cannot be upgraded to a write transaction to check the revision.
+	result, err := s.WriteToolSetRelease(ctx, id, ToolSetReleaseWrite{
+		Selector:                 &selector,
+		ExpectedSelectorRevision: expectedRevision,
 	})
 	if err != nil {
 		return nil, err
 	}
 
-	return result, nil
+	return result.ToolSet, nil
 }
 
 // UpdateToolSetMetadata replaces a live ToolSet's name, user labels, and
