@@ -103,9 +103,13 @@ func (s *service) ListAgentConnections(
 			return nil
 		}
 
-		index, found := slices.BinarySearchFunc(items, id, func(item api.AgentConnectionSummary, id string) int {
-			return cmp.Compare(item.ID, id)
-		})
+		index, found := slices.BinarySearchFunc(
+			items,
+			id,
+			func(item api.AgentConnectionSummary, id string) int {
+				return cmp.Compare(item.ID, id)
+			},
+		)
 		if found || index == limit+1 {
 			return nil
 		}

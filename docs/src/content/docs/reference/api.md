@@ -267,6 +267,38 @@ request events, task history, or other operational projections as if they were
 durable resources. See [connector migration notifications](/operations/connector-generation-migrations/#notifications)
 for the separate actor-specific notification projection and its view actions.
 
+## Agent connection discovery
+
+Use `GET /api/v1/agent/connections?limit=5` on the application or Admin API to
+list connections visible through a permitted current Tool or an effective
+`connections:proxy` grant. A permitted Tool can confer visibility even when
+its connection is unavailable. The `canProxy` flag reports permission to
+send raw proxy requests through the connection.
+
+```json
+{
+  "apiVersion": "authproxy.net/v1alpha1",
+  "kind": "AgentConnectionList",
+  "metadata": {},
+  "items": [
+    {
+      "apiVersion": "authproxy.net/v1alpha1",
+      "kind": "AgentConnection",
+      "id": "cxn_01example0000001",
+      "name": "google-calendar",
+      "canProxy": false
+    }
+  ]
+}
+```
+
+Results are unique by connection ID and ordered by ID ascending. Set `limit`
+between 1 and 100 to control page size (default 5). If `metadata.continue`
+is present, repeat the limit and provide the URL-encoded token in `continue`.
+Changes to caller permissions or the visible catalog require restarting the
+list. Requests without matching grants return an empty `items` array.
+Responses use `Cache-Control: private, no-store`.
+
 ## Agent Tool discovery
 
 Use `GET /api/v1/agent/tools` on the application or Admin API to list or search

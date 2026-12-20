@@ -28,3 +28,10 @@ type ListToolDescriptorsResponseJson struct {
 	ResourceListJson
 	Items []ToolDescriptorJson `json:"items" binding:"required"`
 }
+
+// ListAgentConnectionsResponseJson documents the minimal connection projection
+// in the shared list envelope, including its opaque continuation metadata.
+type ListAgentConnectionsResponseJson struct {
+	ResourceListJson
+	Items []schemaapi.AgentConnectionSummary `json:"items" binding:"required"`
+}
