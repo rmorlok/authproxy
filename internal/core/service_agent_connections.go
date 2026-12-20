@@ -66,14 +66,14 @@ func (s *service) ListAgentConnections(
 	query = query.WithDefaults()
 	limit := *query.Limit
 
-	permissionData, err := requestPermissionFingerprint(ra)
+	permissionFingerprint, err := ra.PermissionFingerprint()
 	if err != nil {
 		return nil, err
 	}
 
 	bindings := agentConnectionCursor{
 		Purpose:          agentConnectionCursorPurpose,
-		ScopeFingerprint: sha256Hex(permissionData),
+		ScopeFingerprint: permissionFingerprint,
 		Limit:            limit,
 	}
 

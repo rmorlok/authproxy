@@ -291,7 +291,7 @@ func (r *KeysRoutes) list(gctx *gin.Context) {
 	if req.Cursor != nil {
 		ex, err = r.core.ListKeysFromCursor(ctx, *req.Cursor)
 		if err != nil {
-			apgin.WriteError(gctx, nil, httperr.InternalServerErrorMsg("failed to list keys from cursor", httperr.WithInternalErr(err)))
+			apgin.WriteError(gctx, nil, httperr.RequestValidationErr(err, httperr.WithResponseMsg("invalid cursor")))
 			val.MarkErrorReturn()
 			return
 		}

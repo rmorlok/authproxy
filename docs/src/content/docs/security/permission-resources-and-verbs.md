@@ -22,12 +22,17 @@ dimension. Prefer the explicit values below for least-privilege grants.
 | `keys` | `create`, `delete`, `get`, `list`, `update` | Reusable signing and encryption-key resources; `delete` also gates `DELETE /keys/{id}/unused`, which rejects namespace references and encryption history |
 | `namespaces` | `create`, `get`, `list`, `update` | Namespace records, metadata, and namespace key assignments |
 | `rate_limits` | `create`, `delete`, `get`, `list`, `update` | Rate-limit rules, overrides, and related evaluation endpoints |
-| `request-events` | `get`, `list` | Individual and listed proxy request events |
+| `request-events` | `get`, `list` | Individual and listed proxy request events. Lists intersect the requested namespace with the caller's grants before pagination |
 | `secrets` | `replay` | Unredacted replay of secret-tagged fields in an otherwise authorized API response |
 | `tools` | `create`, `delete`, `get`, `list`, `update` | Management of standalone Tool definitions under `/tools`. Generated Tools are readable here and updated through their ToolSet |
 | `toolsets` | `create`, `delete`, `get`, `list`, `list/generations`, `update` | ToolSet definitions and generations under `/toolsets`. `create` also gates new draft generations. `update` gates logical metadata and selector changes, draft edits, and publication. `get` limits which ToolSets `GET /connections/{id}/toolsets` returns. `list/generations` also gates the target of a binding migration |
 | `task_monitoring` | `get`, `list`, `manage` | Asynq queue, server, scheduler, and task inspection or mutation |
 | `workflow_monitoring` | `get`, `list`, `manage` | Workflow instance inspection, cancellation, and removal |
+
+For [paginated lists](/reference/api/#list-order-and-pagination), the cursor
+is valid only for the same collection path, actor, and authorization context.
+Changing JWT restrictions invalidates the cursor even if the new token still
+allows the route.
 
 ## Specialized Verbs
 

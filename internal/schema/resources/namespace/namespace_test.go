@@ -615,6 +615,8 @@ func TestNamespaces(t *testing.T) {
 	})
 }
 
+// TestConstrainMatcher checks that intersections are symmetric and never
+// broaden either grant, regardless of the length of a namespace segment.
 func TestConstrainMatcher(t *testing.T) {
 	tests := []struct {
 		name     string
@@ -662,6 +664,28 @@ func TestConstrainMatcher(t *testing.T) {
 			matcher1: "root.child",
 			matcher2: "root.child.grandchild",
 			ok:       false,
+		},
+		{
+			// A literal segment of the same length as ".**" is still exact.
+			name:     "exact child excludes its parent",
+			matcher1: "root.private.ab",
+			matcher2: "root.private",
+			ok:       false,
+		},
+		{
+			// The narrower matcher can be shorter than the wildcard grant.
+			name:     "one character child",
+			matcher1: "root.**",
+			matcher2: "root.a",
+			ok:       true,
+			result:   "root.a",
+		},
+		{
+			name:     "two character child",
+			matcher1: "root.**",
+			matcher2: "root.ab",
+			ok:       true,
+			result:   "root.ab",
 		},
 		{
 			name:     "NoMatchWithWildcardAndMismatchingNamespace",
