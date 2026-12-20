@@ -53,14 +53,20 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout,
 		SilenceUsage:  true,
 		SilenceErrors: true,
 	}
+
 	root.CompletionOptions.DisableDefaultCmd = true
 	root.SetArgs(args)
 	root.SetOut(stdout)
 	root.SetErr(stderr)
 	root.AddCommand(newConnectionsCommand(getenv), newToolsCommand(getenv))
+
 	if err := root.ExecuteContext(ctx); err != nil {
 		exitCode := exitUsage
-		diagnostic := failure{Code: "local_error", Message: err.Error()}
+		diagnostic := failure{
+			Code:    "local_error",
+			Message: err.Error(),
+		}
+
 		var discovery *discoveryError
 		if errors.As(err, &discovery) {
 			exitCode = exitAPI
@@ -76,8 +82,11 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout,
 				}
 			}
 		}
+
 		_ = json.NewEncoder(stderr).Encode(diagnostic)
+
 		return exitCode
 	}
+
 	return 0
 }

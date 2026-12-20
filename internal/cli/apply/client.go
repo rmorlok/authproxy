@@ -71,13 +71,20 @@ func NewClient(options ClientOptions) (*Client, error) {
 	if options.Signer != nil {
 		authorize = options.Signer.SignAuthHeader
 	}
-	api, err := apiclient.NewClient(endpoint, options.ApiNameForErr(), options.Timeout, authorize)
+
+	api, err := apiclient.NewClient(
+		endpoint,
+		options.ApiNameForErr(),
+		options.Timeout,
+		authorize,
+	)
 	if errors.Is(err, apiclient.ErrAuthorizationRequired) {
 		return nil, fmt.Errorf("request signer is required")
 	}
 	if err != nil {
 		return nil, err
 	}
+
 	return &Client{
 		api:    api,
 		scheme: registry.NewResourceScheme(),

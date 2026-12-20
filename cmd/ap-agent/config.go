@@ -33,9 +33,11 @@ func loadClient(getenv func(string) string) (*apiclient.Client, error) {
 	} else {
 		rawToken = getenv(tokenSetting)
 	}
+
 	if len(rawToken) > maxAgentTokenBytes {
 		return nil, errors.New(tokenSetting + " exceeds the 64 KiB token limit")
 	}
+
 	token := strings.TrimSpace(rawToken)
 	if token == "" {
 		if tokenSetting == "AUTHPROXY_TOKEN_FILE" {
@@ -43,6 +45,7 @@ func loadClient(getenv func(string) string) (*apiclient.Client, error) {
 		}
 		return nil, errors.New("set AUTHPROXY_TOKEN or AUTHPROXY_TOKEN_FILE")
 	}
+
 	// A bearer token must fit in a single header value. The server validates
 	// the token format, signature, and expiry.
 	for i := 0; i < len(token); i++ {
@@ -51,10 +54,16 @@ func loadClient(getenv func(string) string) (*apiclient.Client, error) {
 		}
 	}
 
-	client, err := apiclient.NewClient(serviceURL, "API", apiclient.DefaultRequestTimeout, jwt.NewSigner(token).SignAuthHeader)
+	client, err := apiclient.NewClient(
+		serviceURL,
+		"API", // serviceName
+		apiclient.DefaultRequestTimeout,
+		jwt.NewSigner(token).SignAuthHeader,
+	)
 	if err != nil {
 		return nil, errors.New("AUTHPROXY_URL must be a valid HTTP or HTTPS service URL without credentials, query, or fragment")
 	}
+
 	return client, nil
 }
 

@@ -20,6 +20,7 @@ func newConnectionsCommand(getenv func(string) string) *cobra.Command {
 	group := &cobra.Command{Use: "connections", Short: "Discover permitted connections"}
 	var limit int
 	var continuation string
+
 	list := &cobra.Command{
 		Use:   "list",
 		Short: "List one page of permitted connections",
@@ -41,9 +42,12 @@ func newConnectionsCommand(getenv func(string) string) *cobra.Command {
 			})
 		},
 	}
+
 	list.Flags().IntVar(&limit, "limit", api.DefaultAgentConnectionListLimit, "Page size (1–100)")
 	list.Flags().StringVar(&continuation, "continue", "", "Continuation from the preceding page")
+
 	group.AddCommand(list)
+
 	return group
 }
 
@@ -93,6 +97,7 @@ func newToolSearchCommand(getenv func(string) string) *cobra.Command {
 			})
 		},
 	}
+
 	search.Flags().IntVar(&limit, "limit", api.DefaultToolSearchLimit, "Page size (1–100)")
 	search.Flags().StringVar(&detail, "schema", string(api.ToolSchemaDetailCompact), "Schema detail (none, compact, full)")
 	search.Flags().StringVar(&query.LabelSelector, "label-selector", "", "Select Tools by label")
@@ -100,6 +105,7 @@ func newToolSearchCommand(getenv func(string) string) *cobra.Command {
 	search.Flags().StringVar(&orderBy, "order-by", "", "Sort by id, created_at, updated_at, or relevance with optional asc or desc")
 	search.Flags().BoolVar(&query.IncludeUnavailable, "include-unavailable", false, "Include permitted unavailable Tools")
 	search.Flags().StringVar(&query.Continue, "continue", "", "Continuation from the preceding page")
+
 	return search
 }
 
