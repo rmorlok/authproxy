@@ -378,21 +378,22 @@ func (s *service) UpdateConnectionName(ctx context.Context, id apid.ID, name sco
 	return s.GetConnection(ctx, id)
 }
 
-// DeleteConnection soft-deletes a connection and records a deleted change when
-// this call is the one that deleted it. Deleting an already deleted connection
-// still succeeds and refreshes its timestamps, as before, but records nothing.
-// It returns ErrNotFound when no connection has id.
+// DeleteConnection soft-deletes a connection and its active credentials in
+// one transaction, recording a Deleted change for a live connection. A repeat
+// deletion refreshes the connection's timestamps and records no change. It
+// returns ErrNotFound when no connection has id.
 func (s *service) DeleteConnection(ctx context.Context, id apid.ID) error {
 	return s.transactionWithResourceChanges(ctx, func(tx *sql.Tx, changes *resourceChangeRecorder) error {
 		now := apctx.GetClock(ctx).Now()
 
-		// Delete a live row first, recording the deletion only if this call is
-		// the one that deleted it.
+		update := s.sq.Update(ConnectionsTable).
+			Set("updated_at", now).
+			Set("deleted_at", now).
+			Where(sq.Eq{"id": id})
+
+		// Record a deletion only for a connection that was live.
 		deleted, err := changes.updateOneAndRecord(
-			s.sq.Update(ConnectionsTable).
-				Set("updated_at", now).
-				Set("deleted_at", now).
-				Where(sq.Eq{"id": id, "deleted_at": nil}),
+			update.Where(sq.Eq{"deleted_at": nil}),
 			resourceChangeTarget{
 				Kind:       ResourceChangeKindConnection,
 				ResourceId: id,
@@ -403,35 +404,29 @@ func (s *service) DeleteConnection(ctx context.Context, id apid.ID) error {
 			return fmt.Errorf("failed to soft delete connection: %w", err)
 		}
 
-		if deleted {
-			return nil
+		if !deleted {
+			// Refresh an existing tombstone and report a missing connection.
+			dbResult, err := update.RunWith(tx).ExecContext(ctx)
+			if err != nil {
+				return fmt.Errorf("failed to soft delete connection: %w", err)
+			}
+
+			affected, err := dbResult.RowsAffected()
+			if err != nil {
+				return fmt.Errorf("failed to soft delete connection: %w", err)
+			}
+			if affected == 0 {
+				return ErrNotFound
+			}
+			if affected > 1 {
+				return errors.New("multiple connections were soft deleted")
+			}
 		}
 
-		// No live row: keep the previous behavior of refreshing an already
-		// deleted row, and report a missing one.
-		dbResult, err := s.sq.
-			Update(ConnectionsTable).
-			Set("updated_at", now).
-			Set("deleted_at", now).
-			Where(sq.Eq{"id": id}).
-			RunWith(tx).
-			ExecContext(ctx)
-		if err != nil {
-			return fmt.Errorf("failed to soft delete connection: %w", err)
-		}
-
-		affected, err := dbResult.RowsAffected()
-		if err != nil {
-			return fmt.Errorf("failed to soft delete connection: %w", err)
-		}
-		if affected == 0 {
-			return ErrNotFound
-		}
-		if affected > 1 {
-			return errors.New("multiple connections were soft deleted")
-		}
-
-		return nil
+		// Holding the parent write lock makes this the final credential write
+		// for a deleted connection. Rotations waiting on the lock will fail.
+		_, err = s.softDeleteActiveConnectionCredentials(ctx, tx, id, now)
+		return err
 	})
 }
 

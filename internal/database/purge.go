@@ -13,6 +13,7 @@ import (
 var tablesToPurge = []string{
 	ActorTable,
 	ConnectionsTable,
+	ConnectionCredentialsTable,
 	ConnectorsTable,
 	DataEncryptionKeysTable,
 	KeysTable,
