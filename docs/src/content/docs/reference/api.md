@@ -353,6 +353,20 @@ may depend on annotation values retain their original content. Use `schema=none`
 to omit both schemas. The `schema` response field reports the detail returned.
 An unsupported value returns `400 Bad Request`.
 
+Full descriptions can also return `usage` and `examples`. Define them in the
+Tool's annotations, or in an explicit ToolSet's Tool template annotations.
+
+```yaml
+metadata:
+  annotations:
+    agent.authproxy.net/usage: Use the team's calendar slug and set a small limit.
+    agent.authproxy.net/examples: '[{"calendar":"engineering","limit":5}]'
+```
+
+Usage accepts up to 2 KiB of UTF-8 text. Examples accept up to 8 KiB of UTF-8
+JSON and must be an array of argument objects. An invalid or oversized value is
+omitted independently. Request a full description to load these fields.
+
 An authorized Tool with known unavailability still returns `200 OK`, with
 `readiness.state` set to `unavailable` and a reason. For example, its connection
 may need setup. `connectionHealth`, when present, describes probe or credential

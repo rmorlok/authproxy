@@ -208,7 +208,7 @@ func (s *service) listToolCandidates(
 		"source_binding.tool_set_id",
 		"r.source_generation",
 	).
-		Column(s.toolSearchKeywordsColumn()).
+		Column(s.boundedToolAnnotationColumn(toolschema.SearchKeywordsAnnotation, toolschema.MaxSearchKeywordsBytes)).
 		From(ToolsTable + " t").
 		Join(NamespacesTable + " n ON n.path = t.namespace").
 		Join(ConnectionsTable + " c ON c.id = t.connection_id AND c.namespace = t.namespace").
@@ -329,18 +329,17 @@ func (s *service) listToolCandidates(
 	return page, nil
 }
 
-// toolSearchKeywordsColumn selects the bounded keyword annotation from the
-// Tool row aliased as t. It avoids transferring the unrelated annotation map
-// or oversized text for either candidate scans or execution snapshots.
-func (s *service) toolSearchKeywordsColumn() sq.Sqlizer {
-	key := toolschema.SearchKeywordsAnnotation
+// boundedToolAnnotationColumn selects a string annotation from the Tool row
+// aliased as t. Missing, non-string, and oversized values contribute an empty
+// string so callers never transfer the full annotation map or oversized text.
+func (s *service) boundedToolAnnotationColumn(key string, maxBytes int) sq.Sqlizer {
 	if s.cfg.GetProvider() == config.DatabaseProviderPostgres {
 		return sq.Expr(`CASE WHEN jsonb_typeof(t.annotations -> CAST(? AS text)) = 'string'
 			AND octet_length(t.annotations ->> CAST(? AS text)) <= ?
-			THEN t.annotations ->> CAST(? AS text) ELSE '' END`, key, key, toolschema.MaxSearchKeywordsBytes, key)
+			THEN t.annotations ->> CAST(? AS text) ELSE '' END`, key, key, maxBytes, key)
 	}
 	path := `$."` + key + `"`
 	return sq.Expr(`CASE WHEN json_type(t.annotations, ?) = 'text'
 		AND length(CAST(json_extract(t.annotations, ?) AS BLOB)) <= ?
-		THEN json_extract(t.annotations, ?) ELSE '' END`, path, path, toolschema.MaxSearchKeywordsBytes, path)
+		THEN json_extract(t.annotations, ?) ELSE '' END`, path, path, maxBytes, path)
 }

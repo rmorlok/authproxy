@@ -222,6 +222,52 @@ func TestToolExecutionSnapshotSearchKeywords(t *testing.T) {
 	require.Empty(t, snapshot.ToolSearchKeywords)
 }
 
+// TestToolExecutionSnapshotGuidance checks the allowlisted, byte-bounded Tool
+// strings on both providers. JSON examples remain raw for descriptor validation.
+func TestToolExecutionSnapshotGuidance(t *testing.T) {
+	f := newToolExecutionSnapshotFixture(t)
+	usageKey, examplesKey := toolschema.UsageAnnotation, toolschema.ExamplesAnnotation
+	_, err := f.db.UpdateConnectionAnnotations(f.ctx, f.connection.Id, map[string]string{
+		usageKey: "private parent guidance", examplesKey: `[{"secret":"private parent examples"}]`,
+	})
+	require.NoError(t, err)
+	usage := strings.Repeat("é", toolschema.MaxUsageAnnotationBytes/2)
+	examples := `[{ "id": 9007199254740993, "detail": null }]`
+	examples += strings.Repeat(" ", toolschema.MaxExamplesAnnotationBytes-len(examples))
+	for _, test := range []struct {
+		name                   string
+		annotations            Annotations
+		wantUsage, wantExample string
+	}{
+		{"missing", Annotations{"note": "unrelated"}, "", ""},
+		{"exact byte limits", Annotations{usageKey: usage, examplesKey: examples}, usage, examples},
+		{"oversized UTF-8 usage", Annotations{usageKey: usage + "é", examplesKey: examples}, "", examples},
+		{"oversized examples", Annotations{usageKey: usage, examplesKey: examples + " "}, usage, ""},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			// Read the same Tool after changing its annotations. Only the stored
+			// Tool values at or below their individual bounds are copied out.
+			f.tool.Annotations = test.annotations
+			_, err := f.db.UpdateStandaloneTool(f.ctx, f.tool, f.tool.ActiveRevision, f.revision.EncryptedDefinition, f.revision.DefinitionDigest)
+			require.NoError(t, err)
+			snapshot, err := f.db.GetToolExecutionSnapshot(f.ctx, f.tool.Id)
+			require.NoError(t, err)
+			require.Equal(t, test.wantUsage, snapshot.ToolUsage)
+			require.Equal(t, test.wantExample, snapshot.ToolExamples)
+		})
+	}
+
+	// Non-string legacy values are omitted while the snapshot stays available.
+	s := f.db.(*service)
+	_, err = s.sq.Update(ToolsTable).Set("annotations", `{"agent.authproxy.net/usage":{"detail":"hidden"},"agent.authproxy.net/examples":[{}]}`).
+		Where(sq.Eq{"id": f.tool.Id}).RunWith(s.db).ExecContext(f.ctx)
+	require.NoError(t, err)
+	snapshot, err := f.db.GetToolExecutionSnapshot(f.ctx, f.tool.Id)
+	require.NoError(t, err)
+	require.Empty(t, snapshot.ToolUsage)
+	require.Empty(t, snapshot.ToolExamples)
+}
+
 // TestToolExecutionSnapshotConcurrentSearchMetadata verifies that simultaneous
 // reads of updated Tools capture the labels, keywords, and revision together.
 func TestToolExecutionSnapshotConcurrentSearchMetadata(t *testing.T) {
@@ -277,6 +323,8 @@ func snapshotInventoryForTest(t *testing.T) *toolSetInventoryFixture {
 	f := explicitInventoryForTest(t, 1)
 	f.ctx = apctx.WithFixedClock(f.ctx, time.Date(2026, 11, 1, 12, 0, 0, 123456789, time.UTC))
 	f.request.Tools[0].Tool.Annotations[toolschema.SearchKeywordsAnnotation] = "generated operation"
+	f.request.Tools[0].Tool.Annotations[toolschema.UsageAnnotation] = "Generated guidance"
+	f.request.Tools[0].Tool.Annotations[toolschema.ExamplesAnnotation] = `[{"team":"engineering"}]`
 	require.NoError(t, f.db.CreateNamespace(f.ctx, &Namespace{Path: "root.provider"}))
 	connector := testConnectorWithDefinition(f.connection.ConnectorId, "root.provider", "provider", 1)
 	connector.State = ConnectorGenerationStatePrimary
@@ -292,6 +340,13 @@ func snapshotInventoryForTest(t *testing.T) *toolSetInventoryFixture {
 func TestToolExecutionSnapshotGeneratedPin(t *testing.T) {
 	f := snapshotInventoryForTest(t)
 	id := f.request.Tools[0].Tool.Id
+	// Connection annotations with the same keys cannot replace generated
+	// guidance because the execution snapshot uses the Tool row.
+	_, err := f.db.UpdateConnectionAnnotations(f.ctx, f.connection.Id, map[string]string{
+		toolschema.UsageAnnotation:    "Connection-only guidance",
+		toolschema.ExamplesAnnotation: `[{"account":"private"}]`,
+	})
+	require.NoError(t, err)
 	tool, err := f.db.GetTool(f.ctx, id)
 	require.NoError(t, err)
 	first, err := f.db.GetToolExecutionSnapshot(f.ctx, id)
@@ -299,6 +354,8 @@ func TestToolExecutionSnapshotGeneratedPin(t *testing.T) {
 	require.Equal(t, tool.Name, first.ToolName)
 	require.Equal(t, tool.Labels, first.ToolLabels)
 	require.Equal(t, "generated operation", first.ToolSearchKeywords)
+	require.Equal(t, "Generated guidance", first.ToolUsage)
+	require.Equal(t, `[{"team":"engineering"}]`, first.ToolExamples)
 	require.Equal(t, f.toolSet.Id, first.ToolSetId)
 	require.Equal(t, f.toolSet.Name, first.ToolSetName)
 	require.Equal(t, f.request.Generation, *first.Revision.SourceGeneration)

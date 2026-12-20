@@ -9,6 +9,15 @@ const (
 
 	// MaxSearchKeywordsBytes bounds the annotation text used for search.
 	MaxSearchKeywordsBytes = 1024
+
+	// UsageAnnotation contains plain-text guidance for a full Tool description.
+	UsageAnnotation = "agent.authproxy.net/usage"
+	// ExamplesAnnotation contains a JSON array of invocation argument objects.
+	ExamplesAnnotation = "agent.authproxy.net/examples"
+	// MaxUsageAnnotationBytes bounds the UTF-8 guidance text exposed to agents.
+	MaxUsageAnnotationBytes = 2048
+	// MaxExamplesAnnotationBytes bounds the encoded examples array exposed to agents.
+	MaxExamplesAnnotationBytes = 8192
 )
 
 // BoundedSearchKeywords returns keyword text that search can safely consume.
