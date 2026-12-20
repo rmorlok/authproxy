@@ -14,7 +14,35 @@ go run ./cmd/cli <command>           # from a checkout
 go install ./cmd/cli && ap <command> # installed as $GOBIN/ap
 ```
 
-The rest of this doc uses `ap <command>` for brevity.
+## Agent discovery
+
+Use `ap-agent` to discover connections and Tools with a scoped JWT supplied by
+your host application. Build it from a checkout with `go install ./cmd/ap-agent`
+or run it with `go run ./cmd/ap-agent`.
+
+```bash
+export AUTHPROXY_URL=https://authproxy.example.test
+export AUTHPROXY_TOKEN_FILE=/run/secrets/authproxy-jwt
+
+ap-agent connections list
+ap-agent tools search 'calendar events' --limit 5
+ap-agent tools describe tol_01example0000001
+```
+
+Set `AUTHPROXY_URL` to the service base URL. The client appends `/api/v1`. It
+reads `AUTHPROXY_TOKEN_FILE` on every command when set, and otherwise uses
+`AUTHPROXY_TOKEN`. Each token source accepts up to 64 KiB. A failure reading the
+configured token file fails the command.
+
+List and search return one JSON page. When a page has `metadata.continue`, use
+`--continue` with the same filters and limit. Search defaults to compact schemas.
+Describe defaults to full schemas and can include Tool-authored usage and
+argument examples. Both accept `--schema none|compact|full`. To search a single
+connection, use `--label-selector 'apxy/cxn/-/id=cxn_01example0000001'`.
+
+Results go to stdout. Failures write a JSON diagnostic to stderr and exit with
+`2` for a local error or `3` for a discovery request or response error. HTTP
+failures include `httpStatus`, including `401` when the JWT has expired.
 
 ## Configuration
 

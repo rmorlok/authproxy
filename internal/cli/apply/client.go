@@ -1,12 +1,10 @@
 package apply
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -15,6 +13,7 @@ import (
 
 	"github.com/rmorlok/authproxy/internal/apauth/jwt"
 	"github.com/rmorlok/authproxy/internal/apserde"
+	"github.com/rmorlok/authproxy/internal/cli/apiclient"
 	apiv1alpha1 "github.com/rmorlok/authproxy/internal/schema/api/v1alpha1"
 	"github.com/rmorlok/authproxy/internal/schema/registry"
 	"github.com/rmorlok/authproxy/internal/schema/resources/meta"
@@ -22,16 +21,20 @@ import (
 	"github.com/rmorlok/authproxy/internal/util"
 )
 
-const DefaultRequestTimeout = 30 * time.Second
+// DefaultRequestTimeout is the CLI's default deadline for a cluster request.
+const DefaultRequestTimeout = apiclient.DefaultRequestTimeout
 
 // ErrRequestFailed reports a transport failure without exposing URLs or other
 // potentially sensitive transport details. Callers may retry read-only startup
 // preparation; a failed mutation must never be retried automatically.
-var ErrRequestFailed = errors.New("API request failed")
+var ErrRequestFailed = apiclient.ErrRequestFailed
 
 // ErrResourceNotFound identifies HTTP 404 responses and required lookups with
 // no matching resource.
-var ErrResourceNotFound = errors.New("not found")
+var ErrResourceNotFound = apiclient.ErrResourceNotFound
+
+// APIError is the shared HTTP status error for a failed API request.
+type APIError = apiclient.APIError
 
 // ClientOptions selects a single cluster service. Timeout zero disables the
 // deadline; CLI callers should use DefaultRequestTimeout unless overridden.
@@ -53,65 +56,39 @@ func (co ClientOptions) ApiNameForErr() string {
 // Client supplies ordinary REST operations and batch preparation. Mutations are
 // never retried and batches do not imply transactional semantics.
 type Client struct {
-	baseURL string
-	signer  jwt.Signer
-	http    *http.Client
-	scheme  *registry.ResourceScheme
+	api    *apiclient.Client
+	scheme *registry.ResourceScheme
 }
 
+// NewClient selects the application or Admin API and attaches the request signer.
 func NewClient(options ClientOptions) (*Client, error) {
 	endpoint := options.APIURL
 	if options.Admin {
 		endpoint = options.AdminAPIURL
 	}
 
-	u, err := url.Parse(endpoint)
-
-	if err != nil ||
-		u.Host == "" ||
-		(u.Scheme != "http" && u.Scheme != "https") ||
-		u.User != nil ||
-		u.RawQuery != "" ||
-		u.Fragment != "" {
-		return nil, fmt.Errorf(
-			"a valid %s service URL without credentials, query or fragment is required",
-			options.ApiNameForErr(),
-		)
+	var authorize func(*http.Request)
+	if options.Signer != nil {
+		authorize = options.Signer.SignAuthHeader
 	}
 
-	if options.Signer == nil {
+	api, err := apiclient.NewClient(
+		endpoint,
+		options.ApiNameForErr(),
+		options.Timeout,
+		authorize,
+	)
+	if errors.Is(err, apiclient.ErrAuthorizationRequired) {
 		return nil, fmt.Errorf("request signer is required")
 	}
-
-	if options.Timeout < 0 {
-		return nil, fmt.Errorf("request timeout cannot be negative")
+	if err != nil {
+		return nil, err
 	}
 
 	return &Client{
-		baseURL: strings.TrimRight(endpoint, "/") + "/api/v1",
-		signer:  options.Signer,
-		scheme:  registry.NewResourceScheme(),
-		http: &http.Client{
-			Timeout: options.Timeout,
-			CheckRedirect: func(*http.Request, []*http.Request) error {
-				return http.ErrUseLastResponse
-			},
-		},
+		api:    api,
+		scheme: registry.NewResourceScheme(),
 	}, nil
-}
-
-// APIError exposes the status without echoing response bodies that may contain
-// sensitive submitted values. It remains inspectable with errors.As.
-type APIError struct{ StatusCode int }
-
-func (e *APIError) Error() string {
-	return fmt.Sprintf("AuthProxy API returned HTTP %d (%s)", e.StatusCode, http.StatusText(e.StatusCode))
-}
-
-// Is lets callers recognize a missing resource while preserving the HTTP
-// status for callers that inspect APIError directly.
-func (e *APIError) Is(target error) bool {
-	return target == ErrResourceNotFound && e.StatusCode == http.StatusNotFound
 }
 
 // LiveResource contains a typed resource and transport redaction information.
@@ -420,63 +397,18 @@ func (c *Client) decodeLive(
 	return live, nil
 }
 
+// request includes the redaction bit apply needs to compare live resources.
 func (c *Client) request(
 	ctx context.Context,
 	method, path string,
 	query url.Values,
 	body []byte,
 ) (data []byte, redacted bool, err error) {
-	endpoint := c.baseURL + "/" + path
-
-	if len(query) > 0 {
-		endpoint += "?" + query.Encode()
-	}
-
-	req, err := http.NewRequestWithContext(ctx, method, endpoint, bytes.NewReader(body))
+	data, headers, err := c.api.Request(ctx, method, path, query, body)
 	if err != nil {
-		return nil, false, fmt.Errorf("cannot construct API request")
+		return nil, false, err
 	}
-
-	req.Header.Set("Accept", "application/json")
-	if body != nil {
-		req.Header.Set("Content-Type", "application/json")
-	}
-
-	c.signer.SignAuthHeader(req)
-
-	resp, err := c.http.Do(req)
-	if err != nil {
-		if ctx.Err() != nil {
-			return nil, false, ctx.Err()
-		}
-		if errors.Is(err, context.DeadlineExceeded) {
-			return nil, false, fmt.Errorf("API request timed out: %w", context.DeadlineExceeded)
-		}
-		return nil, false, ErrRequestFailed
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, false, &APIError{StatusCode: resp.StatusCode}
-	}
-
-	data, err = io.ReadAll(io.LimitReader(resp.Body, maxSourceBytes+1))
-	if err != nil {
-		if ctx.Err() != nil {
-			return nil, false, ctx.Err()
-		}
-		if errors.Is(err, context.DeadlineExceeded) {
-			return nil, false, fmt.Errorf("API response timed out: %w", context.DeadlineExceeded)
-		}
-
-		return nil, false, fmt.Errorf("cannot read API response")
-	}
-
-	if len(data) > maxSourceBytes {
-		return nil, false, fmt.Errorf("API response exceeds 16 MiB limit")
-	}
-
-	return data, resp.Header.Get(apserde.RedactedHeader) == "true", nil
+	return data, headers.Get(apserde.RedactedHeader) == "true", nil
 }
 
 func (c *Client) createBody(doc Document) ([]byte, error) {
