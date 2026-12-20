@@ -8,11 +8,11 @@ import (
 	"strings"
 
 	"github.com/hashicorp/go-multierror"
-	jsonschemav5 "github.com/santhosh-tekuri/jsonschema/v5"
 	"gopkg.in/yaml.v3"
 
 	"github.com/rmorlok/authproxy/internal/apjs"
 	"github.com/rmorlok/authproxy/internal/schema/common"
+	"github.com/rmorlok/authproxy/internal/thirdparty/jsonschema"
 	"github.com/rmorlok/authproxy/internal/util"
 )
 
@@ -591,7 +591,7 @@ func (s *SetupFlowStep) ValidateAndMergeData(stepId string, data json.RawMessage
 
 // validateDataAgainstSchema validates JSON data against a JSON Schema.
 func validateDataAgainstSchema(data json.RawMessage, schema json.RawMessage) error {
-	compiler := jsonschemav5.NewCompiler()
+	compiler := jsonschema.NewCompiler()
 	if err := compiler.AddResource("schema.json", bytes.NewReader(schema)); err != nil {
 		return fmt.Errorf("invalid JSON schema: %w", err)
 	}

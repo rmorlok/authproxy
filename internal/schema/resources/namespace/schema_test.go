@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	jsonschemav5 "github.com/santhosh-tekuri/jsonschema/v5"
+	"github.com/rmorlok/authproxy/internal/thirdparty/jsonschema"
 	"github.com/stretchr/testify/require"
 )
 
@@ -15,7 +15,7 @@ type schemaId struct {
 	Id string `json:"$id"`
 }
 
-func loadSchema(t *testing.T, c *jsonschemav5.Compiler, path string) string {
+func loadSchema(t *testing.T, c *jsonschema.Compiler, path string) string {
 	schemaBytes, err := os.ReadFile(path)
 	require.NoError(t, err)
 
@@ -114,7 +114,7 @@ func TestSchema(t *testing.T) {
 
 	for _, entity := range entities {
 		t.Run(entity.name, func(t *testing.T) {
-			c := jsonschemav5.NewCompiler()
+			c := jsonschema.NewCompiler()
 			_ = loadSchema(t, c, "../../common/schema.json")
 			_ = loadSchema(t, c, "../meta/schema.json")
 			sid := loadSchema(t, c, "./schema.json")
@@ -156,7 +156,7 @@ func TestSchema(t *testing.T) {
 }
 
 func TestNamespaceResourceSchema(t *testing.T) {
-	c := jsonschemav5.NewCompiler()
+	c := jsonschema.NewCompiler()
 	_ = loadSchema(t, c, "../../common/schema.json")
 	_ = loadSchema(t, c, "../meta/schema.json")
 	sid := loadSchema(t, c, "./schema.json")
@@ -213,7 +213,7 @@ func TestNamespaceResourceSchema(t *testing.T) {
 }
 
 func TestNamespacePatchSchema(t *testing.T) {
-	c := jsonschemav5.NewCompiler()
+	c := jsonschema.NewCompiler()
 	_ = loadSchema(t, c, "../../common/schema.json")
 	_ = loadSchema(t, c, "../meta/schema.json")
 	sid := loadSchema(t, c, "./schema.json")

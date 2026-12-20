@@ -1,3 +1,4 @@
+// AuthProxy modified this package documentation to describe the local loader API.
 /*
 Package jsonschema provides json-schema compilation and validation.
 
@@ -27,7 +28,7 @@ Features:
   - base64
   - implements following contentMediaType (supports user-defined)
   - application/json
-  - can load from files/http/https/string/[]byte/io.Reader (supports user-defined)
+  - supports files, in-memory sources, and caller-supplied resource loaders
 
 The schema is compiled against the version specified in "$schema" property.
 If "$schema" property is missing, it uses latest draft which currently implemented
@@ -38,11 +39,8 @@ You can force to use specific draft,  when "$schema" is missing, as follows:
 	compiler := jsonschema.NewCompiler()
 	compiler.Draft = jsonschema.Draft4
 
-This package supports loading json-schema from filePath and fileURL.
-
-To load json-schema from HTTPURL, add following import:
-
-	import _ "github.com/santhosh-tekuri/jsonschema/v5/httploader"
+The default resource loader handles file URLs. Set Compiler.LoadURL to select
+a different resource loading policy for that compiler.
 
 you can validate yaml documents. see https://play.golang.org/p/sJy1qY7dXgA
 */

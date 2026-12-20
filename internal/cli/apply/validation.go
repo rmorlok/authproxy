@@ -6,7 +6,7 @@ import (
 
 	"github.com/rmorlok/authproxy/internal/schema"
 	"github.com/rmorlok/authproxy/internal/schema/resources/meta"
-	jsonschema "github.com/santhosh-tekuri/jsonschema/v5"
+	"github.com/rmorlok/authproxy/internal/thirdparty/jsonschema"
 )
 
 type Validation string

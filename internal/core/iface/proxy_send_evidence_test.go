@@ -7,14 +7,14 @@ import (
 	"testing"
 
 	"github.com/rmorlok/authproxy/internal/schema/common"
-	jsonschemav5 "github.com/santhosh-tekuri/jsonschema/v5"
+	"github.com/rmorlok/authproxy/internal/thirdparty/jsonschema"
 	"github.com/stretchr/testify/require"
 )
 
 // TestProxyResponseSendEvidenceSchema checks the real serialized runtime
 // envelope, including its existing null body fields, against the public schema.
 func TestProxyResponseSendEvidenceSchema(t *testing.T) {
-	compiler := jsonschemav5.NewCompiler()
+	compiler := jsonschema.NewCompiler()
 	var apiSchemaID string
 	for _, path := range []string{"../../schema/common/schema.json", "../../schema/api/schema.json"} {
 		encoded, err := os.ReadFile(path)

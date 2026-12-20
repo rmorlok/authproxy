@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/rmorlok/authproxy/internal/thirdparty/jsonschema"
 	"github.com/rmorlok/authproxy/internal/util"
-	jsonschemav5 "github.com/santhosh-tekuri/jsonschema/v5"
 	"github.com/stretchr/testify/require"
 )
 
@@ -17,7 +17,7 @@ type schemaId struct {
 	Id string `json:"$id"`
 }
 
-func loadSchema(t *testing.T, c *jsonschemav5.Compiler, path string) string {
+func loadSchema(t *testing.T, c *jsonschema.Compiler, path string) string {
 	t.Helper()
 	schemaBytes, err := os.ReadFile(path)
 	require.NoError(t, err)
@@ -36,7 +36,7 @@ func loadSchema(t *testing.T, c *jsonschemav5.Compiler, path string) string {
 const commonSchemaPath = "../../../internal/schema/common/schema.json"
 
 func Test_SchemaAgainstRealData(t *testing.T) {
-	c := jsonschemav5.NewCompiler()
+	c := jsonschema.NewCompiler()
 
 	_ = loadSchema(t, c, commonSchemaPath)
 	sid := loadSchema(t, c, "./schema.json")
@@ -142,7 +142,7 @@ func TestSchema(t *testing.T) {
 
 	for _, tc := range tests {
 		t.Run(tc.Def, func(t *testing.T) {
-			c := jsonschemav5.NewCompiler()
+			c := jsonschema.NewCompiler()
 
 			_ = loadSchema(t, c, commonSchemaPath)
 			sid := loadSchema(t, c, "./schema.json")

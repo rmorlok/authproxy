@@ -64,6 +64,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 WORKDIR /app
 
 COPY --from=backend-builder /demo-shell /app/demo-shell
+COPY --from=backend-builder /build/internal/thirdparty/jsonschema/LICENSE /usr/share/doc/authproxy/jsonschema-LICENSE
 
 # Default listen port — overridable via PORT env var (see
 # demos/shell/backend/main.go).

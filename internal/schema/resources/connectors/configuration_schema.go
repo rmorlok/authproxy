@@ -6,7 +6,7 @@ import (
 	"fmt"
 
 	"github.com/rmorlok/authproxy/internal/schema/common"
-	jsonschemav5 "github.com/santhosh-tekuri/jsonschema/v5"
+	"github.com/rmorlok/authproxy/internal/thirdparty/jsonschema"
 )
 
 // ConnectionConfigurationJSONSchema returns a JSON Schema describing the
@@ -71,7 +71,7 @@ func ConnectionConfigurationMatchesJSONSchema(
 	schema common.RawJSON,
 	configuration map[string]any,
 ) (bool, error) {
-	compiled, err := jsonschemav5.CompileString(
+	compiled, err := jsonschema.CompileString(
 		"connection-configuration.json",
 		string(schema),
 	)
