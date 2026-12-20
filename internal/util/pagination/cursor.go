@@ -23,8 +23,19 @@ type cursorScope struct {
 
 // WithCursorScope binds cursors to one collection path and authorization context.
 // Resolve the fingerprint lazily so requests that never page pay no hashing cost.
-func WithCursorScope(ctx context.Context, path string, fingerprint func() (string, error)) context.Context {
-	return context.WithValue(ctx, cursorScopeKey{}, cursorScope{path: path, fingerprint: fingerprint})
+func WithCursorScope(
+	ctx context.Context,
+	path string,
+	fingerprint func() (string, error),
+) context.Context {
+	return context.WithValue(
+		ctx,
+		cursorScopeKey{},
+		cursorScope{
+			path:        path,
+			fingerprint: fingerprint,
+		},
+	)
 }
 
 // cursorPrefix is authenticated by the same encryption as the saved filters.
@@ -36,10 +47,12 @@ func cursorPrefix(ctx context.Context) ([]byte, error) {
 	if !ok {
 		return nil, nil
 	}
+
 	fingerprint, err := scope.fingerprint()
 	if err != nil {
 		return nil, fmt.Errorf("failed to fingerprint cursor permissions: %w", err)
 	}
+
 	digest := sha256.Sum256([]byte(fingerprint + "\n" + scope.path))
 	return append([]byte("list:v1:"), digest[:]...), nil
 }
@@ -55,9 +68,11 @@ func MakeCursor(ctx context.Context, enc CursorEncryptor, c interface{}) (string
 	if err != nil {
 		return "", err
 	}
+
 	if prefix != nil {
 		data = append(prefix, data...)
 	}
+
 	ef, err := enc.EncryptGlobal(ctx, data)
 	if err != nil {
 		return "", fmt.Errorf("failed to encrypt cursor: %w", err)

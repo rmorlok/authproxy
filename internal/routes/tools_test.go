@@ -98,7 +98,15 @@ func newToolsTestSetup(t *testing.T, opts ...core.Option) (*toolsTestSetup, map[
 		connections[key] = connection
 	}
 
-	return &toolsTestSetup{Gin: r, Cfg: cfg, Auth: auth, AuthUtil: authUtil, Db: db, Encrypt: e, Core: c}, connections
+	return &toolsTestSetup{
+		Gin:      r,
+		Cfg:      cfg,
+		Auth:     auth,
+		AuthUtil: authUtil,
+		Db:       db,
+		Encrypt:  e,
+		Core:     c,
+	}, connections
 }
 
 // do sends a signed JSON request with the supplied permissions.

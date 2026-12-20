@@ -125,7 +125,12 @@ func (r *ConnectionsRoutes) listToolSetBindings(gctx *gin.Context) {
 
 		// Even a scope-bound cursor only filters namespaces in SQL. Check
 		// individual ToolSet IDs against the current grants on every page.
-		if requestAuth.Allows(binding.GetToolSetNamespace(), "toolsets", "get", binding.GetToolSetId().String()) {
+		if requestAuth.Allows(
+			binding.GetToolSetNamespace(),
+			"toolsets", // resource
+			"get",      // verb
+			binding.GetToolSetId().String(),
+		) {
 			items = append(items, *binding.GetResource())
 		}
 	}
