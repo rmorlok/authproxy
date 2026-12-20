@@ -1,3 +1,4 @@
+// Modified by AuthProxy to meter resource discovery and reference resolution.
 package jsonschema
 
 import (
@@ -52,13 +53,15 @@ func (r *resource) fillSubschemas(c *Compiler, res *resource) error {
 	if r.subresources == nil {
 		r.subresources = make(map[string]*resource)
 	}
-	if err := r.draft.listSubschemas(res, r.baseURL(res.floc), r.subresources); err != nil {
+	if err := r.draft.listSubschemas(c.work, res, r.baseURL(c.work, res.floc), r.subresources); err != nil {
 		return err
 	}
 
 	// ensure subresource.url uniqueness
+	c.work.charge(len(r.subresources))
 	url2floc := make(map[string]string)
 	for _, sr := range r.subresources {
+		c.work.charge(len(sr.url))
 		if sr.url != "" {
 			if floc, ok := url2floc[sr.url]; ok {
 				return fmt.Errorf("jsonschema: %q and %q in %s have same canonical-uri", floc[1:], sr.floc[1:], r.url)
@@ -71,10 +74,13 @@ func (r *resource) fillSubschemas(c *Compiler, res *resource) error {
 }
 
 // listResources lists all subresources in res
-func (r *resource) listResources(res *resource) []*resource {
+func (r *resource) listResources(work *workMeter, res *resource) []*resource {
 	var result []*resource
+	work.charge(len(res.floc))
 	prefix := res.floc + "/"
+	work.chargeProduct(len(r.subresources), len(prefix))
 	for _, sr := range r.subresources {
+		work.charge(0)
 		if strings.HasPrefix(sr.floc, prefix) {
 			result = append(result, sr)
 		}
@@ -82,11 +88,17 @@ func (r *resource) listResources(res *resource) []*resource {
 	return result
 }
 
-func (r *resource) findResource(url string) *resource {
+// findResource finds a canonical resource URL inside the current document.
+func (r *resource) findResource(work *workMeter, url string) *resource {
+	work.charge(len(url))
 	if r.url == url {
 		return r
 	}
+	// Reserve the whole unordered scan so a hit does not get a cheaper budget
+	// just because the map happened to yield that resource first.
+	work.chargeProduct(len(r.subresources), max(1, len(url)))
 	for _, res := range r.subresources {
+		work.charge(0)
 		if res.url == url {
 			return res
 		}
@@ -96,6 +108,7 @@ func (r *resource) findResource(url string) *resource {
 
 // resolve fragment f with sr as base
 func (r *resource) resolveFragment(c *Compiler, sr *resource, f string) (*resource, error) {
+	c.work.charge(len(f))
 	if f == "#" || f == "#/" {
 		return sr, nil
 	}
@@ -103,17 +116,22 @@ func (r *resource) resolveFragment(c *Compiler, sr *resource, f string) (*resour
 	// resolve by anchor
 	if !strings.HasPrefix(f, "#/") {
 		// check in given resource
-		for _, anchor := range r.draft.anchors(sr.doc) {
+		for _, anchor := range r.draft.anchors(c.work, sr.doc) {
+			c.work.charge(len(f))
 			if anchor == f[1:] {
 				return sr, nil
 			}
 		}
 
 		// check in subresources that has same base url
+		c.work.charge(len(sr.floc))
 		prefix := sr.floc + "/"
+		c.work.chargeProduct(len(r.subresources), len(prefix))
 		for _, res := range r.subresources {
-			if strings.HasPrefix(res.floc, prefix) && r.baseURL(res.floc) == sr.url {
-				for _, anchor := range r.draft.anchors(res.doc) {
+			c.work.charge(0)
+			if strings.HasPrefix(res.floc, prefix) && r.baseURL(c.work, res.floc) == sr.url {
+				for _, anchor := range r.draft.anchors(c.work, res.doc) {
+					c.work.charge(len(f))
 					if anchor == f[1:] {
 						return res, nil
 					}
@@ -124,6 +142,7 @@ func (r *resource) resolveFragment(c *Compiler, sr *resource, f string) (*resour
 	}
 
 	// resolve by ptr
+	c.work.charge(len(sr.floc))
 	floc := sr.floc + f[1:]
 	if res, ok := r.subresources[floc]; ok {
 		return res, nil
@@ -132,6 +151,7 @@ func (r *resource) resolveFragment(c *Compiler, sr *resource, f string) (*resour
 	// non-standrad location
 	doc := r.doc
 	for _, item := range strings.Split(floc[2:], "/") {
+		c.work.charge(len(item))
 		item = strings.Replace(item, "~1", "/", -1)
 		item = strings.Replace(item, "~0", "~", -1)
 		item, err := url.PathUnescape(item)
@@ -158,7 +178,7 @@ func (r *resource) resolveFragment(c *Compiler, sr *resource, f string) (*resour
 		}
 	}
 
-	id, err := r.draft.resolveID(r.baseURL(floc), doc)
+	id, err := r.draft.resolveID(c.work, r.baseURL(c.work, floc), doc)
 	if err != nil {
 		return nil, err
 	}
@@ -170,8 +190,10 @@ func (r *resource) resolveFragment(c *Compiler, sr *resource, f string) (*resour
 	return res, nil
 }
 
-func (r *resource) baseURL(floc string) string {
+// baseURL finds the nearest resource ancestor with a canonical URL.
+func (r *resource) baseURL(work *workMeter, floc string) string {
 	for {
+		work.charge(len(floc))
 		if sr, ok := r.subresources[floc]; ok {
 			if sr.url != "" {
 				return sr.url
@@ -277,4 +299,20 @@ func unmarshal(r io.Reader) (interface{}, error) {
 		return nil, fmt.Errorf("invalid character %v after top-level value", t)
 	}
 	return doc, nil
+}
+
+// meteredSchemaReader charges resource bytes before the JSON decoder parses
+// them. Small reads keep checkpoints close together while a loader supplies data.
+type meteredSchemaReader struct {
+	r    io.Reader
+	work *workMeter
+}
+
+// Read checkpoints before each read and charges actual bytes, or one unit if
+// the reader makes no progress. It cannot interrupt an underlying blocked read.
+func (r meteredSchemaReader) Read(p []byte) (int, error) {
+	r.work.charge(0)
+	n, err := r.r.Read(p[:min(len(p), 4096)])
+	r.work.charge(max(1, n))
+	return n, err
 }

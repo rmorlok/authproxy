@@ -1,9 +1,10 @@
-// AuthProxy modified this file from jsonschema v5.3.1 to render enum diagnostic
-// text literally and satisfy Go's format-string check.
+// AuthProxy modified this file from jsonschema v5.3.1 to add opt-in evaluation
+// work and recursion limits, and to render enum diagnostic text literally.
 package jsonschema
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"hash/maphash"
@@ -167,10 +168,27 @@ func (s *Schema) hasVocab(name string) bool {
 // returns InfiniteLoopError if it detects loop during validation.
 // returns InvalidJSONTypeError if it detects any non json value in v.
 func (s *Schema) Validate(v interface{}) (err error) {
-	return s.validateValue(v, "")
+	return s.validateValue(v, "", nil)
 }
 
-func (s *Schema) validateValue(v interface{}, vloc string) (err error) {
+// ValidateWithLimits validates a JSON value with a fresh operation-local work
+// budget. Cancellation and exhausted work abort evaluation immediately at a
+// checkpoint, including within an alternative that would ignore a mismatch.
+func (s *Schema) ValidateWithLimits(ctx context.Context, value interface{}, limits WorkLimits) (err error) {
+	work, err := newWorkMeter(ctx, limits)
+	if err != nil {
+		return err
+	}
+	defer recoverWork(&err)
+
+	err = s.validateValue(value, "", work)
+	work.charge(0)
+	return err
+}
+
+// validateValue adapts recursive validation to the public schema error shape.
+// A shared meter also allows compilation to charge metaschema validation.
+func (s *Schema) validateValue(v interface{}, vloc string, work *workMeter) (err error) {
 	defer func() {
 		if r := recover(); r != nil {
 			switch r := r.(type) {
@@ -181,7 +199,8 @@ func (s *Schema) validateValue(v interface{}, vloc string) (err error) {
 			}
 		}
 	}()
-	if _, err := s.validate(nil, 0, "", v, vloc); err != nil {
+	if _, err := s.validate(nil, 0, "", v, vloc, work); err != nil {
+		work.charge(validationTextSteps(len(s.Location)))
 		ve := ValidationError{
 			KeywordLocation:         "",
 			AbsoluteKeywordLocation: s.Location,
@@ -193,9 +212,27 @@ func (s *Schema) validateValue(v interface{}, vloc string) (err error) {
 	return nil
 }
 
-// validate validates given value v with this schema.
-func (s *Schema) validate(scope []schemaRef, vscope int, spath string, v interface{}, vloc string) (result validationResult, err error) {
+// validate evaluates one schema visit with the meter shared by all children.
+func (s *Schema) validate(scope []schemaRef, vscope int, spath string, v interface{}, vloc string, work *workMeter) (result validationResult, err error) {
+	if work != nil {
+		work.enter()
+		defer work.leave()
+		work.charge(vscope)
+	}
 	validationError := func(keywordPath string, format string, a ...interface{}) *ValidationError {
+		if work != nil {
+			// Keyword locations concatenate the active schema paths. Charge
+			// path and value formatting before constructing the diagnostic.
+			work.charge(validationTextSteps(len(keywordPath)))
+			work.charge(validationTextSteps(len(s.Location)))
+			work.charge(validationTextSteps(len(vloc)))
+			for _, ref := range scope {
+				work.chargeProduct(len(scope), validationTextSteps(len(ref.path)))
+			}
+			for _, arg := range a {
+				chargeDiagnosticArg(work, arg)
+			}
+		}
 		return &ValidationError{
 			KeywordLocation:         keywordLocation(scope, keywordPath),
 			AbsoluteKeywordLocation: joinPtr(s.Location, keywordPath),
@@ -214,11 +251,14 @@ func (s *Schema) validate(scope []schemaRef, vscope int, spath string, v interfa
 	// populate result
 	switch v := v.(type) {
 	case map[string]interface{}:
+		work.charge(len(v))
 		result.unevalProps = make(map[string]struct{})
 		for pname := range v {
+			work.charge(validationTextSteps(len(pname)))
 			result.unevalProps[pname] = struct{}{}
 		}
 	case []interface{}:
+		work.charge(len(v))
 		result.unevalItems = make(map[int]struct{})
 		for i := range v {
 			result.unevalItems[i] = struct{}{}
@@ -228,21 +268,25 @@ func (s *Schema) validate(scope []schemaRef, vscope int, spath string, v interfa
 	validate := func(sch *Schema, schPath string, v interface{}, vpath string) error {
 		vloc := vloc
 		if vpath != "" {
+			work.charge(validationTextSteps(len(vloc)))
+			work.charge(validationTextSteps(len(vpath)))
 			vloc += "/" + vpath
 		}
-		_, err := sch.validate(scope, 0, schPath, v, vloc)
+		_, err := sch.validate(scope, 0, schPath, v, vloc, work)
 		return err
 	}
 
 	validateInplace := func(sch *Schema, schPath string) error {
-		vr, err := sch.validate(scope, vscope, schPath, v, vloc)
+		vr, err := sch.validate(scope, vscope, schPath, v, vloc, work)
 		if err == nil {
 			// update result
 			for pname := range result.unevalProps {
+				work.charge(validationTextSteps(len(pname)))
 				if _, ok := vr.unevalProps[pname]; !ok {
 					delete(result.unevalProps, pname)
 				}
 			}
+			work.charge(len(result.unevalItems))
 			for i := range result.unevalItems {
 				if _, ok := vr.unevalItems[i]; !ok {
 					delete(result.unevalItems, i)
@@ -263,11 +307,12 @@ func (s *Schema) validate(scope []schemaRef, vscope int, spath string, v interfa
 		vType := jsonType(v)
 		matched := false
 		for _, t := range s.Types {
+			work.charge(1)
 			if vType == t {
 				matched = true
 				break
 			} else if t == "integer" && vType == "number" {
-				num, _ := new(big.Rat).SetString(fmt.Sprint(v))
+				num := validationRat(work, v)
 				if num.IsInt() {
 					matched = true
 					break
@@ -282,7 +327,7 @@ func (s *Schema) validate(scope []schemaRef, vscope int, spath string, v interfa
 	var errors []error
 
 	if len(s.Constant) > 0 {
-		if !equals(v, s.Constant[0]) {
+		if !equals(v, s.Constant[0], work) {
 			switch jsonType(s.Constant[0]) {
 			case "object", "array":
 				errors = append(errors, validationError("const", "const failed"))
@@ -295,7 +340,7 @@ func (s *Schema) validate(scope []schemaRef, vscope int, spath string, v interfa
 	if len(s.Enum) > 0 {
 		matched := false
 		for _, item := range s.Enum {
-			if equals(v, item) {
+			if equals(v, item, work) {
 				matched = true
 				break
 			}
@@ -305,12 +350,19 @@ func (s *Schema) validate(scope []schemaRef, vscope int, spath string, v interfa
 		}
 	}
 
-	if s.format != nil && !s.format(v) {
-		var val = v
-		if v, ok := v.(string); ok {
-			val = quote(v)
+	if s.format != nil {
+		if text, ok := v.(string); ok {
+			work.charge(validationTextSteps(len(text)))
 		}
-		errors = append(errors, validationError("format", "%v is not valid %s", val, quote(s.Format)))
+		work.charge(1)
+		if !s.format(v) {
+			var val = v
+			if text, ok := v.(string); ok {
+				work.charge(validationTextSteps(len(text)))
+				val = quote(text)
+			}
+			errors = append(errors, validationError("format", "%v is not valid %s", val, quote(s.Format)))
+		}
 	}
 
 	switch v := v.(type) {
@@ -324,6 +376,7 @@ func (s *Schema) validate(scope []schemaRef, vscope int, spath string, v interfa
 		if len(s.Required) > 0 {
 			var missing []string
 			for _, pname := range s.Required {
+				work.charge(validationTextSteps(len(pname)))
 				if _, ok := v[pname]; !ok {
 					missing = append(missing, quote(pname))
 				}
@@ -334,6 +387,7 @@ func (s *Schema) validate(scope []schemaRef, vscope int, spath string, v interfa
 		}
 
 		for pname, sch := range s.Properties {
+			work.charge(validationTextSteps(len(pname)))
 			if pvalue, ok := v[pname]; ok {
 				delete(result.unevalProps, pname)
 				if err := validate(sch, "properties/"+escape(pname), pvalue, escape(pname)); err != nil {
@@ -344,6 +398,7 @@ func (s *Schema) validate(scope []schemaRef, vscope int, spath string, v interfa
 
 		if s.PropertyNames != nil {
 			for pname := range v {
+				work.charge(validationTextSteps(len(pname)))
 				if err := validate(s.PropertyNames, "propertyNames", pname, escape(pname)); err != nil {
 					errors = append(errors, err)
 				}
@@ -352,13 +407,16 @@ func (s *Schema) validate(scope []schemaRef, vscope int, spath string, v interfa
 
 		if s.RegexProperties {
 			for pname := range v {
+				work.charge(validationTextSteps(len(pname)))
 				if !isRegex(pname) {
 					errors = append(errors, validationError("", "patternProperty %s is not valid regex", quote(pname)))
 				}
 			}
 		}
 		for pattern, sch := range s.PatternProperties {
+			work.charge(1)
 			for pname, pvalue := range v {
+				chargeValidationPattern(work, pattern, pname)
 				if pattern.MatchString(pname) {
 					delete(result.unevalProps, pname)
 					if err := validate(sch, "patternProperties/"+escape(pattern.String()), pvalue, escape(pname)); err != nil {
@@ -370,11 +428,12 @@ func (s *Schema) validate(scope []schemaRef, vscope int, spath string, v interfa
 		if s.AdditionalProperties != nil {
 			if allowed, ok := s.AdditionalProperties.(bool); ok {
 				if !allowed && len(result.unevalProps) > 0 {
-					errors = append(errors, validationError("additionalProperties", "additionalProperties %s not allowed", result.unevalPnames()))
+					errors = append(errors, validationError("additionalProperties", "additionalProperties %s not allowed", result.unevalPnames(work)))
 				}
 			} else {
 				schema := s.AdditionalProperties.(*Schema)
 				for pname := range result.unevalProps {
+					work.charge(validationTextSteps(len(pname)))
 					if pvalue, ok := v[pname]; ok {
 						if err := validate(schema, "additionalProperties", pvalue, escape(pname)); err != nil {
 							errors = append(errors, err)
@@ -385,6 +444,7 @@ func (s *Schema) validate(scope []schemaRef, vscope int, spath string, v interfa
 			result.unevalProps = nil
 		}
 		for dname, dvalue := range s.Dependencies {
+			work.charge(validationTextSteps(len(dname)))
 			if _, ok := v[dname]; ok {
 				switch dvalue := dvalue.(type) {
 				case *Schema:
@@ -393,6 +453,7 @@ func (s *Schema) validate(scope []schemaRef, vscope int, spath string, v interfa
 					}
 				case []string:
 					for i, pname := range dvalue {
+						work.charge(validationTextSteps(len(pname)))
 						if _, ok := v[pname]; !ok {
 							errors = append(errors, validationError("dependencies/"+escape(dname)+"/"+strconv.Itoa(i), "property %s is required, if %s property exists", quote(pname), quote(dname)))
 						}
@@ -401,8 +462,10 @@ func (s *Schema) validate(scope []schemaRef, vscope int, spath string, v interfa
 			}
 		}
 		for dname, dvalue := range s.DependentRequired {
+			work.charge(validationTextSteps(len(dname)))
 			if _, ok := v[dname]; ok {
 				for i, pname := range dvalue {
+					work.charge(validationTextSteps(len(pname)))
 					if _, ok := v[pname]; !ok {
 						errors = append(errors, validationError("dependentRequired/"+escape(dname)+"/"+strconv.Itoa(i), "property %s is required, if %s property exists", quote(pname), quote(dname)))
 					}
@@ -410,6 +473,7 @@ func (s *Schema) validate(scope []schemaRef, vscope int, spath string, v interfa
 			}
 		}
 		for dname, sch := range s.DependentSchemas {
+			work.charge(validationTextSteps(len(dname)))
 			if _, ok := v[dname]; ok {
 				if err := validateInplace(sch, "dependentSchemas/"+escape(dname)); err != nil {
 					errors = append(errors, err)
@@ -429,7 +493,7 @@ func (s *Schema) validate(scope []schemaRef, vscope int, spath string, v interfa
 			outer1:
 				for i := 1; i < len(v); i++ {
 					for j := 0; j < i; j++ {
-						if equals(v[i], v[j]) {
+						if equals(v[i], v[j], work) {
 							errors = append(errors, validationError("uniqueItems", "items at index %d and %d are equal", j, i))
 							break outer1
 						}
@@ -441,7 +505,7 @@ func (s *Schema) validate(scope []schemaRef, vscope int, spath string, v interfa
 			outer2:
 				for i, item := range v {
 					h.Reset()
-					hash(item, &h)
+					hash(item, &h, work)
 					k := h.Sum64()
 					if err != nil {
 						panic(err)
@@ -449,7 +513,7 @@ func (s *Schema) validate(scope []schemaRef, vscope int, spath string, v interfa
 					arr, ok := m[k]
 					if ok {
 						for _, j := range arr {
-							if equals(v[j], item) {
+							if equals(v[j], item, work) {
 								errors = append(errors, validationError("uniqueItems", "items at index %d and %d are equal", j, i))
 								break outer2
 							}
@@ -527,6 +591,7 @@ func (s *Schema) validate(scope []schemaRef, vscope int, spath string, v interfa
 				}
 			}
 			if s.MinContains != -1 && matched < s.MinContains {
+				work.charge(len(causes))
 				errors = append(errors, validationError("minContains", "valid must be >= %d, but got %d", s.MinContains, matched).add(causes...))
 			}
 			if s.MaxContains != -1 && matched > s.MaxContains {
@@ -537,6 +602,7 @@ func (s *Schema) validate(scope []schemaRef, vscope int, spath string, v interfa
 	case string:
 		// minLength + maxLength
 		if s.MinLength != -1 || s.MaxLength != -1 {
+			work.charge(validationTextSteps(len(v)))
 			length := utf8.RuneCount([]byte(v))
 			if s.MinLength != -1 && length < s.MinLength {
 				errors = append(errors, validationError("minLength", "length must be >= %d, but got %d", s.MinLength, length))
@@ -546,8 +612,11 @@ func (s *Schema) validate(scope []schemaRef, vscope int, spath string, v interfa
 			}
 		}
 
-		if s.Pattern != nil && !s.Pattern.MatchString(v) {
-			errors = append(errors, validationError("pattern", "does not match pattern %s", quote(s.Pattern.String())))
+		if s.Pattern != nil {
+			chargeValidationPattern(work, s.Pattern, v)
+			if !s.Pattern.MatchString(v) {
+				errors = append(errors, validationError("pattern", "does not match pattern %s", quote(s.Pattern.String())))
+			}
 		}
 
 		// contentEncoding + contentMediaType
@@ -555,6 +624,7 @@ func (s *Schema) validate(scope []schemaRef, vscope int, spath string, v interfa
 			decoded := s.ContentEncoding == ""
 			var content []byte
 			if s.decoder != nil {
+				work.charge(validationTextSteps(len(v)))
 				b, err := s.decoder(v)
 				if err != nil {
 					errors = append(errors, validationError("contentEncoding", "value is not %s encoded", s.ContentEncoding))
@@ -564,13 +634,16 @@ func (s *Schema) validate(scope []schemaRef, vscope int, spath string, v interfa
 			}
 			if decoded && s.mediaType != nil {
 				if s.decoder == nil {
+					work.charge(validationTextSteps(len(v)))
 					content = []byte(v)
 				}
+				work.charge(validationTextSteps(len(content)))
 				if err := s.mediaType(content); err != nil {
 					errors = append(errors, validationError("contentMediaType", "value is not of mediatype %s", quote(s.ContentMediaType)))
 				}
 			}
 			if decoded && s.ContentSchema != nil {
+				work.charge(validationTextSteps(len(content)))
 				contentJSON, err := unmarshal(bytes.NewReader(content))
 				if err != nil {
 					errors = append(errors, validationError("contentSchema", "value is not valid json"))
@@ -588,28 +661,38 @@ func (s *Schema) validate(scope []schemaRef, vscope int, spath string, v interfa
 		var numVal *big.Rat
 		num := func() *big.Rat {
 			if numVal == nil {
-				numVal, _ = new(big.Rat).SetString(fmt.Sprint(v))
+				numVal = validationRat(work, v)
 			}
 			return numVal
 		}
 		f64 := func(r *big.Rat) float64 {
+			chargeValidationRat(work, r)
 			f, _ := r.Float64()
 			return f
 		}
-		if s.Minimum != nil && num().Cmp(s.Minimum) < 0 {
+		compare := func(bound *big.Rat) int {
+			value := num()
+			chargeValidationRat(work, value)
+			chargeValidationRat(work, bound)
+			return value.Cmp(bound)
+		}
+		if s.Minimum != nil && compare(s.Minimum) < 0 {
 			errors = append(errors, validationError("minimum", "must be >= %v but found %v", f64(s.Minimum), v))
 		}
-		if s.ExclusiveMinimum != nil && num().Cmp(s.ExclusiveMinimum) <= 0 {
+		if s.ExclusiveMinimum != nil && compare(s.ExclusiveMinimum) <= 0 {
 			errors = append(errors, validationError("exclusiveMinimum", "must be > %v but found %v", f64(s.ExclusiveMinimum), v))
 		}
-		if s.Maximum != nil && num().Cmp(s.Maximum) > 0 {
+		if s.Maximum != nil && compare(s.Maximum) > 0 {
 			errors = append(errors, validationError("maximum", "must be <= %v but found %v", f64(s.Maximum), v))
 		}
-		if s.ExclusiveMaximum != nil && num().Cmp(s.ExclusiveMaximum) >= 0 {
+		if s.ExclusiveMaximum != nil && compare(s.ExclusiveMaximum) >= 0 {
 			errors = append(errors, validationError("exclusiveMaximum", "must be < %v but found %v", f64(s.ExclusiveMaximum), v))
 		}
 		if s.MultipleOf != nil {
-			if q := new(big.Rat).Quo(num(), s.MultipleOf); !q.IsInt() {
+			value := num()
+			chargeValidationRat(work, value)
+			chargeValidationRat(work, s.MultipleOf)
+			if q := new(big.Rat).Quo(value, s.MultipleOf); !q.IsInt() {
 				errors = append(errors, validationError("multipleOf", "%v not multipleOf %v", v, f64(s.MultipleOf)))
 			}
 		}
@@ -636,6 +719,7 @@ func (s *Schema) validate(scope []schemaRef, vscope int, spath string, v interfa
 		if sch.RecursiveAnchor {
 			// recursiveRef based on scope
 			for _, e := range scope {
+				work.charge(1)
 				if e.schema.RecursiveAnchor {
 					sch = e.schema
 					break
@@ -651,11 +735,13 @@ func (s *Schema) validate(scope []schemaRef, vscope int, spath string, v interfa
 		if s.dynamicRefAnchor != "" && sch.DynamicAnchor == s.dynamicRefAnchor {
 			// dynamicRef based on scope
 			for i := len(scope) - 1; i >= 0; i-- {
+				work.charge(1)
 				sr := scope[i]
 				if sr.discard {
 					break
 				}
 				for _, da := range sr.schema.dynamicAnchors {
+					work.charge(validationTextSteps(len(da.DynamicAnchor)))
 					if da.DynamicAnchor == s.DynamicRef.DynamicAnchor && da != s.DynamicRef {
 						sch = da
 						break
@@ -690,6 +776,7 @@ func (s *Schema) validate(scope []schemaRef, vscope int, spath string, v interfa
 			}
 		}
 		if !matched {
+			work.charge(len(causes))
 			errors = append(errors, validationError("anyOf", "anyOf failed").add(causes...))
 		}
 	}
@@ -710,6 +797,7 @@ func (s *Schema) validate(scope []schemaRef, vscope int, spath string, v interfa
 			}
 		}
 		if matched == -1 {
+			work.charge(len(causes))
 			errors = append(errors, validationError("oneOf", "oneOf failed").add(causes...))
 		}
 	}
@@ -737,6 +825,7 @@ func (s *Schema) validate(scope []schemaRef, vscope int, spath string, v interfa
 	}
 
 	for _, ext := range s.Extensions {
+		work.charge(1)
 		if err := ext.Validate(ValidationContext{result, validate, validateInplace, validationError}, v); err != nil {
 			errors = append(errors, err)
 		}
@@ -747,6 +836,7 @@ func (s *Schema) validate(scope []schemaRef, vscope int, spath string, v interfa
 	case map[string]interface{}:
 		if s.UnevaluatedProperties != nil {
 			for pname := range result.unevalProps {
+				work.charge(validationTextSteps(len(pname)))
 				if pvalue, ok := v[pname]; ok {
 					if err := validate(s.UnevaluatedProperties, "unevaluatedProperties", pvalue, escape(pname)); err != nil {
 						errors = append(errors, err)
@@ -772,6 +862,7 @@ func (s *Schema) validate(scope []schemaRef, vscope int, spath string, v interfa
 	case 1:
 		return result, errors[0]
 	default:
+		work.charge(len(errors))
 		return result, validationError("", "").add(errors...) // empty message, used just for wrapping
 	}
 }
@@ -781,9 +872,12 @@ type validationResult struct {
 	unevalItems map[int]struct{}
 }
 
-func (vr validationResult) unevalPnames() string {
+// unevalPnames formats the names of properties that remain unevaluated.
+func (vr validationResult) unevalPnames(work *workMeter) string {
+	work.charge(len(vr.unevalProps))
 	pnames := make([]string, 0, len(vr.unevalProps))
 	for pname := range vr.unevalProps {
+		work.charge(validationTextSteps(len(pname)))
 		pnames = append(pnames, quote(pname))
 	}
 	return strings.Join(pnames, ", ")
@@ -810,8 +904,13 @@ func jsonType(v interface{}) string {
 	panic(InvalidJSONTypeError(fmt.Sprintf("%T", v)))
 }
 
-// equals tells if given two json values are equal or not.
-func equals(v1, v2 interface{}) bool {
+// equals compares two JSON values exactly, including numbers with different
+// representations. Each level of nested data shares the validation meter.
+func equals(v1, v2 interface{}, work *workMeter) bool {
+	if work != nil {
+		work.enter()
+		defer work.leave()
+	}
 	v1Type := jsonType(v1)
 	if v1Type != jsonType(v2) {
 		return false
@@ -823,7 +922,7 @@ func equals(v1, v2 interface{}) bool {
 			return false
 		}
 		for i := range arr1 {
-			if !equals(arr1[i], arr2[i]) {
+			if !equals(arr1[i], arr2[i], work) {
 				return false
 			}
 		}
@@ -834,8 +933,9 @@ func equals(v1, v2 interface{}) bool {
 			return false
 		}
 		for k, v1 := range obj1 {
+			work.charge(validationTextSteps(len(k)))
 			if v2, ok := obj2[k]; ok {
-				if !equals(v1, v2) {
+				if !equals(v1, v2, work) {
 					return false
 				}
 			} else {
@@ -844,15 +944,26 @@ func equals(v1, v2 interface{}) bool {
 		}
 		return true
 	case "number":
-		num1, _ := new(big.Rat).SetString(fmt.Sprint(v1))
-		num2, _ := new(big.Rat).SetString(fmt.Sprint(v2))
+		num1 := validationRat(work, v1)
+		num2 := validationRat(work, v2)
+		chargeValidationRat(work, num1)
+		chargeValidationRat(work, num2)
 		return num1.Cmp(num2) == 0
+	case "string":
+		work.charge(validationTextSteps(min(len(v1.(string)), len(v2.(string)))))
+		return v1 == v2
 	default:
 		return v1 == v2
 	}
 }
 
-func hash(v interface{}, h *maphash.Hash) {
+// hash writes the JSON value into the uniqueness hash, walking object keys in
+// sorted order so equal objects have the same hash.
+func hash(v interface{}, h *maphash.Hash, work *workMeter) {
+	if work != nil {
+		work.enter()
+		defer work.leave()
+	}
 	switch v := v.(type) {
 	case nil:
 		h.WriteByte(0)
@@ -865,32 +976,112 @@ func hash(v interface{}, h *maphash.Hash) {
 		}
 	case json.Number, float32, float64, int, int8, int32, int64, uint, uint8, uint32, uint64:
 		h.WriteByte(2)
-		num, _ := new(big.Rat).SetString(fmt.Sprint(v))
+		num := validationRat(work, v)
+		chargeValidationRat(work, num)
 		h.Write(num.Num().Bytes())
 		h.Write(num.Denom().Bytes())
 	case string:
+		work.charge(validationTextSteps(len(v)))
 		h.WriteByte(3)
 		h.WriteString(v)
 	case []interface{}:
 		h.WriteByte(4)
 		for _, item := range v {
-			hash(item, h)
+			hash(item, h, work)
 		}
 	case map[string]interface{}:
 		h.WriteByte(5)
+		work.charge(len(v))
 		props := make([]string, 0, len(v))
 		for prop := range v {
 			props = append(props, prop)
 		}
 		sort.Slice(props, func(i, j int) bool {
+			work.charge(validationTextSteps(min(len(props[i]), len(props[j]))))
 			return props[i] < props[j]
 		})
 		for _, prop := range props {
-			hash(prop, h)
-			hash(v[prop], h)
+			hash(prop, h, work)
+			work.charge(validationTextSteps(len(prop)))
+			hash(v[prop], h, work)
 		}
 	default:
 		panic(InvalidJSONTypeError(fmt.Sprintf("%T", v)))
+	}
+}
+
+// chargeDiagnosticArg accounts for formatting plain JSON data, including an
+// object or array rejected by a caller-supplied format callback.
+func chargeDiagnosticArg(work *workMeter, value interface{}) {
+	switch value := value.(type) {
+	case string:
+		work.charge(validationTextSteps(len(value)))
+	case json.Number:
+		work.charge(validationTextSteps(len(value)))
+	case map[string]interface{}:
+		work.enter()
+		defer work.leave()
+		work.charge(len(value))
+		for key, item := range value {
+			work.charge(validationTextSteps(len(key)))
+			chargeDiagnosticArg(work, item)
+		}
+	case []interface{}:
+		work.enter()
+		defer work.leave()
+		work.charge(len(value))
+		for _, item := range value {
+			chargeDiagnosticArg(work, item)
+		}
+	default:
+		work.charge(1)
+	}
+}
+
+// validationTextSteps estimates the work of processing a span of text in
+// 64-byte blocks, with a minimum charge for empty spans.
+func validationTextSteps(length int) int {
+	return length/64 + 1
+}
+
+// chargeValidationPattern accounts for both the regexp and the text it scans.
+func chargeValidationPattern(work *workMeter, pattern *regexp.Regexp, text string) {
+	if work != nil {
+		work.chargeProduct(validationTextSteps(len(pattern.String())), validationTextSteps(len(text)))
+	}
+}
+
+// validationRat parses a number exactly after charging for its spelling and
+// the magnitude of any exponent, which may require much more arithmetic work.
+func validationRat(work *workMeter, value interface{}) *big.Rat {
+	if number, ok := value.(json.Number); ok {
+		work.charge(validationTextSteps(len(number)))
+	}
+	token := fmt.Sprint(value)
+	if work != nil {
+		work.charge(validationTextSteps(len(token)))
+		if exponentIndex := strings.IndexAny(token, "eE"); exponentIndex >= 0 {
+			exponent := strings.TrimLeft(token[exponentIndex+1:], "+-")
+			magnitude, err := strconv.ParseUint(exponent, 10, strconv.IntSize-1)
+			if err != nil {
+				work.charge(-1)
+			}
+			work.charge(int(magnitude))
+		}
+	}
+	rational, ok := new(big.Rat).SetString(token)
+	if work != nil && !ok {
+		work.charge(-1)
+	}
+	return rational
+}
+
+// chargeValidationRat accounts for inspecting a rational number's integer
+// operands in machine-sized blocks before comparison or serialization.
+func chargeValidationRat(work *workMeter, number *big.Rat) {
+	if work != nil {
+		work.charge(number.Num().BitLen()/64 + 1)
+		work.charge(number.Denom().BitLen()/64 + 1)
 	}
 }
 

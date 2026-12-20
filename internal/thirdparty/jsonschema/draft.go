@@ -1,3 +1,4 @@
+// Modified by AuthProxy to meter draft-specific resource discovery.
 package jsonschema
 
 import (
@@ -67,17 +68,22 @@ func (d *Draft) getID(sch interface{}) string {
 	return id
 }
 
-func (d *Draft) resolveID(base string, sch interface{}) (string, error) {
-	id, _ := split(d.getID(sch)) // strip fragment
+// resolveID resolves the draft-specific identifier against its enclosing URL.
+func (d *Draft) resolveID(work *workMeter, base string, sch interface{}) (string, error) {
+	id := d.getID(sch)
+	work.charge(len(id))
+	id, _ = split(id) // strip fragment
 	if id == "" {
 		return "", nil
 	}
+	work.charge(len(base))
 	url, err := resolveURL(base, id)
 	url, _ = split(url) // strip fragment
 	return url, err
 }
 
-func (d *Draft) anchors(sch interface{}) []string {
+// anchors collects the static and dynamic anchors declared by a schema.
+func (d *Draft) anchors(work *workMeter, sch interface{}) []string {
 	m, ok := sch.(map[string]interface{})
 	if !ok {
 		return nil
@@ -86,7 +92,9 @@ func (d *Draft) anchors(sch interface{}) []string {
 	var anchors []string
 
 	// before draft2019, anchor is specified in id
-	_, f := split(d.getID(m))
+	id := d.getID(m)
+	work.charge(len(id))
+	_, f := split(id)
 	if f != "#" {
 		anchors = append(anchors, f[1:])
 	}
@@ -101,12 +109,16 @@ func (d *Draft) anchors(sch interface{}) []string {
 }
 
 // listSubschemas collects subschemas in r into rr.
-func (d *Draft) listSubschemas(r *resource, base string, rr map[string]*resource) error {
+func (d *Draft) listSubschemas(work *workMeter, r *resource, base string, rr map[string]*resource) error {
+	work.enter()
+	defer work.leave()
 	add := func(loc string, sch interface{}) error {
-		url, err := d.resolveID(base, sch)
+		url, err := d.resolveID(work, base, sch)
 		if err != nil {
 			return err
 		}
+		work.charge(len(r.floc))
+		work.charge(len(loc))
 		floc := r.floc + "/" + loc
 		sr := &resource{url: url, floc: floc, doc: sch}
 		rr[floc] = sr
@@ -115,14 +127,16 @@ func (d *Draft) listSubschemas(r *resource, base string, rr map[string]*resource
 		if url != "" {
 			base = url
 		}
-		return d.listSubschemas(sr, base, rr)
+		return d.listSubschemas(work, sr, base, rr)
 	}
 
 	sch, ok := r.doc.(map[string]interface{})
 	if !ok {
 		return nil
 	}
+	work.charge(len(d.subschemas))
 	for kw, pos := range d.subschemas {
+		work.charge(0)
 		v, ok := sch[kw]
 		if !ok {
 			continue
@@ -143,6 +157,7 @@ func (d *Draft) listSubschemas(r *resource, base string, rr map[string]*resource
 		}
 		if pos&item != 0 {
 			if v, ok := v.([]interface{}); ok {
+				work.charge(len(v))
 				for i, item := range v {
 					if err := add(kw+"/"+strconv.Itoa(i), item); err != nil {
 						return err
@@ -152,7 +167,9 @@ func (d *Draft) listSubschemas(r *resource, base string, rr map[string]*resource
 		}
 		if pos&prop != 0 {
 			if v, ok := v.(map[string]interface{}); ok {
+				work.charge(len(v))
 				for pname, pval := range v {
+					work.charge(len(pname))
 					if err := add(kw+"/"+escape(pname), pval); err != nil {
 						return err
 					}
