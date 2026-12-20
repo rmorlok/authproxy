@@ -1928,21 +1928,6 @@ func (mr *MockDBMockRecorder) NewestConnectorGenerationForId(ctx, id interface{}
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "NewestConnectorGenerationForId", reflect.TypeOf((*MockDB)(nil).NewestConnectorGenerationForId), ctx, id)
 }
 
-// NewestPublishedConnectorGenerationForId mocks base method.
-func (m *MockDB) NewestPublishedConnectorGenerationForId(ctx context.Context, id apid.ID) (*database.ConnectorWithDefinition, error) {
-	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "NewestPublishedConnectorGenerationForId", ctx, id)
-	ret0, _ := ret[0].(*database.ConnectorWithDefinition)
-	ret1, _ := ret[1].(error)
-	return ret0, ret1
-}
-
-// NewestPublishedConnectorGenerationForId indicates an expected call of NewestPublishedConnectorGenerationForId.
-func (mr *MockDBMockRecorder) NewestPublishedConnectorGenerationForId(ctx, id interface{}) *gomock.Call {
-	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "NewestPublishedConnectorGenerationForId", reflect.TypeOf((*MockDB)(nil).NewestPublishedConnectorGenerationForId), ctx, id)
-}
-
 // NotificationViewedMap mocks base method.
 func (m *MockDB) NotificationViewedMap(ctx context.Context, actorID apid.ID, ids []apid.ID) (map[apid.ID]time.Time, error) {
 	m.ctrl.T.Helper()
@@ -2550,21 +2535,6 @@ func (m *MockDB) SetResourceChangesCommittedHook(hook func()) {
 func (mr *MockDBMockRecorder) SetResourceChangesCommittedHook(hook interface{}) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "SetResourceChangesCommittedHook", reflect.TypeOf((*MockDB)(nil).SetResourceChangesCommittedHook), hook)
-}
-
-// UpdateActorAnnotations mocks base method.
-func (m *MockDB) UpdateActorAnnotations(ctx context.Context, id apid.ID, annotations map[string]string) (*database.Actor, error) {
-	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "UpdateActorAnnotations", ctx, id, annotations)
-	ret0, _ := ret[0].(*database.Actor)
-	ret1, _ := ret[1].(error)
-	return ret0, ret1
-}
-
-// UpdateActorAnnotations indicates an expected call of UpdateActorAnnotations.
-func (mr *MockDBMockRecorder) UpdateActorAnnotations(ctx, id, annotations interface{}) *gomock.Call {
-	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "UpdateActorAnnotations", reflect.TypeOf((*MockDB)(nil).UpdateActorAnnotations), ctx, id, annotations)
 }
 
 // UpdateActorName mocks base method.
