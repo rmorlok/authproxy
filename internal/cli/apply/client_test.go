@@ -26,9 +26,15 @@ func clientDoc(t *testing.T, kind, metadata, spec string) Document {
 }
 func testClient(t *testing.T, handler http.HandlerFunc, admin bool) *Client {
 	t.Helper()
+	return testClientWithTimeout(t, handler, admin, time.Second)
+}
+
+// testClientWithTimeout starts a fake service and applies the requested client deadline.
+func testClientWithTimeout(t *testing.T, handler http.HandlerFunc, admin bool, timeout time.Duration) *Client {
+	t.Helper()
 	server := httptest.NewServer(handler)
 	t.Cleanup(server.Close)
-	c, err := NewClient(ClientOptions{APIURL: server.URL, AdminAPIURL: server.URL, Admin: admin, Signer: jwt.NewSigner("test-token"), Timeout: time.Second})
+	c, err := NewClient(ClientOptions{APIURL: server.URL, AdminAPIURL: server.URL, Admin: admin, Signer: jwt.NewSigner("test-token"), Timeout: timeout})
 	require.NoError(t, err)
 	return c
 }
@@ -225,8 +231,8 @@ func TestHTTPFailuresTimeoutCancellationAndRedirect(t *testing.T) {
 			require.Equal(t, 1, calls)
 		})
 	}
-	c := testClient(t, func(w http.ResponseWriter, r *http.Request) { <-r.Context().Done() }, false)
-	c.http.Timeout = 10 * time.Millisecond
+	// Hold the response until the deadline to exercise request cancellation.
+	c := testClientWithTimeout(t, func(w http.ResponseWriter, r *http.Request) { <-r.Context().Done() }, false, 10*time.Millisecond)
 	_, err := c.Resolve(context.Background(), clientDoc(t, "Actor", "  name: bob\n  namespace: root", "{}"))
 	require.ErrorIs(t, err, context.DeadlineExceeded)
 	ctx, cancel := context.WithCancel(context.Background())
@@ -296,10 +302,13 @@ func TestRedactionMetadataAndExplicitGeneration(t *testing.T) {
 }
 
 func TestClientOptions(t *testing.T) {
+	// Malformed service URLs and options must fail without exposing credentials.
 	for _, options := range []ClientOptions{
 		{}, {APIURL: "http://example", Admin: true, Signer: jwt.NewSigner("token")},
 		{APIURL: "http://user:secret@example", Signer: jwt.NewSigner("token")},
 		{APIURL: "http://example?token=secret", Signer: jwt.NewSigner("token")},
+		{APIURL: "http://example?", Signer: jwt.NewSigner("token")},
+		{APIURL: "http://example#", Signer: jwt.NewSigner("token")},
 		{APIURL: "http://example", Signer: jwt.NewSigner("token"), Timeout: -1},
 	} {
 		_, err := NewClient(options)
@@ -318,14 +327,33 @@ func TestIncompletePageAndBodyTimeout(t *testing.T) {
 	}, false)
 	_, err := c.Resolve(context.Background(), doc)
 	require.ErrorContains(t, err, "incomplete")
-	c = testClient(t, func(w http.ResponseWriter, r *http.Request) {
+	// Flush the headers before blocking to exercise the deadline on body reads.
+	c = testClientWithTimeout(t, func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(200)
 		w.(http.Flusher).Flush()
 		<-r.Context().Done()
-	}, false)
-	c.http.Timeout = 10 * time.Millisecond
+	}, false, 10*time.Millisecond)
 	_, err = c.Resolve(context.Background(), doc)
 	require.ErrorIs(t, err, context.DeadlineExceeded)
+}
+
+// TestRequestRejectsOversizedResponse checks the shared transport's limit
+// before apply attempts to decode the returned resource.
+func TestRequestRejectsOversizedResponse(t *testing.T) {
+	// Write one byte beyond 16 MiB to establish that overflow is an error.
+	chunk := strings.Repeat(" ", 64<<10)
+	c := testClientWithTimeout(t, func(w http.ResponseWriter, _ *http.Request) {
+		for range 256 {
+			if _, err := io.WriteString(w, chunk); err != nil {
+				return
+			}
+		}
+		_, _ = io.WriteString(w, "x")
+	}, false, 5*time.Second)
+	data, redacted, err := c.request(t.Context(), http.MethodGet, "actors", nil, nil)
+	require.ErrorContains(t, err, "API response exceeds 16 MiB limit")
+	require.Nil(t, data)
+	require.False(t, redacted)
 }
 
 func TestFailedMutationIsNotRetried(t *testing.T) {
