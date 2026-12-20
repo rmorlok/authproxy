@@ -6,6 +6,13 @@ for that revision's invocations. It uses the same JSON Schema 2020-12 compiler
 as Tool authoring, including local references and the ban on loading schemas
 from the network or filesystem.
 
+Compilation applies a fixed limit to every number in the decoded input and
+output schemas. Mantissa digits plus the absolute decimal exponent must total at
+most 4096, including numbers nested in `enum`, `const`, and local reference targets.
+Accepted numbers retain their exact spelling and precision. This check runs
+before native compilation and is independent of the runtime `MaxNumberDigits`
+limit for decoded arguments and output.
+
 For example, a contact lookup can require an integer ID and return a name:
 
 ```go
@@ -76,13 +83,13 @@ including whitespace. Depth counts nested objects and arrays, starting at one
 for a root container. The value allowance counts containers and scalar values;
 object keys consume bytes but are not separate values.
 
-The number allowance counts mantissa digits plus the absolute decimal exponent.
-For example, `12e-3` consumes five digits of allowance. `MaxNumberDigits` must not
-exceed 4096, the maximum rational expansion allowance. This keeps numbers within
-the range supported by the schema library's rational-number conversions and
-bounds the expansion used by exact numeric comparisons: a short input such as
-`1e999999999` cannot trigger an enormous rational-number allocation. Accepted
-numbers are not rounded or rewritten.
+The runtime number allowance counts mantissa digits plus the absolute decimal
+exponent. For example, `12e-3` consumes five digits of allowance.
+`MaxNumberDigits` must not exceed 4096, the maximum rational expansion allowance.
+The bound keeps values within the range of the schema library's rational-number
+conversions for exact numeric comparisons. For example, the decoder rejects
+`1e999999999` before its exponent can trigger a large allocation. Accepted
+numbers retain their exact spelling and precision.
 
 Runtime errors are fixed categories: `ErrInvalidInput`, `ErrInvalidOutput`,
 `ErrLimit`, or a context cancellation/deadline error. They do not wrap parser or
@@ -90,12 +97,10 @@ schema diagnostics that could expose private values. Compilation errors describe
 trusted authored schemas and are intended for definition handling.
 
 Cancellation is checked while decoding and before and after schema evaluation.
-The schema library evaluates synchronously and has no interruption or evaluation
-step budget. These limits bound decoded data, **not** reference/composition
-expansion or evaluation time. Administrators remain responsible for the schemas
-they author. A true evaluation-work bound is still needed before this is used by
-public Tool invocation; returning early from a detached validation goroutine
-would leave that work running.
+The native compiler and evaluator run synchronously. Bounding their work and
+allowing cancellation during reference expansion, schema composition, and
+evaluation are separate prerequisites for public Tool invocation. Returning
+early from a detached validation goroutine would leave that work running.
 
 The caller owns authorization, revision selection/caching, request execution,
 and result formation. Invalid input must stop execution. Invalid output may

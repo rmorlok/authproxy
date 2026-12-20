@@ -64,6 +64,83 @@ func TestCompileOutputSchemaChecksValues(t *testing.T) {
 	assert.Nil(t, schema)
 }
 
+// TestCompileInputSchemaBoundsNumbers verifies that the digit budget includes
+// the mantissa and the magnitude of either exponent sign.
+func TestCompileInputSchemaBoundsNumbers(t *testing.T) {
+	for _, test := range []struct {
+		name   string
+		number string
+		valid  bool
+	}{
+		{"positive exponent at limit", "1e+4095", true},
+		{"positive exponent over limit", "1e+4096", false},
+		{"negative exponent at limit", "1E-4095", true},
+		{"negative exponent over limit", "1E-4096", false},
+		{"fractional mantissa at limit", "-1.25e4093", true},
+		{"fractional mantissa over limit", "-1.25e4094", false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			// Even a number stored as an annotation must fit the authored budget.
+			schema, err := CompileInputSchema(common.RawJSON(`{"type":"object","default":` + test.number + `}`))
+			if test.valid {
+				require.NoError(t, err)
+				require.NotNil(t, schema)
+			} else {
+				require.ErrorContains(t, err, "JSON schema number exceeds 4096 digits")
+				require.Nil(t, schema)
+			}
+		})
+	}
+}
+
+// TestCompileSchemasRejectOversizedNumbers checks that input and output
+// admission reject nested numeric data, including data in a local ref target.
+func TestCompileSchemasRejectOversizedNumbers(t *testing.T) {
+	const want = "JSON schema number exceeds 4096 digits"
+
+	// An object-valued constant still contains authored JSON numbers.
+	input := common.RawJSON(`{"type":"object","const":{"items":[{"quantity":1e4096}]}}`)
+	compiledInput, err := CompileInputSchema(input)
+	require.ErrorContains(t, err, want)
+	require.Nil(t, compiledInput)
+
+	// A local pointer can reach an extension outside the standard schema keywords.
+	output := common.RawJSON(`{"$ref":"#/x-amount","x-amount":{"enum":[1e-4096]}}`)
+	compiledOutput, err := CompileOutputSchema(output)
+	require.ErrorContains(t, err, want)
+	require.Nil(t, compiledOutput)
+
+	// Authored resource validation reports the error on its schema field.
+	err = validateSchema(output, false, &common.ValidationContext{Path: "spec.outputSchema"})
+	require.ErrorContains(t, err, want)
+	var validationError *common.ValidationError
+	require.ErrorAs(t, err, &validationError)
+	require.Equal(t, "spec.outputSchema", validationError.Path)
+}
+
+// TestCompileSchemasPreserveAllowedNumbers verifies that native validators
+// retain exact numeric constraints and leave numeric-looking strings alone.
+func TestCompileSchemasPreserveAllowedNumbers(t *testing.T) {
+	// The neighboring integers differ beyond float64's exact integer range.
+	input, err := CompileInputSchema(common.RawJSON(`{
+		"type":"object",
+		"required":["amount","label"],
+		"properties":{"amount":{"const":9007199254740993},"label":{"const":"1e4096"}}
+	}`))
+	require.NoError(t, err)
+	value := map[string]any{"amount": json.Number("9007199254740993"), "label": "1e4096"}
+	require.NoError(t, input.Validate(value))
+	value["amount"] = json.Number("9007199254740992")
+	require.Error(t, input.Validate(value))
+
+	// An exponent at the budget boundary continues through native validation
+	// with its exact value, even though it is smaller than a float64 can hold.
+	output, err := CompileOutputSchema(common.RawJSON(`{"const":1e-4095}`))
+	require.NoError(t, err)
+	require.NoError(t, output.Validate(json.Number("1e-4095")))
+	require.Error(t, output.Validate(json.Number("1e-4094")))
+}
+
 // TestCompiledSchemaValidationPreservesValues ensures annotations and rejected
 // properties never become implicit transformations of invocation data.
 func TestCompiledSchemaValidationPreservesValues(t *testing.T) {

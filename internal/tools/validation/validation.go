@@ -21,11 +21,6 @@ var (
 	ErrLimit = errors.New("tool schema validation data limit exceeded")
 )
 
-// maxNumberDigits caps rational expansion independently of caller policy. It
-// stays below the exponents rejected by math/big, which the schema library
-// assumes are representable when checking integers and numeric constraints.
-const maxNumberDigits = 4096
-
 // Limits bounds the JSON data prepared for one validation. All fields must be
 // positive. These are data limits, not a count of JSON Schema evaluation steps
 // or a hard memory/time quota for the underlying schema library.
@@ -60,8 +55,8 @@ func Compile(inputSchema, outputSchema common.RawJSON, limits Limits) (*Program,
 		limits.MaxValues <= 0 || limits.MaxNumberDigits <= 0 {
 		return nil, errors.New("tool schema validation limits must all be positive")
 	}
-	if limits.MaxNumberDigits > maxNumberDigits {
-		return nil, fmt.Errorf("tool schema validation number limit must not exceed %d", maxNumberDigits)
+	if limits.MaxNumberDigits > common.MaxJSONSchemaNumberDigits {
+		return nil, fmt.Errorf("tool schema validation number limit must not exceed %d", common.MaxJSONSchemaNumberDigits)
 	}
 
 	input, err := toolschema.CompileInputSchema(inputSchema)

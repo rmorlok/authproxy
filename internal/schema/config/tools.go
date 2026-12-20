@@ -152,8 +152,8 @@ func (l *ToolInvocationLimits) Validate(vc *common.ValidationContext) error {
 		}
 	}
 
-	if l.MaxNumberDigits != nil && *l.MaxNumberDigits > 4096 {
-		result = multierror.Append(result, vc.NewErrorForField("maxNumberDigits", "must not exceed 4096"))
+	if l.MaxNumberDigits != nil && *l.MaxNumberDigits > common.MaxJSONSchemaNumberDigits {
+		result = multierror.Append(result, vc.NewErrorfForField("maxNumberDigits", "must not exceed %d", common.MaxJSONSchemaNumberDigits))
 	}
 
 	return result.ErrorOrNil()
