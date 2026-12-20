@@ -1,6 +1,8 @@
+// Modified by AuthProxy to support opt-in compilation limits.
 package jsonschema
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -15,8 +17,10 @@ type Compiler struct {
 	// Draft represents the draft used when '$schema' attribute is missing.
 	//
 	// This defaults to latest supported draft (currently 2020-12).
-	Draft     *Draft
-	resources map[string]*resource
+	Draft      *Draft
+	resources  map[string]*resource
+	registered map[string]interface{} // Explicitly registered root documents, before compilation.
+	work       *workMeter             // Per-compile meter on the isolated bounded compiler only.
 
 	// Extensions is used to register extensions.
 	extensions map[string]extension
@@ -89,6 +93,7 @@ func NewCompiler() *Compiler {
 	return &Compiler{
 		Draft:      latest,
 		resources:  make(map[string]*resource),
+		registered: make(map[string]interface{}),
 		Formats:    make(map[string]func(interface{}) bool),
 		Decoders:   make(map[string]func(string) ([]byte, error)),
 		MediaTypes: make(map[string]func([]byte) error),
@@ -96,15 +101,29 @@ func NewCompiler() *Compiler {
 	}
 }
 
-// AddResource adds in-memory resource to the compiler.
-//
-// Note that url must not have fragment
+// AddResource parses and registers an in-memory document. The URL must not
+// have a fragment. Registration happens outside CompileWithLimits, so the
+// caller must independently bound the source passed here.
 func (c *Compiler) AddResource(url string, r io.Reader) error {
+	return c.addResource(url, r, true)
+}
+
+// addResource records the URL used to load the document. Explicitly registered
+// documents are available to all compilations. Loader results are cached only
+// by the compiler instance that loaded them.
+func (c *Compiler) addResource(url string, r io.Reader, registered bool) error {
+	if c.work != nil {
+		c.work.charge(len(url))
+		r = meteredSchemaReader{r, c.work}
+	}
 	res, err := newResource(url, r)
 	if err != nil {
 		return err
 	}
 	c.resources[res.url] = res
+	if registered {
+		c.registered[res.url] = res.doc
+	}
 	return nil
 }
 
@@ -123,6 +142,7 @@ func (c *Compiler) MustCompile(url string) *Schema {
 //
 // error returned will be of type *SchemaError
 func (c *Compiler) Compile(url string) (*Schema, error) {
+	c.work.charge(len(url))
 	// make url absolute
 	u, err := toAbs(url)
 	if err != nil {
@@ -137,7 +157,43 @@ func (c *Compiler) Compile(url string) (*Schema, error) {
 	return sch, err
 }
 
+// CompileWithLimits compiles synchronously with a fresh resource cache and a
+// shared allowance for discovery, reference resolution, and metaschema checks.
+// Registered documents are read-only and reused without repeating AddResource's
+// parse. No state from a failed attempt enters the receiver's compiler cache.
+// Exhaustion returns ErrWorkLimit and cancellation returns the context error.
+// Loading uses the same policy as Compile. Loaders and extensions must bound
+// their own work, treat documents as read-only, and use compiler context
+// synchronously. The engine checks cancellation around their calls but cannot
+// interrupt a callback or a blocked reader.
+func (c *Compiler) CompileWithLimits(ctx context.Context, url string, limits WorkLimits) (schema *Schema, err error) {
+	work, err := newWorkMeter(ctx, limits)
+	if err != nil {
+		return nil, err
+	}
+	defer recoverWork(&err)
+
+	// Copy configuration, then rebuild only the explicitly registered roots.
+	// A prior compile may have altered resource URLs or populated compiled and
+	// automatically loaded resources. None of those caches can skip this meter.
+	work.charge(len(c.registered))
+	isolated := *c
+	isolated.work = work
+	isolated.resources = make(map[string]*resource, len(c.registered))
+	for url, doc := range c.registered {
+		work.charge(len(url))
+		isolated.resources[url] = &resource{url: url, floc: "#", doc: doc}
+	}
+
+	compiled, compileErr := isolated.Compile(url)
+	work.charge(0)
+	return compiled, compileErr
+}
+
 func (c *Compiler) findResource(url string) (*resource, error) {
+	c.work.enter()
+	defer c.work.leave()
+	c.work.charge(len(url))
 	if _, ok := c.resources[url]; !ok {
 		// load resource
 		var rdr io.Reader
@@ -153,9 +209,10 @@ func (c *Compiler) findResource(url string) (*resource, error) {
 				return nil, err
 			}
 			defer r.Close()
+			c.work.charge(0)
 			rdr = r
 		}
-		if err := c.AddResource(url, rdr); err != nil {
+		if err := c.addResource(url, rdr, false); err != nil {
 			return nil, err
 		}
 	}
@@ -173,6 +230,7 @@ func (c *Compiler) findResource(url string) (*resource, error) {
 			if !ok {
 				return nil, fmt.Errorf("jsonschema: invalid $schema in %s", url)
 			}
+			c.work.charge(len(sch))
 			if !isURI(sch) {
 				return nil, fmt.Errorf("jsonschema: $schema must be uri in %s", url)
 			}
@@ -191,7 +249,7 @@ func (c *Compiler) findResource(url string) (*resource, error) {
 		}
 	}
 
-	id, err := r.draft.resolveID(r.url, r.doc)
+	id, err := r.draft.resolveID(c.work, r.url, r.doc)
 	if err != nil {
 		return nil, err
 	}
@@ -207,6 +265,7 @@ func (c *Compiler) findResource(url string) (*resource, error) {
 }
 
 func (c *Compiler) compileURL(url string, stack []schemaRef, ptr string) (*Schema, error) {
+	c.work.charge(len(url))
 	// if url points to a draft, return Draft.meta
 	if d := findDraft(url); d != nil && d.meta != nil {
 		return d.meta, nil
@@ -221,14 +280,19 @@ func (c *Compiler) compileURL(url string, stack []schemaRef, ptr string) (*Schem
 }
 
 func (c *Compiler) compileRef(r *resource, stack []schemaRef, refPtr string, res *resource, ref string) (*Schema, error) {
-	base := r.baseURL(res.floc)
+	c.work.enter()
+	defer c.work.leave()
+	c.work.charge(len(ref))
+	c.work.charge(len(refPtr))
+	base := r.baseURL(c.work, res.floc)
+	c.work.charge(len(base))
 	ref, err := resolveURL(base, ref)
 	if err != nil {
 		return nil, err
 	}
 
 	u, f := split(ref)
-	sr := r.findResource(u)
+	sr := r.findResource(c.work, u)
 	if sr == nil {
 		// external resource
 		return c.compileURL(ref, stack, refPtr)
@@ -237,6 +301,7 @@ func (c *Compiler) compileRef(r *resource, stack []schemaRef, refPtr string, res
 	// ensure root resource is always compiled first.
 	// this is required to get schema.meta from root resource
 	if r.schema == nil {
+		c.work.charge(len(r.url))
 		r.schema = newSchema(r.url, r.floc, r.draft, r.doc)
 		if _, err := c.compile(r, nil, schemaRef{"#", r.schema, false}, r); err != nil {
 			return nil, err
@@ -252,12 +317,15 @@ func (c *Compiler) compileRef(r *resource, stack []schemaRef, refPtr string, res
 	}
 
 	if sr.schema != nil {
+		c.work.charge(len(stack))
 		if err := checkLoop(stack, schemaRef{refPtr, sr.schema, false}); err != nil {
 			return nil, err
 		}
 		return sr.schema, nil
 	}
 
+	c.work.charge(len(r.url))
+	c.work.charge(len(sr.floc))
 	sr.schema = newSchema(r.url, sr.floc, r.draft, sr.doc)
 	return c.compile(r, stack, schemaRef{refPtr, sr.schema, false}, sr)
 }
@@ -267,9 +335,11 @@ func (c *Compiler) compileDynamicAnchors(r *resource, res *resource) error {
 		return nil
 	}
 
-	rr := r.listResources(res)
+	rr := r.listResources(c.work, res)
 	rr = append(rr, res)
+	c.work.charge(len(rr))
 	for _, sr := range rr {
+		c.work.charge(0)
 		if m, ok := sr.doc.(map[string]interface{}); ok {
 			if _, ok := m["$dynamicAnchor"]; ok {
 				sch, err := c.compileRef(r, nil, "IGNORED", r, sr.floc)
@@ -300,6 +370,7 @@ func (c *Compiler) compile(r *resource, stack []schemaRef, sref schemaRef, res *
 func (c *Compiler) compileMap(r *resource, stack []schemaRef, sref schemaRef, res *resource) error {
 	m := res.doc.(map[string]interface{})
 
+	c.work.charge(len(stack))
 	if err := checkLoop(stack, sref); err != nil {
 		return err
 	}
@@ -335,7 +406,10 @@ func (c *Compiler) compileMap(r *resource, stack []schemaRef, sref schemaRef, re
 	if r.draft.version >= 2019 {
 		if r == res { // root schema
 			if vocab, ok := m["$vocabulary"]; ok {
-				for url, reqd := range vocab.(map[string]interface{}) {
+				vocab := vocab.(map[string]interface{})
+				c.work.charge(len(vocab))
+				for url, reqd := range vocab {
+					c.work.charge(len(url))
 					if reqd, ok := reqd.(bool); ok && !reqd {
 						continue
 					}
@@ -374,7 +448,9 @@ func (c *Compiler) compileMap(r *resource, stack []schemaRef, sref schemaRef, re
 
 	loadInt := func(pname string) int {
 		if num, ok := m[pname]; ok {
-			i, _ := num.(json.Number).Float64()
+			number := num.(json.Number)
+			c.work.charge(len(number))
+			i, _ := number.Float64()
 			return int(i)
 		}
 		return -1
@@ -382,7 +458,8 @@ func (c *Compiler) compileMap(r *resource, stack []schemaRef, sref schemaRef, re
 
 	loadRat := func(pname string) *big.Rat {
 		if num, ok := m[pname]; ok {
-			r, _ := new(big.Rat).SetString(string(num.(json.Number)))
+			r := validationRat(c.work, num.(json.Number))
+			c.work.charge(0)
 			return r
 		}
 		return nil
@@ -394,14 +471,16 @@ func (c *Compiler) compileMap(r *resource, stack []schemaRef, sref schemaRef, re
 			case string:
 				s.Types = []string{t}
 			case []interface{}:
-				s.Types = toStrings(t)
+				s.Types = toStrings(c.work, t)
 			}
 		}
 
 		if e, ok := m["enum"]; ok {
 			s.Enum = e.([]interface{})
 			allPrimitives := true
+			c.work.charge(len(s.Enum))
 			for _, item := range s.Enum {
+				c.work.charge(0)
 				switch jsonType(item) {
 				case "object", "array":
 					allPrimitives = false
@@ -410,11 +489,22 @@ func (c *Compiler) compileMap(r *resource, stack []schemaRef, sref schemaRef, re
 			}
 			s.enumError = "enum failed"
 			if allPrimitives {
+				// A primitive may contain a long string or exact number. Pay for
+				// formatting before constructing the diagnostic stored by the schema.
+				for _, item := range s.Enum {
+					switch text := item.(type) {
+					case string:
+						c.work.charge(len(text))
+					case json.Number:
+						c.work.charge(len(text))
+					}
+				}
 				if len(s.Enum) == 1 {
 					s.enumError = fmt.Sprintf("value must be %#v", s.Enum[0])
 				} else {
 					strEnum := make([]string, len(s.Enum))
 					for i, item := range s.Enum {
+						c.work.charge(0)
 						strEnum[i] = fmt.Sprintf("%#v", item)
 					}
 					s.enumError = fmt.Sprintf("value must be one of %s", strings.Join(strEnum, ", "))
@@ -449,7 +539,7 @@ func (c *Compiler) compileMap(r *resource, stack []schemaRef, sref schemaRef, re
 		s.MinProperties, s.MaxProperties = loadInt("minProperties"), loadInt("maxProperties")
 
 		if req, ok := m["required"]; ok {
-			s.Required = toStrings(req.([]interface{}))
+			s.Required = toStrings(c.work, req.([]interface{}))
 		}
 
 		s.MinItems, s.MaxItems = loadInt("minItems"), loadInt("maxItems")
@@ -461,7 +551,7 @@ func (c *Compiler) compileMap(r *resource, stack []schemaRef, sref schemaRef, re
 		s.MinLength, s.MaxLength = loadInt("minLength"), loadInt("maxLength")
 
 		if pattern, ok := m["pattern"]; ok {
-			s.Pattern = regexp.MustCompile(pattern.(string))
+			s.Pattern = c.compilePattern(pattern.(string))
 		}
 
 		if r.draft.version >= 2019 {
@@ -472,15 +562,20 @@ func (c *Compiler) compileMap(r *resource, stack []schemaRef, sref schemaRef, re
 
 			if deps, ok := m["dependentRequired"]; ok {
 				deps := deps.(map[string]interface{})
+				c.work.charge(len(deps))
 				s.DependentRequired = make(map[string][]string, len(deps))
 				for pname, pvalue := range deps {
-					s.DependentRequired[pname] = toStrings(pvalue.([]interface{}))
+					c.work.charge(len(pname))
+					s.DependentRequired[pname] = toStrings(c.work, pvalue.([]interface{}))
 				}
 			}
 		}
 	}
 
 	compile := func(stack []schemaRef, ptr string) (*Schema, error) {
+		c.work.charge(len(r.url))
+		c.work.charge(len(res.floc))
+		c.work.charge(len(ptr))
 		return c.compileRef(r, stack, ptr, res, r.url+res.floc+"/"+ptr)
 	}
 
@@ -494,6 +589,7 @@ func (c *Compiler) compileMap(r *resource, stack []schemaRef, sref schemaRef, re
 	loadSchemas := func(pname string, stack []schemaRef) ([]*Schema, error) {
 		if pvalue, ok := m[pname]; ok {
 			pvalue := pvalue.([]interface{})
+			c.work.charge(len(pvalue))
 			schemas := make([]*Schema, len(pvalue))
 			for i := range pvalue {
 				sch, err := compile(stack, escape(pname)+"/"+strconv.Itoa(i))
@@ -523,8 +619,10 @@ func (c *Compiler) compileMap(r *resource, stack []schemaRef, sref schemaRef, re
 
 		if props, ok := m["properties"]; ok {
 			props := props.(map[string]interface{})
+			c.work.charge(len(props))
 			s.Properties = make(map[string]*Schema, len(props))
 			for pname := range props {
+				c.work.charge(len(pname))
 				s.Properties[pname], err = compile(nil, "properties/"+escape(pname))
 				if err != nil {
 					return err
@@ -538,9 +636,10 @@ func (c *Compiler) compileMap(r *resource, stack []schemaRef, sref schemaRef, re
 
 		if patternProps, ok := m["patternProperties"]; ok {
 			patternProps := patternProps.(map[string]interface{})
+			c.work.charge(len(patternProps))
 			s.PatternProperties = make(map[*regexp.Regexp]*Schema, len(patternProps))
 			for pattern := range patternProps {
-				s.PatternProperties[regexp.MustCompile(pattern)], err = compile(nil, "patternProperties/"+escape(pattern))
+				s.PatternProperties[c.compilePattern(pattern)], err = compile(nil, "patternProperties/"+escape(pattern))
 				if err != nil {
 					return err
 				}
@@ -561,11 +660,13 @@ func (c *Compiler) compileMap(r *resource, stack []schemaRef, sref schemaRef, re
 
 		if deps, ok := m["dependencies"]; ok {
 			deps := deps.(map[string]interface{})
+			c.work.charge(len(deps))
 			s.Dependencies = make(map[string]interface{}, len(deps))
 			for pname, pvalue := range deps {
+				c.work.charge(len(pname))
 				switch pvalue := pvalue.(type) {
 				case []interface{}:
-					s.Dependencies[pname] = toStrings(pvalue)
+					s.Dependencies[pname] = toStrings(c.work, pvalue)
 				default:
 					s.Dependencies[pname], err = compile(stack, "dependencies/"+escape(pname))
 					if err != nil {
@@ -600,8 +701,10 @@ func (c *Compiler) compileMap(r *resource, stack []schemaRef, sref schemaRef, re
 		if r.draft.version >= 2019 {
 			if deps, ok := m["dependentSchemas"]; ok {
 				deps := deps.(map[string]interface{})
+				c.work.charge(len(deps))
 				s.DependentSchemas = make(map[string]*Schema, len(deps))
 				for pname := range deps {
+					c.work.charge(len(pname))
 					s.DependentSchemas[pname], err = compile(stack, "dependentSchemas/"+escape(pname))
 					if err != nil {
 						return err
@@ -737,8 +840,11 @@ func (c *Compiler) compileMap(r *resource, stack []schemaRef, sref schemaRef, re
 		}
 	}
 
+	c.work.charge(len(c.extensions))
 	for name, ext := range c.extensions {
+		c.work.charge(len(name))
 		es, err := ext.compiler.Compile(CompilerContext{c, r, stack, res}, m)
+		c.work.charge(0)
 		if err != nil {
 			return err
 		}
@@ -753,18 +859,22 @@ func (c *Compiler) compileMap(r *resource, stack []schemaRef, sref schemaRef, re
 	return nil
 }
 
+// validateSchema checks the built-in and registered metaschemas with the same
+// allowance as the compilation that is discovering these subschemas.
 func (c *Compiler) validateSchema(r *resource, v interface{}, vloc string) error {
 	validate := func(meta *Schema) error {
 		if meta == nil {
 			return nil
 		}
-		return meta.validateValue(v, vloc)
+		return meta.validateValue(v, vloc, c.work)
 	}
 
 	if err := validate(r.draft.meta); err != nil {
 		return err
 	}
+	c.work.charge(len(c.extensions))
 	for _, ext := range c.extensions {
+		c.work.charge(0)
 		if err := validate(ext.meta); err != nil {
 			return err
 		}
@@ -772,10 +882,22 @@ func (c *Compiler) validateSchema(r *resource, v interface{}, vloc string) error
 	return nil
 }
 
-func toStrings(arr []interface{}) []string {
+// compilePattern meters pattern source before handing it to Go's regex compiler.
+func (c *Compiler) compilePattern(pattern string) *regexp.Regexp {
+	c.work.charge(len(pattern))
+	expression := regexp.MustCompile(pattern)
+	c.work.charge(0)
+	return expression
+}
+
+// toStrings copies a metaschema-validated JSON string array into its native type.
+func toStrings(work *workMeter, arr []interface{}) []string {
+	work.charge(len(arr))
 	s := make([]string, len(arr))
 	for i, v := range arr {
-		s[i] = v.(string)
+		value := v.(string)
+		work.charge(len(value))
+		s[i] = value
 	}
 	return s
 }
