@@ -15,7 +15,7 @@ exact spelling and precision.
 For example, a contact lookup can require an integer ID and return a name:
 
 ```go
-program, err := validation.Compile(
+program, err := validation.CompileWithContext(ctx,
     common.RawJSON(`{
         "type": "object",
         "required": ["id"],
@@ -76,27 +76,36 @@ Validation leaves the original output bytes unchanged.
 
 ## Limits and errors
 
-All limits must be positive. Input and output have separate encoded byte caps,
-including whitespace. Depth counts nested objects and arrays, starting at one
-for a root container. The value allowance counts containers and scalar values;
-object keys consume bytes but are not separate values.
+Data limits must be positive. Input and output have separate encoded byte caps,
+including whitespace. Data depth counts nested objects and arrays, starting at
+one for a root container. The value allowance counts containers and scalar
+values. Object keys consume bytes.
 
-Runtime errors are fixed categories: `ErrInvalidInput`, `ErrInvalidOutput`,
-`ErrLimit`, or a context cancellation/deadline error. They do not wrap parser or
-schema diagnostics that could expose private values. Compilation errors describe
-trusted authored schemas and are intended for definition handling.
+`CompileWithContext` uses up to 64 million native schema work steps and 512
+nested calls per schema. `Compile` applies the same limits with a background
+context. Input and output evaluation each get a fresh allowance of 16 million
+steps and 512 nested calls by default. `Limits.EvaluationWork` uses these
+defaults when both fields are zero. An explicit override must provide positive
+step and depth limits. The engine counts work across references, alternatives,
+and collections. Its recursion depth is independent of decoded data depth.
 
-Cancellation is checked while decoding and before and after schema evaluation.
-The native compiler and evaluator run synchronously. Bounding their work and
-allowing cancellation during reference expansion, schema composition, and
-evaluation are separate prerequisites for public Tool invocation. Returning
-early from a detached validation goroutine would leave that work running.
+The compiler and evaluator run synchronously and check cancellation at work
+checkpoints. During invocation, preparation and both validation calls share the
+invocation deadline. Errors use fixed categories to keep parser and evaluation
+diagnostics private.
+
+- `ErrInvalidInput` and `ErrInvalidOutput` identify invalid JSON or schema mismatches.
+- `ErrLimit` identifies a decoded-data bound.
+- `ErrWorkLimit` identifies work, recursion, or numeric representation limits in the native engine.
+- Context cancellation and deadlines retain their Go error categories.
+
+Compilation errors describe trusted authored schemas for definition handling.
 
 The caller owns authorization, revision selection/caching, request execution,
-and result formation. Invalid input must stop execution. Invalid output may
-follow an upstream side effect, so the eventual executor must preserve execution
-state when forming `OUTPUT_INVALID` and must not retry automatically. The package
-does not publish routes or change existing Tool management behavior.
+and result formation. Input validation failures stop execution before dispatch.
+Output validation failures may follow an upstream side effect. The executor
+preserves send evidence and leaves retry decisions to the caller. Public Tool
+invocation is tracked as a separate API change.
 
 Run `go test -race ./internal/tools/validation ./internal/schema/resources/tools`
 for validation and native compiler coverage.

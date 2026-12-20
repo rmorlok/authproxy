@@ -19,6 +19,7 @@ import (
 	"github.com/rmorlok/authproxy/internal/schema/api"
 	"github.com/rmorlok/authproxy/internal/schema/common"
 	stools "github.com/rmorlok/authproxy/internal/schema/resources/tools"
+	"github.com/rmorlok/authproxy/internal/thirdparty/jsonschema"
 	"github.com/rmorlok/authproxy/internal/tools"
 	"github.com/rmorlok/authproxy/internal/tools/httpcodec"
 	"github.com/rmorlok/authproxy/internal/tools/httpexec"
@@ -435,6 +436,51 @@ func TestExecuteResponseFailures(t *testing.T) {
 			require.NoError(t, err)
 			requireExecutionFailure(t, result, test.code, api.ToolExecutionStateMayHaveExecuted)
 			require.EqualValues(t, 1, body.closes.Load())
+		})
+	}
+}
+
+// TestExecuteSchemaWorkLimit preserves send evidence when native validation
+// exhausts its allowance before the request or after receiving the response.
+func TestExecuteSchemaWorkLimit(t *testing.T) {
+	const schema = `{
+		"type":"object",
+		"$ref":"#/$defs/contact",
+		"$defs":{"contact":{"allOf":[{"properties":{"name":{"type":"string"}}}]}}
+	}`
+	for _, tc := range []struct {
+		name  string
+		calls int32
+		state api.ToolExecutionState
+	}{
+		{"input", 0, api.ToolExecutionStateNotStarted},
+		{"output", 1, api.ToolExecutionStateMayHaveExecuted},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			// Valid values fit the data limits. The referenced schema costs
+			// more work than the plain argument schema on the output path.
+			definition, invocation, limits := executionDefinition(), executionInvocation(), executionLimits()
+			limits.Validation.EvaluationWork = jsonschema.WorkLimits{MaxSteps: 8, MaxDepth: 16}
+			if tc.name == "input" {
+				definition.InputSchema = common.RawJSON(schema)
+				invocation.Arguments = common.RawJSON(`{"name":"private-argument"}`)
+			} else {
+				definition.OutputSchema = common.RawJSON(schema)
+			}
+			program := compileExecution(t, definition, limits)
+			var calls atomic.Int32
+			client := executionClient(func(*http.Request) (*http.Response, error) {
+				calls.Add(1)
+				return executionResponse(&executionBody{reader: strings.NewReader(`{"name":"private-response"}`)}), nil
+			})
+
+			// The failure omits private values and does not advise or make a retry.
+			result, err := program.Execute(t.Context(), client, invocation)
+			require.NoError(t, err)
+			requireExecutionFailure(t, result, "EXECUTION_LIMIT_EXCEEDED", tc.state)
+			require.False(t, result.Error.Retryable)
+			require.Nil(t, result.Provider)
+			require.Equal(t, tc.calls, calls.Load())
 		})
 	}
 }

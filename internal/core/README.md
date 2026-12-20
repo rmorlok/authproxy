@@ -44,10 +44,10 @@ Helper preparation has a five-second allowance; initialization then gets up to
 five seconds, with finite stack and native work/allocation budgets. Authored caps
 can lower initialization limits without shortening dependency loading. Preparation
 timeouts remain internal errors, while an initialization timeout rejects the Tool.
-`tools.invocation` controls the separate execution profile. Synchronous compilation
-is checked for cancellation after it returns; the schema compiler still needs a
-work bound. A validation failure writes no revision. A successful update becomes
-active immediately, while earlier revisions remain inspectable.
+`tools.invocation` controls the separate execution profile. Schema compilation
+uses fixed work and recursion limits and checks cancellation at native engine
+checkpoints. A validation failure writes no revision. A successful update
+becomes active immediately, while earlier revisions remain inspectable.
 
 Explicit ToolSet JavaScript templates have two validation stages. Publishing a
 generation compiles each template's source and schemas without initializing code:

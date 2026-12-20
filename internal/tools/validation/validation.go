@@ -19,16 +19,20 @@ var (
 	ErrInvalidOutput = errors.New("tool structured output does not match the output schema")
 	// ErrLimit means JSON data exceeds a byte, nesting, value, or numeric expansion bound.
 	ErrLimit = errors.New("tool schema validation data limit exceeded")
+	// ErrWorkLimit means native schema compilation or evaluation exceeded its work limits.
+	ErrWorkLimit = jsonschema.ErrWorkLimit
 )
 
-// Limits bounds the size and structure of JSON data prepared for one
-// validation. All fields must be positive. Decoding also checks every number
-// against common.MaxJSONSchemaNumberDigits before passing data to the validator.
+// Limits bounds decoded JSON data and native schema evaluation. Decoding also
+// checks every number against common.MaxJSONSchemaNumberDigits.
 type Limits struct {
 	MaxInputBytes  int // Encoded argument bytes, including whitespace.
 	MaxOutputBytes int // Encoded structured-content bytes, including whitespace.
 	MaxDepth       int // Nested containers; a root object or array has depth one.
 	MaxValues      int // JSON values, including containers; object keys are not values.
+	// EvaluationWork applies separately to input and output. The zero value
+	// selects the Tool defaults for native work and recursion.
+	EvaluationWork jsonschema.WorkLimits
 }
 
 // Program owns a compiled input schema and an optional compiled output schema.
@@ -40,23 +44,35 @@ type Program struct {
 	limits Limits             // Effective caller-supplied data limits, copied at compile time.
 }
 
-// Compile applies the same schema policy as authored Tool definitions: JSON
-// Schema 2020-12 with local/bundled references and no external resource loads.
-// Empty outputSchema disables output checking; true and false remain schemas.
-// Every limit must be positive.
-// Errors describe trusted definition problems and are not invocation failures.
+// Compile prepares a schema program under the Tool work limits. Call
+// CompileWithContext to share a preparation or invocation deadline.
 func Compile(inputSchema, outputSchema common.RawJSON, limits Limits) (*Program, error) {
+	return CompileWithContext(context.Background(), inputSchema, outputSchema, limits)
+}
+
+// CompileWithContext applies the same schema policy as authored Tool definitions:
+// JSON Schema 2020-12 with local references and finite native work. The context
+// applies to both schemas. Empty outputSchema disables output validation.
+// All supplied limits must be positive. Errors are intended for trusted callers.
+func CompileWithContext(ctx context.Context, inputSchema, outputSchema common.RawJSON, limits Limits) (*Program, error) {
 	if limits.MaxInputBytes <= 0 || limits.MaxOutputBytes <= 0 || limits.MaxDepth <= 0 || limits.MaxValues <= 0 {
 		return nil, errors.New("tool schema validation limits must all be positive")
 	}
+	if limits.EvaluationWork == (jsonschema.WorkLimits{}) {
+		// Native checks may visit one decoded value several times. Engine
+		// recursion also includes reference and composition frames.
+		limits.EvaluationWork = jsonschema.WorkLimits{MaxSteps: 16_000_000, MaxDepth: 512}
+	} else if limits.EvaluationWork.MaxSteps <= 0 || limits.EvaluationWork.MaxDepth <= 0 {
+		return nil, errors.New("tool schema evaluation limits must all be positive")
+	}
 
-	input, err := toolschema.CompileInputSchema(inputSchema)
+	input, err := toolschema.CompileInputSchemaWithContext(ctx, inputSchema)
 	if err != nil {
 		return nil, fmt.Errorf("input schema: %w", err)
 	}
 	var output *jsonschema.Schema
 	if len(outputSchema) != 0 {
-		output, err = toolschema.CompileOutputSchema(outputSchema)
+		output, err = toolschema.CompileOutputSchemaWithContext(ctx, outputSchema)
 		if err != nil {
 			return nil, fmt.Errorf("output schema: %w", err)
 		}
@@ -78,8 +94,8 @@ func (p *Program) ValidateInput(ctx context.Context, raw common.RawJSON) (map[st
 	if !ok {
 		return nil, ErrInvalidInput
 	}
-	if err := validate(ctx, p.input, object, ErrInvalidInput); err != nil {
-		return nil, err
+	if err := p.input.ValidateWithLimits(ctx, object, p.limits.EvaluationWork); err != nil {
+		return nil, validationError(err, ErrInvalidInput)
 	}
 	return object, nil
 }
@@ -100,30 +116,17 @@ func (p *Program) ValidateOutput(ctx context.Context, raw common.RawJSON) error 
 	if err != nil {
 		return validationError(err, ErrInvalidOutput)
 	}
-	return validate(ctx, p.output, value, ErrInvalidOutput)
-}
-
-// validate checks cancellation around the synchronous library call and hides
-// diagnostics that can quote private values. The library has no interrupt or
-// work-budget hook; it is not run in a detached goroutine after cancellation.
-func validate(ctx context.Context, schema *jsonschema.Schema, value any, invalid error) error {
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	err := schema.Validate(value)
-	if contextErr := ctx.Err(); contextErr != nil {
-		return contextErr
-	}
-	if err != nil {
-		return invalid
+	if err := p.output.ValidateWithLimits(ctx, value, p.limits.EvaluationWork); err != nil {
+		return validationError(err, ErrInvalidOutput)
 	}
 	return nil
 }
 
-// validationError preserves cancellation and data limits while replacing JSON
-// decoder diagnostics, which may include private source text, with a fixed error.
+// validationError preserves cancellation and limit categories and replaces
+// other decoder or evaluator diagnostics with a fixed error.
 func validationError(err, invalid error) error {
-	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, ErrLimit) {
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) ||
+		errors.Is(err, ErrLimit) || errors.Is(err, ErrWorkLimit) {
 		return err
 	}
 	return invalid

@@ -15,6 +15,7 @@ import (
 	"github.com/rmorlok/authproxy/internal/schema/api"
 	"github.com/rmorlok/authproxy/internal/schema/common"
 	toolschema "github.com/rmorlok/authproxy/internal/schema/resources/tools"
+	"github.com/rmorlok/authproxy/internal/thirdparty/jsonschema"
 	"github.com/rmorlok/authproxy/internal/tools"
 	"github.com/rmorlok/authproxy/internal/tools/render"
 	toolresult "github.com/rmorlok/authproxy/internal/tools/result"
@@ -368,6 +369,57 @@ func TestExecuteOutputSchemaFailureRetainsSendEvidence(t *testing.T) {
 	encoded, err := json.Marshal(result)
 	require.NoError(t, err)
 	require.NotContains(t, string(encoded), "private")
+}
+
+// TestExecuteSchemaWorkLimit preserves send evidence when native validation
+// exhausts its allowance before execution or after a request has been sent.
+func TestExecuteSchemaWorkLimit(t *testing.T) {
+	const schema = `{
+		"type":"object",
+		"$ref":"#/$defs/contact",
+		"$defs":{"contact":{"allOf":[{"properties":{"name":{"type":"string"}}}]}}
+	}`
+	for _, tc := range []struct {
+		name  string
+		calls int32
+		state api.ToolExecutionState
+	}{
+		{"input", 0, api.ToolExecutionStateNotStarted},
+		{"output", 1, api.ToolExecutionStateMayHaveExecuted},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			// The plain argument schema fits even the small work allowance.
+			// Use the referenced schema only at the stage being tested.
+			definition := executeDefinition(`async function execute(params, context) {
+				await context.connections[0].fetch("https://example.test/customer");
+				return toolResult({structuredContent:{name:"private-response"},content:[{type:"text",text:"private partial"}],provider:{requestId:"private"}});
+			}`)
+			invocation, limits := executeInvocation(), executeLimits()
+			limits.Validation.EvaluationWork = jsonschema.WorkLimits{MaxSteps: 8, MaxDepth: 16}
+			if tc.name == "input" {
+				definition.InputSchema = common.RawJSON(schema)
+				invocation.Arguments = common.RawJSON(`{"name":"private-argument"}`)
+			} else {
+				definition.OutputSchema = common.RawJSON(schema)
+			}
+			program, err := Compile(definition, nil, limits)
+			require.NoError(t, err)
+			var calls atomic.Int32
+			client := executeClient(func(*http.Request) (*http.Response, error) {
+				calls.Add(1)
+				return executeJSONResponse(`{}`), nil
+			})
+
+			// The safe failure discards rich output and never retries the request.
+			result, err := program.Execute(t.Context(), client, invocation)
+			require.NoError(t, err)
+			requireExecuteFailure(t, result, "EXECUTION_LIMIT_EXCEEDED", tc.state)
+			require.Equal(t, tc.calls, calls.Load())
+			encoded, err := json.Marshal(result)
+			require.NoError(t, err)
+			require.NotContains(t, string(encoded), "private")
+		})
+	}
 }
 
 // TestExecuteEnvelopeFallbackClearsPayload covers provider metadata and explicit
