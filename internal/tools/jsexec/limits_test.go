@@ -21,11 +21,10 @@ func policyLimits() Limits {
 	return Limits{
 		Render: render.Limits{MaxBytes: 32768, MaxDepth: 32, MaxSteps: 10000},
 		Validation: validation.Limits{
-			MaxInputBytes:   4096,
-			MaxOutputBytes:  1024,
-			MaxDepth:        32,
-			MaxValues:       10000,
-			MaxNumberDigits: 128,
+			MaxInputBytes:  4096,
+			MaxOutputBytes: 1024,
+			MaxDepth:       32,
+			MaxValues:      10000,
 		},
 		Runtime: javascript.Limits{
 			MaxWorkUnits:       64 << 20,

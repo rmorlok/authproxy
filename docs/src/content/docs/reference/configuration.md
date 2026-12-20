@@ -167,7 +167,11 @@ initialization needs the helper library of each selected connection.
 | `maxDepth` | `64` | Nesting of copied, rendered, validated, and transformed data |
 | `maxValues` | `1000000` | Values inspected per JSON validation or JavaScript input/output/body conversion |
 | `maxRenderSteps` | `1000000` | Work per context copy, template compilation, or render |
-| `maxNumberDigits` | `4096` | Mantissa digits plus absolute decimal exponent for JSON validation; cannot exceed 4096 |
+
+Authored schemas, invocation arguments, and structured output share a fixed
+limit of 4096 per JSON number, counted as mantissa digits plus the absolute
+decimal exponent. Remove `tools.invocation.maxNumberDigits` from existing
+configuration files before upgrading. The server rejects unknown settings.
 
 The byte allowances are independent. Arguments may be small while connection
 configuration or a response makes the transform input large. Raising

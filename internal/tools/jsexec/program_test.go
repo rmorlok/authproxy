@@ -74,7 +74,6 @@ func TestCompileRequiresCompletePolicy(t *testing.T) {
 		"schema output bytes": func(l *Limits) { l.Validation.MaxOutputBytes = 0 },
 		"schema depth":        func(l *Limits) { l.Validation.MaxDepth = 0 },
 		"schema values":       func(l *Limits) { l.Validation.MaxValues = 0 },
-		"number digits":       func(l *Limits) { l.Validation.MaxNumberDigits = 4097 },
 		"runtime policy":      func(l *Limits) { l.Runtime.MaxAllocationUnits = 0 },
 		"runtime source":      func(l *Limits) { l.Runtime.MaxSourceBytes = 0 },
 		"HTTP timeout":        func(l *Limits) { l.HTTP.Timeout = 0 },

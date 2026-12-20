@@ -78,9 +78,6 @@ type ToolInvocationLimits struct {
 	// MaxRenderSteps bounds visited values and template operations, including
 	// repeated section bodies, in each render operation.
 	MaxRenderSteps *int `json:"maxRenderSteps,omitempty" yaml:"maxRenderSteps,omitempty"`
-	// MaxNumberDigits bounds mantissa digits plus absolute decimal exponent for
-	// schema validation's number processing. It cannot exceed 4096.
-	MaxNumberDigits *int `json:"maxNumberDigits,omitempty" yaml:"maxNumberDigits,omitempty"`
 }
 
 // Validate checks the optional Tool policy without filling in runtime defaults.
@@ -145,15 +142,10 @@ func (l *ToolInvocationLimits) Validate(vc *common.ValidationContext) error {
 		{"maxDepth", l.MaxDepth},
 		{"maxValues", l.MaxValues},
 		{"maxRenderSteps", l.MaxRenderSteps},
-		{"maxNumberDigits", l.MaxNumberDigits},
 	} {
 		if field.value != nil && *field.value <= 0 {
 			result = multierror.Append(result, vc.NewErrorForField(field.name, "must be positive"))
 		}
-	}
-
-	if l.MaxNumberDigits != nil && *l.MaxNumberDigits > common.MaxJSONSchemaNumberDigits {
-		result = multierror.Append(result, vc.NewErrorfForField("maxNumberDigits", "must not exceed %d", common.MaxJSONSchemaNumberDigits))
 	}
 
 	return result.ErrorOrNil()

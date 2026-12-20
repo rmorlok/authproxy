@@ -6,12 +6,11 @@ for that revision's invocations. It uses the same JSON Schema 2020-12 compiler
 as Tool authoring, including local references and the ban on loading schemas
 from the network or filesystem.
 
-Compilation applies a fixed limit to every number in the decoded input and
-output schemas. Mantissa digits plus the absolute decimal exponent must total at
-most 4096, including numbers nested in `enum`, `const`, and local reference targets.
-Accepted numbers retain their exact spelling and precision. This check runs
-before native compilation and is independent of the runtime `MaxNumberDigits`
-limit for decoded arguments and output.
+Schema compilation and runtime data validation share a fixed limit for JSON
+numbers. Mantissa digits plus the absolute decimal exponent must total at most
+4096. For example, `12e-3` consumes five digits. The check runs before the native
+compiler or validator receives the numbers, and accepted values keep their
+exact spelling and precision.
 
 For example, a contact lookup can require an integer ID and return a name:
 
@@ -33,7 +32,6 @@ program, err := validation.Compile(
         MaxOutputBytes: 1024 * 1024,
         MaxDepth: 32,
         MaxValues: 10000,
-        MaxNumberDigits: 1024,
     },
 )
 if err != nil {
@@ -82,14 +80,6 @@ All limits must be positive. Input and output have separate encoded byte caps,
 including whitespace. Depth counts nested objects and arrays, starting at one
 for a root container. The value allowance counts containers and scalar values;
 object keys consume bytes but are not separate values.
-
-The runtime number allowance counts mantissa digits plus the absolute decimal
-exponent. For example, `12e-3` consumes five digits of allowance.
-`MaxNumberDigits` must not exceed 4096, the maximum rational expansion allowance.
-The bound keeps values within the range of the schema library's rational-number
-conversions for exact numeric comparisons. For example, the decoder rejects
-`1e999999999` before its exponent can trigger a large allocation. Accepted
-numbers retain their exact spelling and precision.
 
 Runtime errors are fixed categories: `ErrInvalidInput`, `ErrInvalidOutput`,
 `ErrLimit`, or a context cancellation/deadline error. They do not wrap parser or

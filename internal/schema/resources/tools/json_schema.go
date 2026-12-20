@@ -183,7 +183,7 @@ func schemaJSONDepthAllowed(value any, remaining int) bool {
 func schemaJSONNumbersAllowed(value any) bool {
 	switch value := value.(type) {
 	case json.Number:
-		return common.JSONNumberWithinLimit(value, common.MaxJSONSchemaNumberDigits)
+		return common.JSONNumberWithinLimit(value)
 	case map[string]any:
 		for _, child := range value {
 			if !schemaJSONNumbersAllowed(child) {

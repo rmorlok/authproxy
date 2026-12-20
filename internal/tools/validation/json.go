@@ -16,7 +16,7 @@ import (
 type jsonReader struct {
 	decoder *json.Decoder   // Token decoder preserves number spelling with UseNumber.
 	ctx     context.Context // Cancellation is checked between tokens.
-	limits  Limits          // Depth, value count, and numeric expansion bounds.
+	limits  Limits          // Depth and value count bounds.
 	values  int             // Values already charged, including open containers.
 }
 
@@ -110,7 +110,7 @@ func (r *jsonReader) read(depth int) (any, error) {
 			return nil, errors.New("unexpected JSON delimiter")
 		}
 	case json.Number:
-		if !common.JSONNumberWithinLimit(value, r.limits.MaxNumberDigits) {
+		if !common.JSONNumberWithinLimit(value) {
 			return nil, ErrLimit
 		}
 	}

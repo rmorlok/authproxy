@@ -434,11 +434,9 @@ func TestExecuteSnapshotFailureCategories(t *testing.T) {
 // TestExecuteCallerNumberCompatibility attributes an unsupported JavaScript
 // number to caller arguments before combining them with connection metadata.
 func TestExecuteCallerNumberCompatibility(t *testing.T) {
-	limits := executeLimits()
-	limits.Validation.MaxNumberDigits = 1024
 	program := compileExecute(t, `async function execute() {
 		await context.connections[0].fetch("https://example.test/customer"); return true;
-	}`, limits)
+	}`, executeLimits())
 	var calls atomic.Int32
 	client := executeClient(func(*http.Request) (*http.Response, error) {
 		calls.Add(1)
@@ -447,7 +445,8 @@ func TestExecuteCallerNumberCompatibility(t *testing.T) {
 	invocation := executeInvocation()
 	invocation.Arguments = common.RawJSON(`{"private-argument":[{"n":1e400}]}`)
 
-	// The exact-number schema accepts this JSON, but the JavaScript boundary cannot.
+	// The exponent fits the fixed schema-validation limit and exceeds the
+	// representable range of JavaScript numbers.
 	result, err := program.Execute(context.Background(), client, invocation)
 	require.NoError(t, err)
 	requireExecuteFailure(t, result, "INPUT_INVALID", api.ToolExecutionStateNotStarted)

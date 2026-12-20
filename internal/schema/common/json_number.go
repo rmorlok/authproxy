@@ -11,20 +11,21 @@ import (
 const MaxJSONSchemaNumberDigits = 4096
 
 // JSONNumberWithinLimit reports whether a decoded JSON number's mantissa
-// digit count plus absolute decimal exponent fits the limit. It does not
-// convert the number, so the original spelling and precision are preserved.
+// digit count plus absolute decimal exponent fits MaxJSONSchemaNumberDigits.
+// The check preserves the original spelling and precision.
 // The number must already have valid JSON syntax.
-func JSONNumberWithinLimit(number json.Number, limit int) bool {
+func JSONNumberWithinLimit(number json.Number) bool {
+	remaining := MaxJSONSchemaNumberDigits
 	mantissa, exponent := string(number), ""
 	if index := strings.IndexAny(mantissa, "eE"); index >= 0 {
 		mantissa, exponent = mantissa[:index], mantissa[index+1:]
 	}
 	for _, c := range mantissa {
 		if c >= '0' && c <= '9' {
-			if limit <= 0 {
+			if remaining == 0 {
 				return false
 			}
-			limit--
+			remaining--
 		}
 	}
 	exponent = strings.TrimLeft(exponent, "+-")
@@ -32,7 +33,7 @@ func JSONNumberWithinLimit(number json.Number, limit int) bool {
 	magnitude := 0
 	for _, c := range exponent {
 		digit := int(c - '0')
-		if magnitude > limit/10 || (magnitude == limit/10 && digit > limit%10) {
+		if magnitude > remaining/10 || (magnitude == remaining/10 && digit > remaining%10) {
 			return false
 		}
 		magnitude = magnitude*10 + digit

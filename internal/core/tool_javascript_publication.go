@@ -23,7 +23,7 @@ var toolPublishJavaScriptLimits = jsexec.Limits{
 	Render: render.Limits{MaxBytes: 8 << 20, MaxDepth: 64, MaxSteps: 1_000_000},
 	Validation: validation.Limits{
 		MaxInputBytes: 1 << 20, MaxOutputBytes: 8 << 20,
-		MaxDepth: 64, MaxValues: 1_000_000, MaxNumberDigits: 4096,
+		MaxDepth: 64, MaxValues: 1_000_000,
 	},
 	Runtime: javascript.Limits{
 		// Native initialization helpers share one allowance, sized like the
