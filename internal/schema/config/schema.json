@@ -165,11 +165,6 @@
         "maxRenderSteps": {
           "type": "integer",
           "minimum": 1
-        },
-        "maxNumberDigits": {
-          "type": "integer",
-          "minimum": 1,
-          "maximum": 4096
         }
       },
       "additionalProperties": false

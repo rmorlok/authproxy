@@ -64,6 +64,13 @@ Each schema is limited to 256 KiB and 64 nested JSON containers. Dialect checks
 apply at compiled schema locations; unused definitions are checked when a
 reference makes them part of the compiled schema.
 
+Before native compilation, the mantissa digit count plus the absolute decimal
+exponent must total at most 4096 for every number in a decoded input or output
+schema. For example, `12e-3` counts as five and `1e4096` exceeds the limit. The
+bound applies throughout the document, including values nested in `enum`,
+`const`, and local reference targets. Accepted numbers retain their original
+spelling and precision.
+
 `CompileInputSchema` and `CompileOutputSchema` expose that same compiler for
 runtime reuse. They return validators that own their parsed source; callers must
 not mutate the compiled validators. The execution-facing

@@ -17,28 +17,18 @@ var (
 	ErrInvalidInput = errors.New("tool arguments do not match the input schema")
 	// ErrInvalidOutput means required structured content is absent or does not match its schema.
 	ErrInvalidOutput = errors.New("tool structured output does not match the output schema")
-	// ErrLimit means JSON data exceeds a configured byte, nesting, value, or number bound.
+	// ErrLimit means JSON data exceeds a byte, nesting, value, or numeric expansion bound.
 	ErrLimit = errors.New("tool schema validation data limit exceeded")
 )
 
-// maxNumberDigits caps rational expansion independently of caller policy. It
-// stays below the exponents rejected by math/big, which the schema library
-// assumes are representable when checking integers and numeric constraints.
-const maxNumberDigits = 4096
-
-// Limits bounds the JSON data prepared for one validation. All fields must be
-// positive. These are data limits, not a count of JSON Schema evaluation steps
-// or a hard memory/time quota for the underlying schema library.
+// Limits bounds the size and structure of JSON data prepared for one
+// validation. All fields must be positive. Decoding also checks every number
+// against common.MaxJSONSchemaNumberDigits before passing data to the validator.
 type Limits struct {
 	MaxInputBytes  int // Encoded argument bytes, including whitespace.
 	MaxOutputBytes int // Encoded structured-content bytes, including whitespace.
 	MaxDepth       int // Nested containers; a root object or array has depth one.
 	MaxValues      int // JSON values, including containers; object keys are not values.
-	// MaxNumberDigits bounds mantissa digits plus the absolute decimal exponent
-	// and must not exceed 4096, the maximum rational expansion allowance.
-	// This limits the rational-number expansion used by schema comparisons while
-	// preserving the original json.Number spelling and precision.
-	MaxNumberDigits int
 }
 
 // Program owns a compiled input schema and an optional compiled output schema.
@@ -53,15 +43,11 @@ type Program struct {
 // Compile applies the same schema policy as authored Tool definitions: JSON
 // Schema 2020-12 with local/bundled references and no external resource loads.
 // Empty outputSchema disables output checking; true and false remain schemas.
-// Every limit must be positive, and MaxNumberDigits must not exceed 4096.
+// Every limit must be positive.
 // Errors describe trusted definition problems and are not invocation failures.
 func Compile(inputSchema, outputSchema common.RawJSON, limits Limits) (*Program, error) {
-	if limits.MaxInputBytes <= 0 || limits.MaxOutputBytes <= 0 || limits.MaxDepth <= 0 ||
-		limits.MaxValues <= 0 || limits.MaxNumberDigits <= 0 {
+	if limits.MaxInputBytes <= 0 || limits.MaxOutputBytes <= 0 || limits.MaxDepth <= 0 || limits.MaxValues <= 0 {
 		return nil, errors.New("tool schema validation limits must all be positive")
-	}
-	if limits.MaxNumberDigits > maxNumberDigits {
-		return nil, fmt.Errorf("tool schema validation number limit must not exceed %d", maxNumberDigits)
 	}
 
 	input, err := toolschema.CompileInputSchema(inputSchema)

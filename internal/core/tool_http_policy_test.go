@@ -40,7 +40,7 @@ func TestToolHTTPInvocationPolicyDefaults(t *testing.T) {
 	want := httpexec.Limits{
 		Render: render.Limits{MaxBytes: 8 << 20, MaxDepth: 64, MaxSteps: 1_000_000},
 		Validation: validation.Limits{MaxInputBytes: 1 << 20, MaxOutputBytes: 8 << 20,
-			MaxDepth: 64, MaxValues: 1_000_000, MaxNumberDigits: 4096},
+			MaxDepth: 64, MaxValues: 1_000_000},
 		Response: httpcodec.ResponseLimits{MaxSourceBytes: 256 << 10, MaxResponseBytes: 8 << 20,
 			MaxOutputBytes: 8 << 20, MaxEncodedResultBytes: 16 << 20,
 			Transform: javascript.Limits{
@@ -95,13 +95,13 @@ func TestToolHTTPInvocationPolicyConfigured(t *testing.T) {
 		MaxStackDepth: util.ToPtr(48), MaxRenderBytes: testToolPolicyBytes(t, "6kib"),
 		MaxTransformInputBytes: testToolPolicyBytes(t, "7kib"), MaxResponseStreamBytes: testToolPolicyBytes(t, "8kib"),
 		MaxResponseHeaderBytes: testToolPolicyBytes(t, "9kib"), MaxResponseSourceBytes: testToolPolicyBytes(t, "10kib"),
-		MaxDepth: util.ToPtr(12), MaxValues: util.ToPtr(3000), MaxRenderSteps: util.ToPtr(4000), MaxNumberDigits: util.ToPtr(80),
+		MaxDepth: util.ToPtr(12), MaxValues: util.ToPtr(3000), MaxRenderSteps: util.ToPtr(4000),
 	}
 	s := &service{cfg: config.FromRoot(&sconfig.Root{Tools: &sconfig.Tools{Invocation: settings}})}
 	want := httpexec.Limits{
 		Render: render.Limits{MaxBytes: 6 << 10, MaxDepth: 12, MaxSteps: 4000},
 		Validation: validation.Limits{MaxInputBytes: 2 << 10, MaxOutputBytes: 4 << 10,
-			MaxDepth: 12, MaxValues: 3000, MaxNumberDigits: 80},
+			MaxDepth: 12, MaxValues: 3000},
 		Response: httpcodec.ResponseLimits{MaxSourceBytes: 10 << 10, MaxResponseBytes: 3 << 10,
 			MaxOutputBytes: 4 << 10, MaxEncodedResultBytes: 5 << 10,
 			Transform: javascript.Limits{

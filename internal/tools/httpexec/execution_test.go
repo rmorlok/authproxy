@@ -38,11 +38,10 @@ func executionLimits() httpexec.Limits {
 			MaxSteps: 10000,
 		},
 		Validation: validation.Limits{
-			MaxInputBytes:   16384,
-			MaxOutputBytes:  16384,
-			MaxDepth:        32,
-			MaxValues:       10000,
-			MaxNumberDigits: 128,
+			MaxInputBytes:  16384,
+			MaxOutputBytes: 16384,
+			MaxDepth:       32,
+			MaxValues:      10000,
 		},
 		Response: httpcodec.ResponseLimits{
 			MaxSourceBytes:        4096,
@@ -261,6 +260,10 @@ func TestExecuteRejectsInputBeforeIO(t *testing.T) {
 		{"input limit", func(_ *stools.ToolDefinition, i *tools.Invocation, l *httpexec.Limits) {
 			l.Validation.MaxInputBytes = 2
 			i.Arguments = common.RawJSON(`{"private-value":true}`)
+		}, "EXECUTION_LIMIT_EXCEEDED", false},
+		{"number expansion limit", func(_ *stools.ToolDefinition, i *tools.Invocation, _ *httpexec.Limits) {
+			// One mantissa digit plus the exponent exceeds the fixed limit.
+			i.Arguments = common.RawJSON(`{"private-value":1e4096}`)
 		}, "EXECUTION_LIMIT_EXCEEDED", false},
 		{"invalid identity", func(_ *stools.ToolDefinition, i *tools.Invocation, _ *httpexec.Limits) { i.ID = "private-invalid" }, "", true},
 	} {

@@ -100,7 +100,7 @@ func TestToolJavaScriptInvocationPolicyConfigured(t *testing.T) {
 		MaxJavascriptSourceBytes: testToolPolicyBytes(t, "7kib"), MaxJavascriptInputBytes: testToolPolicyBytes(t, "8kib"),
 		MaxRequestBytes: testToolPolicyBytes(t, "9kib"), MaxPendingOperations: util.ToPtr(2),
 		MaxResponseStreamBytes: testToolPolicyBytes(t, "10kib"), MaxResponseHeaderBytes: testToolPolicyBytes(t, "11kib"),
-		MaxDepth: util.ToPtr(12), MaxValues: util.ToPtr(3000), MaxRenderSteps: util.ToPtr(4000), MaxNumberDigits: util.ToPtr(80),
+		MaxDepth: util.ToPtr(12), MaxValues: util.ToPtr(3000), MaxRenderSteps: util.ToPtr(4000),
 		MaxTransformInputBytes: testToolPolicyBytes(t, "13kib"), MaxResponseSourceBytes: testToolPolicyBytes(t, "14kib"),
 	}
 	got := configuredJavaScriptPolicy(t, settings)

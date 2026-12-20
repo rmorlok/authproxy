@@ -51,11 +51,15 @@ func validateSchema(
 
 // compileSchema applies the shared native-schema policy before retaining the
 // compiled validator. Input roots explicitly declare object; a local root $ref
-// may accompany that declaration. Both parsing passes own their decoded values.
+// may accompany that declaration. Source numbers must fit the rational
+// expansion bound before the native compiler runs its metaschema checks.
 func compileSchema(raw common.RawJSON, requireObject bool) (*jsonschemav5.Schema, error) {
 	document, err := parseSchemaDocument(raw)
 	if err != nil {
 		return nil, err
+	}
+	if !schemaJSONNumbersAllowed(document) {
+		return nil, fmt.Errorf("JSON schema number exceeds %d digits (mantissa digits plus absolute exponent)", common.MaxJSONSchemaNumberDigits)
 	}
 
 	switch root := document.(type) {
@@ -166,6 +170,29 @@ func schemaJSONDepthAllowed(value any, remaining int) bool {
 		}
 		for _, child := range value {
 			if !schemaJSONDepthAllowed(child, remaining-1) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// schemaJSONNumbersAllowed checks the entire depth-bounded document. Numbers
+// can occur in nested constants and enumerations, and local references can
+// make arbitrary document locations part of the compiled schema.
+func schemaJSONNumbersAllowed(value any) bool {
+	switch value := value.(type) {
+	case json.Number:
+		return common.JSONNumberWithinLimit(value)
+	case map[string]any:
+		for _, child := range value {
+			if !schemaJSONNumbersAllowed(child) {
+				return false
+			}
+		}
+	case []any:
+		for _, child := range value {
+			if !schemaJSONNumbersAllowed(child) {
 				return false
 			}
 		}

@@ -17,11 +17,10 @@ import (
 // testLimits gives ordinary fixtures room while keeping every allowance finite.
 func testLimits() validation.Limits {
 	return validation.Limits{
-		MaxInputBytes:   4096,
-		MaxOutputBytes:  4096,
-		MaxDepth:        16,
-		MaxValues:       128,
-		MaxNumberDigits: 64,
+		MaxInputBytes:  4096,
+		MaxOutputBytes: 4096,
+		MaxDepth:       16,
+		MaxValues:      128,
 	}
 }
 
@@ -59,11 +58,10 @@ func TestCompileRejectsInvalidContracts(t *testing.T) {
 // from accidentally enabling unbounded instance-data preparation.
 func TestCompileRequiresPositiveLimits(t *testing.T) {
 	for name, change := range map[string]func(*validation.Limits, int){
-		"input bytes":   func(l *validation.Limits, n int) { l.MaxInputBytes = n },
-		"output bytes":  func(l *validation.Limits, n int) { l.MaxOutputBytes = n },
-		"depth":         func(l *validation.Limits, n int) { l.MaxDepth = n },
-		"values":        func(l *validation.Limits, n int) { l.MaxValues = n },
-		"number digits": func(l *validation.Limits, n int) { l.MaxNumberDigits = n },
+		"input bytes":  func(l *validation.Limits, n int) { l.MaxInputBytes = n },
+		"output bytes": func(l *validation.Limits, n int) { l.MaxOutputBytes = n },
+		"depth":        func(l *validation.Limits, n int) { l.MaxDepth = n },
+		"values":       func(l *validation.Limits, n int) { l.MaxValues = n },
 	} {
 		for _, value := range []int{0, -1} {
 			t.Run(fmt.Sprintf("%s/%d", name, value), func(t *testing.T) {
@@ -76,31 +74,6 @@ func TestCompileRequiresPositiveLimits(t *testing.T) {
 			})
 		}
 	}
-}
-
-// TestCompileBoundsNumberAllowance keeps caller policy below the unsupported
-// rational exponents that would otherwise panic inside schema validation.
-func TestCompileBoundsNumberAllowance(t *testing.T) {
-	inputSchema := common.RawJSON(`{"type":"object","properties":{"n":{"type":"integer"}}}`)
-	limits := testLimits()
-
-	// A permissive caller cannot enable exponents rejected by math/big.
-	limits.MaxNumberDigits = 1_000_002
-	program, err := validation.Compile(inputSchema, nil, limits)
-	require.ErrorContains(t, err, "must not exceed 4096")
-	assert.Nil(t, program)
-
-	// The maximum supported allowance still permits exact integer comparisons.
-	limits.MaxNumberDigits = 4096
-	program, err = validation.Compile(inputSchema, nil, limits)
-	require.NoError(t, err)
-	_, err = program.ValidateInput(context.Background(), common.RawJSON(`{"n":1e4095}`))
-	require.NoError(t, err)
-
-	// Unsupported expansion is rejected before the library sees the number.
-	params, err := program.ValidateInput(context.Background(), common.RawJSON(`{"n":1e1000001}`))
-	require.ErrorIs(t, err, validation.ErrLimit)
-	assert.Nil(t, params)
 }
 
 // TestValidateInputPreservesValues checks exact numbers, allowed extra fields,
