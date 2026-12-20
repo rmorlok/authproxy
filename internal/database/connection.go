@@ -378,10 +378,35 @@ func (s *service) UpdateConnectionName(ctx context.Context, id apid.ID, name sco
 	return s.GetConnection(ctx, id)
 }
 
-// DeleteConnection soft-deletes a connection and its active credentials in
-// one transaction, recording a Deleted change for a live connection. A repeat
-// deletion refreshes the connection's timestamps and records no change. It
-// returns ErrNotFound when no connection has id.
+// lockLiveConnectionForCredentialWrite locks a live parent until tx finishes
+// and returns ErrNotFound for a missing or deleted connection. Call it before
+// reading or writing credentials. A neutral write acquires SQLite's write lock
+// without a snapshot upgrade, and PostgreSQL rechecks the live-row predicate
+// after waiting for a concurrent deletion.
+func (s *service) lockLiveConnectionForCredentialWrite(ctx context.Context, tx *sql.Tx, id apid.ID) error {
+	result, err := s.sq.Update(ConnectionsTable).
+		Set("updated_at", sq.Expr("updated_at")).
+		Where(sq.Eq{"id": id, "deleted_at": nil}).
+		RunWith(tx).
+		ExecContext(ctx)
+	if err != nil {
+		return fmt.Errorf("failed to lock live connection: %w", err)
+	}
+
+	matched, err := result.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("failed to count locked connections: %w", err)
+	}
+	if matched == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+// DeleteConnection soft-deletes a connection, its active credentials, and its
+// active OAuth2 tokens in one transaction. It records a Deleted change for a
+// live connection. A repeat deletion refreshes the connection's timestamps
+// and records no change. It returns ErrNotFound when no connection has id.
 func (s *service) DeleteConnection(ctx context.Context, id apid.ID) error {
 	return s.transactionWithResourceChanges(ctx, func(tx *sql.Tx, changes *resourceChangeRecorder) error {
 		now := apctx.GetClock(ctx).Now()
@@ -423,9 +448,12 @@ func (s *service) DeleteConnection(ctx context.Context, id apid.ID) error {
 			}
 		}
 
-		// Holding the parent write lock makes this the final credential write
-		// for a deleted connection. Rotations waiting on the lock will fail.
-		_, err = s.softDeleteActiveConnectionCredentials(ctx, tx, id, now)
+		// Waiting credential rotations and token refreshes recheck the parent
+		// after this transaction commits, so neither can leave a live row behind.
+		if _, err := s.softDeleteActiveConnectionCredentials(ctx, tx, id, now); err != nil {
+			return err
+		}
+		_, err = s.softDeleteActiveOAuth2Tokens(ctx, tx, id, now)
 		return err
 	})
 }

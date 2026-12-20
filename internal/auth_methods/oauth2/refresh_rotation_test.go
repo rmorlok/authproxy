@@ -212,6 +212,14 @@ func newRotationHarness(t *testing.T, provider *rotatingTokenProvider, refreshTi
 	}
 
 	ctx := context.Background()
+	// Persist the live parent before seeding the initial token row.
+	require.NoError(t, db.CreateConnection(ctx, &database.Connection{
+		Id:                  conn.GetId(),
+		Namespace:           conn.GetNamespace(),
+		State:               database.ConnectionStateConfigured,
+		ConnectorId:         apid.New(apid.PrefixConnector),
+		ConnectorGeneration: 1,
+	}))
 	encRefresh, err := hr.encrypt.EncryptStringForEntity(ctx, conn, "rt-0")
 	require.NoError(t, err)
 	encAccess, err := hr.encrypt.EncryptStringForEntity(ctx, conn, "at-0")
