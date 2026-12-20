@@ -126,12 +126,29 @@ func (c *deleteConnectionClock) Now() time.Time {
 // TestCredentialInsertWaitsForConnectionDeletion overlaps a first credential
 // write with a deleting parent, so only the parent lock can order the writes.
 func TestCredentialInsertWaitsForConnectionDeletion(t *testing.T) {
-	cfg, db, rawDB := MustApplyBlankTestDbConfigRaw(t, nil)
+	_, db := MustApplyBlankTestDbConfig(t, nil)
+	connection := standaloneToolConnectionForTest(t, context.Background(), db, "root")
+
+	err := writeDuringConnectionDeletion(t, db.(*service), connection.Id, func(ctx context.Context) error {
+		_, err := db.InsertApiKeyCredential(ctx, connection.Id, encfield.EncryptedField{
+			ID: "dek_test", Data: "encrypted",
+		}, nil, nil)
+		return err
+	})
+
+	require.ErrorIs(t, err, ErrNotFound)
+	require.Equal(t, 0, sqlh.MustCount(db.(*service).db, "SELECT COUNT(*) FROM connection_credentials"))
+}
+
+// writeDuringConnectionDeletion starts a write while DeleteConnection holds
+// the parent's write lock. It waits for the write to contend with deletion,
+// then lets deletion commit and returns the competing write's result.
+func writeDuringConnectionDeletion(t *testing.T, db *service, connectionId apid.ID, write func(context.Context) error) error {
+	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	connection := standaloneToolConnectionForTest(t, ctx, db, "root")
 	// Give each writer a connection and leave one for PostgreSQL's lock probe.
-	rawDB.SetMaxOpenConns(3)
+	db.db.SetMaxOpenConns(3)
 
 	// Hold deletion open after it has locked the parent but before it commits.
 	deleteClock := &deleteConnectionClock{
@@ -141,7 +158,7 @@ func TestCredentialInsertWaitsForConnectionDeletion(t *testing.T) {
 		resume:    make(chan struct{}),
 	}
 	deleted := make(chan error, 1)
-	go func() { deleted <- db.DeleteConnection(apctx.WithClock(ctx, deleteClock), connection.Id) }()
+	go func() { deleted <- db.DeleteConnection(apctx.WithClock(ctx, deleteClock), connectionId) }()
 	select {
 	case <-deleteClock.locked:
 	case err := <-deleted:
@@ -150,29 +167,23 @@ func TestCredentialInsertWaitsForConnectionDeletion(t *testing.T) {
 		t.Fatal("timed out waiting for deletion to lock the parent")
 	}
 
-	// Begin insertion while deletion holds the lock. PostgreSQL exposes lock
-	// waits directly. SQLite's second connection stays busy on its writer lock.
-	inserted := make(chan error, 1)
-	go func() {
-		_, err := db.InsertApiKeyCredential(ctx, connection.Id, encfield.EncryptedField{
-			ID: "dek_test", Data: "encrypted",
-		}, nil, nil)
-		inserted <- err
-	}()
+	// PostgreSQL exposes lock waits directly. SQLite's second connection
+	// stays busy on its writer lock.
+	written := make(chan error, 1)
+	go func() { written <- write(ctx) }()
 	require.Eventually(t, func() bool {
-		if cfg.GetRoot().Database.GetProvider() == config.DatabaseProviderPostgres {
+		if db.cfg.GetProvider() == config.DatabaseProviderPostgres {
 			var waiting int
-			err := rawDB.QueryRowContext(ctx,
+			err := db.db.QueryRowContext(ctx,
 				"SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'",
 			).Scan(&waiting)
 			return err == nil && waiting > 0
 		}
-		return rawDB.Stats().InUse == 2
-	}, 3*time.Second, 10*time.Millisecond, "credential insert should wait for connection deletion")
+		return db.db.Stats().InUse == 2
+	}, 3*time.Second, 10*time.Millisecond, "write should wait for connection deletion")
 
-	// Once deletion commits, the waiting insert must reject the tombstone.
+	// Give deletion priority once the two writes overlap.
 	close(deleteClock.resume)
 	require.NoError(t, <-deleted)
-	require.ErrorIs(t, <-inserted, ErrNotFound)
-	require.Equal(t, 0, sqlh.MustCount(rawDB, "SELECT COUNT(*) FROM connection_credentials"))
+	return <-written
 }

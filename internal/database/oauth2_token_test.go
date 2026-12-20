@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	sq "github.com/Masterminds/squirrel"
 	"github.com/rmorlok/authproxy/internal/apctx"
 	"github.com/rmorlok/authproxy/internal/apid"
 	"github.com/rmorlok/authproxy/internal/encfield"
@@ -144,7 +145,7 @@ func TestOAuth2Tokens(t *testing.T) {
 		now := time.Date(1955, time.November, 5, 6, 29, 0, 0, time.UTC)
 		ctx := apctx.NewBuilderBackground().WithClock(clock.NewFakeClock(now)).Build()
 
-		connectionId := apid.New(apid.PrefixConnection)
+		connectionId := standaloneToolConnectionForTest(t, ctx, db, "root").Id
 
 		tok, err := db.InsertOAuth2Token(
 			ctx,
@@ -179,8 +180,8 @@ func TestOAuth2Tokens(t *testing.T) {
 		now := time.Date(1955, time.November, 5, 6, 29, 0, 0, time.UTC)
 		ctx := apctx.NewBuilderBackground().WithClock(clock.NewFakeClock(now)).Build()
 
-		connectionId1 := apid.New(apid.PrefixConnection)
-		connectionId2 := apid.New(apid.PrefixConnection)
+		connectionId1 := standaloneToolConnectionForTest(t, ctx, db, "root").Id
+		connectionId2 := standaloneToolConnectionForTest(t, ctx, db, "root").Id
 
 		_, err := db.InsertOAuth2Token(
 			ctx,
@@ -205,7 +206,7 @@ func TestOAuth2Tokens(t *testing.T) {
 		now := time.Date(1955, time.November, 5, 6, 29, 0, 0, time.UTC)
 		ctx := apctx.NewBuilderBackground().WithClock(clock.NewFakeClock(now)).Build()
 
-		connectionId := apid.New(apid.PrefixConnection)
+		connectionId := standaloneToolConnectionForTest(t, ctx, db, "root").Id
 
 		tok1, err := db.InsertOAuth2Token(
 			ctx,
@@ -260,7 +261,7 @@ func TestOAuth2Tokens(t *testing.T) {
 		now := time.Date(1955, time.November, 5, 6, 29, 0, 0, time.UTC)
 		ctx := apctx.NewBuilderBackground().WithClock(clock.NewFakeClock(now)).Build()
 
-		connectionId := apid.New(apid.PrefixConnection)
+		connectionId := standaloneToolConnectionForTest(t, ctx, db, "root").Id
 
 		tok1, err := db.InsertOAuth2Token(
 			ctx,
@@ -315,7 +316,7 @@ func TestOAuth2Tokens(t *testing.T) {
 		now := time.Date(1955, time.November, 5, 6, 29, 0, 0, time.UTC)
 		ctx := apctx.NewBuilderBackground().WithClock(clock.NewFakeClock(now)).Build()
 
-		connectionId := apid.New(apid.PrefixConnection)
+		connectionId := standaloneToolConnectionForTest(t, ctx, db, "root").Id
 		actorId := apid.New(apid.PrefixActor)
 
 		tok, err := db.InsertOAuth2Token(
@@ -344,7 +345,7 @@ func TestOAuth2Tokens(t *testing.T) {
 		now := time.Date(1955, time.November, 5, 6, 29, 0, 0, time.UTC)
 		ctx := apctx.NewBuilderBackground().WithClock(clock.NewFakeClock(now)).Build()
 
-		connectionId := apid.New(apid.PrefixConnection)
+		connectionId := standaloneToolConnectionForTest(t, ctx, db, "root").Id
 
 		tok, err := db.InsertOAuth2Token(
 			ctx,
@@ -360,7 +361,7 @@ func TestOAuth2Tokens(t *testing.T) {
 		)
 		require.NoError(t, err)
 
-		connectionId2 := apid.New(apid.PrefixConnection)
+		connectionId2 := standaloneToolConnectionForTest(t, ctx, db, "root").Id
 		_, err = db.InsertOAuth2Token(
 			ctx,
 			connectionId2,
@@ -399,7 +400,7 @@ func TestOAuth2Tokens(t *testing.T) {
 		now := time.Date(1955, time.November, 5, 6, 29, 0, 0, time.UTC)
 		ctx := apctx.NewBuilderBackground().WithClock(clock.NewFakeClock(now)).Build()
 
-		connectionId := apid.New(apid.PrefixConnection)
+		connectionId := standaloneToolConnectionForTest(t, ctx, db, "root").Id
 
 		tok, err := db.InsertOAuth2Token(
 			ctx,
@@ -429,7 +430,7 @@ func TestOAuth2Tokens(t *testing.T) {
 		)
 		require.NoError(t, err)
 
-		connectionId2 := apid.New(apid.PrefixConnection)
+		connectionId2 := standaloneToolConnectionForTest(t, ctx, db, "root").Id
 		_, err = db.InsertOAuth2Token(
 			ctx,
 			connectionId2,
@@ -514,7 +515,6 @@ func TestEnumerateOAuth2TokensExpiringWithin(t *testing.T) {
 			ConnectorGeneration: 1,
 			CreatedAt:           apctx.GetClock(ctx).Now().Add(-1 * time.Hour),
 			UpdatedAt:           apctx.GetClock(ctx).Now().Add(-1 * time.Hour),
-			DeletedAt:           util.ToPtr(apctx.GetClock(ctx).Now().Add(-30 * time.Minute)),
 		}
 
 		manyReadyConnections := make([]Connection, 0)
@@ -740,6 +740,15 @@ func TestEnumerateOAuth2TokensExpiringWithin(t *testing.T) {
 					require.NoError(t, err)
 				}
 
+				// Simulate a legacy connection tombstone that left its token
+				// active so the scan still exercises its parent filter.
+				_, err = dbRaw.sq.Update(ConnectionsTable).
+					Set("deleted_at", now.Add(-30*time.Minute)).
+					Where(sq.Eq{"id": deletedConnection.Id}).
+					RunWith(dbRaw.db).
+					ExecContext(ctx)
+				require.NoError(t, err)
+
 				count := 0
 				err = db.EnumerateOAuth2TokensExpiringWithin(ctx, tc.duration, func(tokens []*OAuth2TokenWithConnection, lastPage bool) (pagination.KeepGoing, error) {
 					if tc.callbackError {
@@ -765,7 +774,7 @@ func TestEnumerateOAuth2TokensExpiringWithin(t *testing.T) {
 func TestOAuth2Tokens_RefreshTokenExpiryRoundTrip(t *testing.T) {
 	_, db := MustApplyBlankTestDbConfig(t, nil)
 	ctx := context.Background()
-	connId := apid.New(apid.PrefixConnection)
+	connId := standaloneToolConnectionForTest(t, ctx, db, "root").Id
 	expiresAt := time.Date(2027, time.April, 14, 12, 0, 0, 0, time.UTC)
 	refreshAt := expiresAt.Add(-24 * time.Hour)
 

@@ -4,9 +4,8 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"time"
-
 	"fmt"
+	"time"
 
 	sq "github.com/Masterminds/squirrel"
 	"github.com/hashicorp/go-multierror"
@@ -194,6 +193,9 @@ func (s *service) GetOAuth2Token(
 	return &result, nil
 }
 
+// DeleteOAuth2Token retires a token by ID, preserving its original retirement
+// time if a refresh or connection deletion already retired it. A missing
+// token returns ErrNotFound.
 func (s *service) DeleteOAuth2Token(
 	ctx context.Context,
 	tokenId apid.ID,
@@ -201,10 +203,10 @@ func (s *service) DeleteOAuth2Token(
 	now := apctx.GetClock(ctx).Now()
 	dbResult, err := s.sq.
 		Update(OAuth2TokensTable).
-		Set("deleted_at", now).
+		Set("deleted_at", sq.Expr("COALESCE(deleted_at, ?)", now)).
 		Where(sq.Eq{"id": tokenId}).
 		RunWith(s.db).
-		Exec()
+		ExecContext(ctx)
 	if err != nil {
 		return fmt.Errorf("failed to soft delete oauth token: %w", err)
 	}
@@ -225,6 +227,8 @@ func (s *service) DeleteOAuth2Token(
 	return nil
 }
 
+// DeleteAllOAuth2TokensForConnection retires the active tokens for a connection.
+// Previously retired tokens keep their original retention timestamps.
 func (s *service) DeleteAllOAuth2TokensForConnection(
 	ctx context.Context,
 	connectionId apid.ID,
@@ -235,27 +239,42 @@ func (s *service) DeleteAllOAuth2TokensForConnection(
 		Build()
 	logger.Debug("deleting all oauth tokens for connection")
 
-	now := apctx.GetClock(ctx).Now()
-	dbResult, err := s.sq.
-		Update(OAuth2TokensTable).
-		Set("deleted_at", now).
-		Where(sq.Eq{"connection_id": connectionId}).
-		RunWith(s.db).
-		Exec()
+	affected, err := s.softDeleteActiveOAuth2Tokens(ctx, s.db, connectionId, apctx.GetClock(ctx).Now())
 	if err != nil {
-		return fmt.Errorf("failed to soft delete oauth tokens for connection: %w", err)
-	}
-
-	affected, err := dbResult.RowsAffected()
-	if err != nil {
-		return fmt.Errorf("failed to soft delete oauth tokens for connection: %w", err)
+		return err
 	}
 
 	logger.Info("deleted oauth tokens for connection", "affected", affected)
-
 	return nil
 }
 
+// softDeleteActiveOAuth2Tokens stamps only active token rows. The runner can
+// be a transaction shared with a token insertion or a connection deletion.
+func (s *service) softDeleteActiveOAuth2Tokens(
+	ctx context.Context,
+	runner sq.BaseRunner,
+	connectionId apid.ID,
+	deletedAt time.Time,
+) (int64, error) {
+	result, err := s.sq.Update(OAuth2TokensTable).
+		Set("deleted_at", deletedAt).
+		Where(sq.Eq{"connection_id": connectionId, "deleted_at": nil}).
+		RunWith(runner).
+		ExecContext(ctx)
+	if err != nil {
+		return 0, fmt.Errorf("failed to soft delete oauth tokens for connection: %w", err)
+	}
+
+	affected, err := result.RowsAffected()
+	if err != nil {
+		return 0, fmt.Errorf("failed to count soft-deleted oauth tokens for connection: %w", err)
+	}
+	return affected, nil
+}
+
+// InsertOAuth2Token stores issued tokens for a live connection and retires its
+// previous active tokens in the same transaction. It returns ErrNotFound if
+// the connection has been deleted or is missing.
 func (s *service) InsertOAuth2Token(
 	ctx context.Context,
 	connectionId apid.ID,
@@ -274,26 +293,17 @@ func (s *service) InsertOAuth2Token(
 		Build()
 	logger.Debug("inserting new oauth token")
 
-	now := apctx.GetClock(ctx).Now()
 	var newToken *OAuth2Token
 
 	err := s.transaction(ctx, func(tx *sql.Tx) error {
-		// Check if a token exists for refreshedFrom
-		dbResult, err := s.sq.Update(OAuth2TokensTable).
-			Set("deleted_at", now).
-			Where(sq.Eq{
-				"connection_id": connectionId,
-				"deleted_at":    nil,
-			}).
-			RunWith(tx).
-			Exec()
-		if err != nil {
-			return fmt.Errorf("failed to soft delete old oauth tokens as part of inserting new token: %w", err)
+		if err := s.lockLiveConnectionForCredentialWrite(ctx, tx, connectionId); err != nil {
+			return err
 		}
 
-		affected, err := dbResult.RowsAffected()
+		now := apctx.GetNowUtcMicrosecond(ctx)
+		affected, err := s.softDeleteActiveOAuth2Tokens(ctx, tx, connectionId, now)
 		if err != nil {
-			return fmt.Errorf("failed to soft delete old oauth tokens as part of inserting new token: %w", err)
+			return err
 		}
 
 		logger.Info("deleted previous oauth tokens for connection as part of inserting new", "affected", affected)
@@ -323,7 +333,7 @@ func (s *service) InsertOAuth2Token(
 			Columns(newToken.cols()...).
 			Values(newToken.values()...).
 			RunWith(tx).
-			Exec()
+			ExecContext(ctx)
 		if err != nil {
 			return fmt.Errorf("failed to create oauth token: %w", err)
 		}

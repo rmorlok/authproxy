@@ -234,23 +234,8 @@ func (s *service) InsertApiKeyCredential(
 	var newCred *ApiKeyCredential
 
 	err := s.transaction(ctx, func(tx *sql.Tx) error {
-		// Take the parent write lock before touching credentials. The neutral
-		// update avoids a read-to-write lock upgrade in SQLite, and PostgreSQL
-		// rechecks deleted_at if it waits for a concurrent deletion to commit.
-		parent, err := s.sq.Update(ConnectionsTable).
-			Set("updated_at", sq.Expr("updated_at")).
-			Where(sq.Eq{"id": connectionId, "deleted_at": nil}).
-			RunWith(tx).
-			ExecContext(ctx)
-		if err != nil {
-			return fmt.Errorf("failed to lock connection for credential write: %w", err)
-		}
-		matched, err := parent.RowsAffected()
-		if err != nil {
-			return fmt.Errorf("failed to check connection for credential write: %w", err)
-		}
-		if matched == 0 {
-			return ErrNotFound
+		if err := s.lockLiveConnectionForCredentialWrite(ctx, tx, connectionId); err != nil {
+			return err
 		}
 
 		affected, err := s.softDeleteActiveConnectionCredentials(ctx, tx, connectionId, now)
