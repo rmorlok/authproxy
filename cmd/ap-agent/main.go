@@ -44,7 +44,7 @@ func main() {
 	os.Exit(code)
 }
 
-// run prints JSON results to stdout and one JSON diagnostic to stderr on
+// run prints formatted results to stdout and one JSON diagnostic to stderr on
 // failure. It returns 2 for local errors and 3 for discovery failures.
 func run(ctx context.Context, args []string, getenv func(string) string, stdout, stderr io.Writer) int {
 	root := &cobra.Command{

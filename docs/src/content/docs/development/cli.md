@@ -34,11 +34,33 @@ reads `AUTHPROXY_TOKEN_FILE` on every command when set, and otherwise uses
 `AUTHPROXY_TOKEN`. Each token source accepts up to 64 KiB. A failure reading the
 configured token file fails the command.
 
-List and search return one JSON page. When a page has `metadata.continue`, use
+List and search return one page. When a page has `metadata.continue`, use
 `--continue` with the same filters and limit. Search defaults to compact schemas.
 Describe defaults to full schemas and can include Tool-authored usage and
 argument examples. Both accept `--schema none|compact|full`. To search a single
 connection, use `--label-selector 'apxy/cxn/-/id=cxn_01example0000001'`.
+
+### Agent discovery output
+
+All three commands default to JSON. Use `-o` or `--output` to select `yaml`,
+`go-template`, `go-template-file`, `jsonpath`, `jsonpath-file`, or
+`jsonpath-as-json`.
+
+```bash
+ap-agent connections list -o 'jsonpath={.metadata.continue}'
+ap-agent tools search 'calendar events' -o jsonpath-as-json --template '{.items[*].toolId}'
+ap-agent tools describe tol_01example0000001 -o 'go-template={{.connection.name}}{{"\n"}}'
+```
+
+Pass the expression with `--template` or inline as `-o 'FORMAT=EXPRESSION'`.
+The `-file` formats take a file path in either form. With `jsonpath-as-json`,
+use a single selection to get one JSON array. Set `--allow-missing-template-keys=false`
+to fail when a template or JSONPath field is missing. The default is `true`.
+
+Projections use the full validated response and preserve numeric precision.
+Use unquoted integers for filters like `?(@.revision==7)`. Decimals, exponent
+notation, and integers outside native integer ranges retain their exact text
+for quoted comparisons.
 
 Results go to stdout. Failures write a JSON diagnostic to stderr and exit with
 `2` for a local error or `3` for a discovery request or response error. HTTP

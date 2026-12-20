@@ -3,7 +3,6 @@ package main
 import (
 	"encoding/json"
 	"errors"
-	"io"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -20,6 +19,7 @@ func newConnectionsCommand(getenv func(string) string) *cobra.Command {
 	group := &cobra.Command{Use: "connections", Short: "Discover permitted connections"}
 	var limit int
 	var continuation string
+	var output discoveryOutputOptions
 
 	list := &cobra.Command{
 		Use:   "list",
@@ -34,7 +34,7 @@ func newConnectionsCommand(getenv func(string) string) *cobra.Command {
 			if query.Continue != "" {
 				params.Set("continue", query.Continue)
 			}
-			return getAndPrint(cmd, getenv, "agent/connections", params, func(page *api.AgentConnectionList) error {
+			return getAndPrint(cmd, getenv, output, "agent/connections", params, func(page *api.AgentConnectionList) error {
 				if len(page.Items) > limit {
 					return errors.New("unexpected connection page size")
 				}
@@ -45,6 +45,7 @@ func newConnectionsCommand(getenv func(string) string) *cobra.Command {
 
 	list.Flags().IntVar(&limit, "limit", api.DefaultAgentConnectionListLimit, "Page size (1–100)")
 	list.Flags().StringVar(&continuation, "continue", "", "Continuation from the preceding page")
+	output.register(list)
 
 	group.AddCommand(list)
 
@@ -64,6 +65,7 @@ func newToolSearchCommand(getenv func(string) string) *cobra.Command {
 	var query api.ToolSearchQuery
 	var limit int
 	var detail, orderBy string
+	var output discoveryOutputOptions
 	search := &cobra.Command{
 		Use:   "search [query]",
 		Short: "Search one page of permitted Tools",
@@ -84,7 +86,7 @@ func newToolSearchCommand(getenv func(string) string) *cobra.Command {
 			if err := request.Validate(); err != nil {
 				return err
 			}
-			return getAndPrint(cmd, getenv, "agent/tools", toolSearchParams(request), func(page *api.ToolDescriptorList) error {
+			return getAndPrint(cmd, getenv, output, "agent/tools", toolSearchParams(request), func(page *api.ToolDescriptorList) error {
 				if len(page.Items) > limit {
 					return errors.New("unexpected Tool page size")
 				}
@@ -105,6 +107,7 @@ func newToolSearchCommand(getenv func(string) string) *cobra.Command {
 	search.Flags().StringVar(&orderBy, "order-by", "", "Sort by id, created_at, updated_at, or relevance with optional asc or desc")
 	search.Flags().BoolVar(&query.IncludeUnavailable, "include-unavailable", false, "Include permitted unavailable Tools")
 	search.Flags().StringVar(&query.Continue, "continue", "", "Continuation from the preceding page")
+	output.register(search)
 
 	return search
 }
@@ -134,6 +137,7 @@ func toolSearchParams(request api.ToolSearchQuery) url.Values {
 // ID. The response must refer to the same Tool requested by the caller.
 func newToolDescribeCommand(getenv func(string) string) *cobra.Command {
 	var detail string
+	var output discoveryOutputOptions
 	describe := &cobra.Command{
 		Use:   "describe <tool-id>",
 		Short: "Describe one permitted Tool",
@@ -146,7 +150,7 @@ func newToolDescribeCommand(getenv func(string) string) *cobra.Command {
 			if !validSchemaDetail(api.ToolSchemaDetail(detail)) {
 				return errors.New("schema must be none, compact, or full")
 			}
-			return getAndPrint(cmd, getenv, "agent/tools/"+url.PathEscape(id), url.Values{"schema": {detail}}, func(got *api.ToolDescriptor) error {
+			return getAndPrint(cmd, getenv, output, "agent/tools/"+url.PathEscape(id), url.Values{"schema": {detail}}, func(got *api.ToolDescriptor) error {
 				if got.ToolID != id {
 					return errors.New("unexpected Tool ID")
 				}
@@ -158,6 +162,7 @@ func newToolDescribeCommand(getenv func(string) string) *cobra.Command {
 		},
 	}
 	describe.Flags().StringVar(&detail, "schema", string(api.ToolSchemaDetailFull), "Schema detail (none, compact, full)")
+	output.register(describe)
 	return describe
 }
 
@@ -171,10 +176,14 @@ func validSchemaDetail(detail api.ToolSchemaDetail) bool {
 	}
 }
 
-// getAndPrint loads credentials for this command, performs one authenticated
-// GET, and validates the typed response before writing it to stdout. Invalid
-// responses yield a safe diagnostic without printing their contents.
-func getAndPrint[T any](cmd *cobra.Command, getenv func(string) string, path string, query url.Values, validate func(*T) error) error {
+// getAndPrint prepares the selected output before loading credentials, performs
+// one authenticated GET, and validates the typed response before rendering it.
+// Invalid responses yield a safe diagnostic without printing their contents.
+func getAndPrint[T any](cmd *cobra.Command, getenv func(string) string, output discoveryOutputOptions, path string, query url.Values, validate func(*T) error) error {
+	printer, err := output.prepare()
+	if err != nil {
+		return err
+	}
 	client, err := loadClient(getenv)
 	if err != nil {
 		return err
@@ -187,19 +196,5 @@ func getAndPrint[T any](cmd *cobra.Command, getenv func(string) string, path str
 	if err := json.Unmarshal(data, &result); err != nil || validate(&result) != nil {
 		return &discoveryError{cause: errors.New("invalid discovery response")}
 	}
-	// Marshal the typed DTO so unrelated response fields stay out of stdout.
-	// Raw schema and example values retain JSON number precision.
-	encoded, err := json.MarshalIndent(result, "", "  ")
-	if err != nil {
-		return errors.New("cannot encode discovery result")
-	}
-	encoded = append(encoded, '\n')
-	n, err := cmd.OutOrStdout().Write(encoded)
-	if err != nil {
-		return errors.New("cannot write discovery result")
-	}
-	if n != len(encoded) {
-		return io.ErrShortWrite
-	}
-	return nil
+	return printer(cmd.OutOrStdout(), result)
 }
