@@ -41,6 +41,8 @@ import (
 // database, and encryption service so tests exercise compilation and persistence.
 type toolsTestSetup struct {
 	Gin      *gin.Engine
+	Cfg      config.C
+	Auth     auth2.A
 	AuthUtil *auth2.AuthTestUtil
 	Db       database.DB
 	Encrypt  encrypt.E
@@ -96,7 +98,15 @@ func newToolsTestSetup(t *testing.T, opts ...core.Option) (*toolsTestSetup, map[
 		connections[key] = connection
 	}
 
-	return &toolsTestSetup{Gin: r, AuthUtil: authUtil, Db: db, Encrypt: e, Core: c}, connections
+	return &toolsTestSetup{
+		Gin:      r,
+		Cfg:      cfg,
+		Auth:     auth,
+		AuthUtil: authUtil,
+		Db:       db,
+		Encrypt:  e,
+		Core:     c,
+	}, connections
 }
 
 // do sends a signed JSON request with the supplied permissions.

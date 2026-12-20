@@ -123,9 +123,14 @@ func (r *ConnectionsRoutes) listToolSetBindings(gctx *gin.Context) {
 			return
 		}
 
-		// Namespace scope cannot express ID restrictions, and a cursor can outlive
-		// the grants of the request that created it, so each row is rechecked.
-		if requestAuth.Allows(binding.GetToolSetNamespace(), "toolsets", "get", binding.GetToolSetId().String()) {
+		// Even a scope-bound cursor only filters namespaces in SQL. Check
+		// individual ToolSet IDs against the current grants on every page.
+		if requestAuth.Allows(
+			binding.GetToolSetNamespace(),
+			"toolsets", // resource
+			"get",      // verb
+			binding.GetToolSetId().String(),
+		) {
 			items = append(items, *binding.GetResource())
 		}
 	}

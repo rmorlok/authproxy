@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"testing"
 	"time"
 
@@ -83,6 +84,7 @@ func TestWorkflowMonitoringRoutes(t *testing.T) {
 
 		t.Run("success", func(t *testing.T) {
 			tu := setup(t, nil)
+			// Provide one workflow per page, including the first page's lookahead.
 			createdAt := time.Now().UTC()
 			tu.Backend.instances = []*diag.WorkflowInstanceRef{
 				{
@@ -99,18 +101,10 @@ func TestWorkflowMonitoringRoutes(t *testing.T) {
 				},
 			}
 
-			w := httptest.NewRecorder()
-			req, err := tu.Auth.NewSignedRequestForActorExternalId(
-				http.MethodGet,
-				"/workflow-monitoring/instances?limit=1",
-				nil,
-				"root",
-				"some-actor",
-				aschema.PermissionsSingle("root.**", "workflow_monitoring", "list"),
-			)
-			require.NoError(t, err)
-
-			tu.Gin.ServeHTTP(w, req)
+			// Fetch the first page with an unrestricted grant.
+			const path = "/workflow-monitoring/instances"
+			all := aschema.AllPermissions()
+			w := getListWithScope(t, tu.Gin, tu.Auth, path+"?limit=1", all)
 			require.Equal(t, http.StatusOK, w.Code)
 			require.Equal(t, 2, tu.Backend.listCount)
 
@@ -120,6 +114,24 @@ func TestWorkflowMonitoringRoutes(t *testing.T) {
 			require.Equal(t, "wf-a", resp.Items[0].Spec.InstanceID)
 			require.Equal(t, "exec-a", resp.Items[0].Metadata.ID)
 			require.NotEmpty(t, resp.Metadata.Continue)
+
+			// Even a new JWT that retains list access cannot resume a broader query.
+			next := path + "?cursor=" + url.QueryEscape(resp.Metadata.Continue)
+			narrow := aschema.PermissionsSingle("root.**", "workflow_monitoring", "list")
+			tu.Backend.listCount = 0
+			w = getListWithScope(t, tu.Gin, tu.Auth, next, narrow)
+			require.Equal(t, http.StatusBadRequest, w.Code, w.Body.String())
+			require.Zero(t, tu.Backend.listCount)
+
+			// Reissuing the original grant still permits continuation.
+			tu.Backend.instances = tu.Backend.instances[1:]
+			w = getListWithScope(t, tu.Gin, tu.Auth, next, all)
+			require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+			var last schemaapi.ListWorkflowInstancesResponseJson
+			require.NoError(t, json.Unmarshal(w.Body.Bytes(), &last))
+			require.Len(t, last.Items, 1)
+			require.Equal(t, "exec-b", last.Items[0].Metadata.ID)
+			require.Empty(t, last.Metadata.Continue)
 		})
 	})
 

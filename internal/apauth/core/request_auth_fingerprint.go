@@ -5,7 +5,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 
-	authcore "github.com/rmorlok/authproxy/internal/apauth/core"
 	"github.com/rmorlok/authproxy/internal/apid"
 	aschema "github.com/rmorlok/authproxy/internal/schema/auth"
 )
@@ -23,12 +22,12 @@ type requestAuthFingerprint struct {
 	RequestPermissions []aschema.Permission `json:"requestPermissions,omitempty"`
 }
 
-// requestPermissionFingerprint serializes the authorization context of an
-// authenticated request. Consumers hash this value to bind cached results or
-// continuation tokens to the current principal and permission restrictions.
-func requestPermissionFingerprint(ra *authcore.RequestAuth) ([]byte, error) {
+// PermissionFingerprint identifies the actor and grants used to authorize this
+// authenticated request. It deliberately excludes token and session identifiers
+// so a refreshed JWT with the same authorization can resume a listing.
+func (ra *RequestAuth) PermissionFingerprint() (string, error) {
 	actor := ra.MustGetActor()
-	return json.Marshal(requestAuthFingerprint{
+	data, err := json.Marshal(requestAuthFingerprint{
 		ActorID:            actor.GetId(),
 		ExternalID:         actor.GetExternalId(),
 		Namespace:          actor.GetNamespace(),
@@ -37,10 +36,9 @@ func requestPermissionFingerprint(ra *authcore.RequestAuth) ([]byte, error) {
 		ActorPermissions:   actor.GetPermissions(),
 		RequestPermissions: ra.GetPermissions(),
 	})
-}
-
-// sha256Hex returns a fixed-length digest for a serialized fingerprint.
-func sha256Hex(raw []byte) string {
-	sum := sha256.Sum256(raw)
-	return hex.EncodeToString(sum[:])
+	if err != nil {
+		return "", err
+	}
+	sum := sha256.Sum256(data)
+	return hex.EncodeToString(sum[:]), nil
 }

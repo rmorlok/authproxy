@@ -80,7 +80,7 @@ func (s *service) SearchTools(
 	token := query.Continue
 	query.Continue = ""
 
-	permissionData, err := requestPermissionFingerprint(ra)
+	permissionFingerprint, err := ra.PermissionFingerprint()
 	if err != nil {
 		return nil, err
 	}
@@ -92,7 +92,7 @@ func (s *service) SearchTools(
 
 	bindings := toolSearchCursor{
 		Purpose:          toolSearchCursorPurpose,
-		ScopeFingerprint: sha256Hex(permissionData),
+		ScopeFingerprint: permissionFingerprint,
 		QueryFingerprint: sha256Hex(queryData),
 	}
 

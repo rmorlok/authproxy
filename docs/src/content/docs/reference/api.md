@@ -152,10 +152,17 @@ Each endpoint's Swagger description lists the fields it accepts. Rows with
 equal values are ordered by ID (or by generation number for generation lists),
 so the order is stable from page to page.
 
-When a response includes a `cursor`, pass it back unchanged to fetch the next
-page. The cursor carries the original filters and order; filter and `orderBy`
-parameters sent with a cursor are ignored. IDs are random rather than
-time-ordered, so request `orderBy=created_at` when you need creation order.
+To fetch the next page, pass `metadata.continue` as the URL-encoded `cursor`
+query parameter on the same collection path. The cursor carries the original
+filters and order. The server ignores new filters and `orderBy` values sent
+with a cursor. IDs are random, so request `orderBy=created_at` on the first
+page when you need creation order.
+
+You can refresh the JWT between pages if it identifies the same actor and
+keeps the same permissions. Changes to the actor's grants, namespace, labels,
+annotations, external ID, or JWT restrictions invalidate the cursor. If you
+still have list access, a stale cursor returns `400 Bad Request`. Restart
+the list with your original filters.
 
 ## Connection resource shape
 

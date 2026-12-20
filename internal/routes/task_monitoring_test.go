@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"testing"
 	"time"
 
@@ -309,18 +310,9 @@ func TestTaskMonitoringRoutes(t *testing.T) {
 
 		t.Run("pending tasks with more pages", func(t *testing.T) {
 			tu := setup(t, nil)
+			const path = "/task-monitoring/queues/default/tasks/pending"
 
-			w := httptest.NewRecorder()
-			req, err := tu.AuthUtil.NewSignedRequestForActorExternalId(
-				http.MethodGet,
-				"/task-monitoring/queues/default/tasks/pending?limit=1",
-				nil,
-				"root",
-				"some-actor",
-				aschema.PermissionsSingle("root.**", "task_monitoring", "list"),
-			)
-			require.NoError(t, err)
-
+			// Only the initial request and the matching continuation may reach the inspector.
 			tu.MockInspector.EXPECT().
 				ListPendingTasks("default", gomock.Any(), gomock.Any()).
 				Return([]*asynq.TaskInfo{
@@ -338,18 +330,36 @@ func TestTaskMonitoringRoutes(t *testing.T) {
 				GetQueueInfo("default").
 				Return(&asynq.QueueInfo{
 					Queue:     "default",
-					Pending:   5,
+					Pending:   2,
 					Timestamp: time.Now().UTC(),
-				}, nil)
+				}, nil).Times(2)
 
-			tu.Gin.ServeHTTP(w, req)
+			// Get a real cursor under the original grant.
+			all := aschema.AllPermissions()
+			w := getListWithScope(t, tu.Gin, tu.AuthUtil, path+"?limit=1", all)
 			require.Equal(t, http.StatusOK, w.Code)
 
 			var resp schemaapi.ListTaskExecutionsResponseJson
-			err = json.Unmarshal(w.Body.Bytes(), &resp)
-			require.NoError(t, err)
+			require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
 			require.Len(t, resp.Items, 1)
 			require.NotEmpty(t, resp.Metadata.Continue, "cursor should be present when more pages exist")
+
+			// The new token can still list tasks, but cannot reuse the broader cursor.
+			next := path + "?cursor=" + url.QueryEscape(resp.Metadata.Continue)
+			narrow := aschema.PermissionsSingle("root.**", "task_monitoring", "list")
+			w = getListWithScope(t, tu.Gin, tu.AuthUtil, next, narrow)
+			require.Equal(t, http.StatusBadRequest, w.Code, w.Body.String())
+
+			// A renewed token with unchanged permissions can fetch the last task.
+			tu.MockInspector.EXPECT().ListPendingTasks("default", gomock.Any(), gomock.Any()).
+				Return([]*asynq.TaskInfo{{ID: "task-2", Queue: "default", State: asynq.TaskStatePending}}, nil)
+			w = getListWithScope(t, tu.Gin, tu.AuthUtil, next, all)
+			require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+			var last schemaapi.ListTaskExecutionsResponseJson
+			require.NoError(t, json.Unmarshal(w.Body.Bytes(), &last))
+			require.Len(t, last.Items, 1)
+			require.Equal(t, "task-2", last.Items[0].Metadata.ID)
+			require.Empty(t, last.Metadata.Continue)
 		})
 
 		t.Run("invalid state", func(t *testing.T) {

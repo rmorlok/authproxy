@@ -187,7 +187,7 @@ func (r *ConnectorsRoutes) list(gctx *gin.Context) {
 	if req.Cursor != nil {
 		ex, err = r.connectors.ListConnectorsFromCursor(ctx, *req.Cursor)
 		if err != nil {
-			apgin.WriteError(gctx, nil, httperr.InternalServerError(httperr.WithInternalErr(err), httperr.WithResponseMsg("failed to list core from cursor")))
+			apgin.WriteError(gctx, nil, httperr.RequestValidationErr(err, httperr.WithResponseMsg("invalid cursor")))
 			val.MarkErrorReturn()
 			return
 		}
@@ -375,17 +375,8 @@ func (r *ConnectorsRoutes) listGenerations(gctx *gin.Context) {
 	if req.Cursor != nil {
 		ex, err = r.connectors.ListConnectorGenerationsFromCursor(ctx, *req.Cursor)
 		if err != nil {
-			apgin.WriteError(
-				gctx,
-				nil, // logger
-				httperr.InternalServerError(
-					httperr.WithInternalErr(err),
-					httperr.WithResponseMsg("failed to list connector generations from cursor"),
-				),
-			)
-
+			apgin.WriteError(gctx, nil, httperr.RequestValidationErr(err, httperr.WithResponseMsg("invalid cursor")))
 			val.MarkErrorReturn()
-
 			return
 		}
 	} else {

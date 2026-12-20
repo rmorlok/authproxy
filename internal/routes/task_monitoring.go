@@ -350,7 +350,11 @@ func (r *TaskMonitoringRoutes) listTasksByState(gctx *gin.Context) {
 				Queue:    queue,
 				State:    state,
 			}
-			cursor, _ = pagination.MakeCursor(ctx, r.cursorEncryptor, &nextCursor)
+			cursor, err = pagination.MakeCursor(ctx, r.cursorEncryptor, &nextCursor)
+			if err != nil {
+				apgin.WriteError(gctx, nil, httperr.InternalServerError(httperr.WithInternalErr(err)))
+				return
+			}
 		}
 	}
 

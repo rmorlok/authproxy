@@ -207,7 +207,7 @@ func (s *service) notificationListCacheKey(
 		return "", false
 	}
 
-	permissionFingerprint, err := requestPermissionFingerprint(ra)
+	permissionFingerprint, err := ra.PermissionFingerprint()
 	if err != nil {
 		s.warnNotificationCache("notification cache disabled after permission fingerprint failed", err)
 		return "", false
@@ -223,7 +223,7 @@ func (s *service) notificationListCacheKey(
 		"notifications:list:v1:%s:%s:%s:%s",
 		ra.MustGetActor().GetId(),
 		version,
-		sha256Hex(permissionFingerprint),
+		permissionFingerprint,
 		sha256Hex(queryFingerprint),
 	), true
 }
