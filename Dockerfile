@@ -53,6 +53,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 WORKDIR /app
 
 COPY --from=builder /authproxy /app/authproxy
+COPY --from=builder /build/internal/thirdparty/jsonschema/LICENSE /usr/share/doc/authproxy/jsonschema-LICENSE
 
 EXPOSE 8080 8081 8082 8083
 

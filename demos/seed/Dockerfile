@@ -29,5 +29,6 @@ WORKDIR /app
 
 COPY --from=builder /demo-seed /app/demo-seed
 COPY --from=builder /ap /usr/local/bin/ap
+COPY --from=builder /build/internal/thirdparty/jsonschema/LICENSE /usr/share/doc/authproxy/jsonschema-LICENSE
 
 ENTRYPOINT ["/app/demo-seed"]

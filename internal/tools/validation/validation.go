@@ -9,7 +9,7 @@ import (
 
 	"github.com/rmorlok/authproxy/internal/schema/common"
 	toolschema "github.com/rmorlok/authproxy/internal/schema/resources/tools"
-	jsonschema "github.com/santhosh-tekuri/jsonschema/v5"
+	"github.com/rmorlok/authproxy/internal/thirdparty/jsonschema"
 )
 
 var (

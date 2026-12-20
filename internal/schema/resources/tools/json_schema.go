@@ -8,7 +8,7 @@ import (
 	"strings"
 
 	"github.com/rmorlok/authproxy/internal/schema/common"
-	jsonschemav5 "github.com/santhosh-tekuri/jsonschema/v5"
+	"github.com/rmorlok/authproxy/internal/thirdparty/jsonschema"
 )
 
 const (
@@ -24,7 +24,7 @@ const (
 // owns its parsed source and may be reused concurrently if it is not mutated.
 // Validation checks values without applying defaults, coercing types, or removing
 // properties. Callers should decode JSON numbers with json.Decoder.UseNumber.
-func CompileInputSchema(raw common.RawJSON) (*jsonschemav5.Schema, error) {
+func CompileInputSchema(raw common.RawJSON) (*jsonschema.Schema, error) {
 	return compileSchema(raw, true)
 }
 
@@ -32,7 +32,7 @@ func CompileInputSchema(raw common.RawJSON) (*jsonschemav5.Schema, error) {
 // that may accept any JSON value, including a boolean schema. An omitted output
 // schema must be handled by the caller. Source ownership, local-reference policy,
 // concurrent reuse, and read-only validation match CompileInputSchema.
-func CompileOutputSchema(raw common.RawJSON) (*jsonschemav5.Schema, error) {
+func CompileOutputSchema(raw common.RawJSON) (*jsonschema.Schema, error) {
 	return compileSchema(raw, false)
 }
 
@@ -53,7 +53,7 @@ func validateSchema(
 // compiled validator. Input roots explicitly declare object; a local root $ref
 // may accompany that declaration. Source numbers must fit the rational
 // expansion bound before the native compiler runs its metaschema checks.
-func compileSchema(raw common.RawJSON, requireObject bool) (*jsonschemav5.Schema, error) {
+func compileSchema(raw common.RawJSON, requireObject bool) (*jsonschema.Schema, error) {
 	document, err := parseSchemaDocument(raw)
 	if err != nil {
 		return nil, err
@@ -79,8 +79,8 @@ func compileSchema(raw common.RawJSON, requireObject bool) (*jsonschemav5.Schema
 		}
 	}
 
-	compiler := jsonschemav5.NewCompiler()
-	compiler.Draft = jsonschemav5.Draft2020
+	compiler := jsonschema.NewCompiler()
+	compiler.Draft = jsonschema.Draft2020
 	compiler.LoadURL = func(string) (io.ReadCloser, error) {
 		return nil, fmt.Errorf("external JSON schema loading is disabled; bundle references in the schema")
 	}
@@ -210,9 +210,9 @@ type nativeSchemaDialectCompiler struct{}
 // Compile checks the dialect at one compiler-selected schema location without
 // adding runtime validation or interpreting annotation data.
 func (nativeSchemaDialectCompiler) Compile(
-	_ jsonschemav5.CompilerContext,
+	_ jsonschema.CompilerContext,
 	schema map[string]any,
-) (jsonschemav5.ExtSchema, error) {
+) (jsonschema.ExtSchema, error) {
 	return nil, validateNativeSchemaDialect(schema)
 }
 
