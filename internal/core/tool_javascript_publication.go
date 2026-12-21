@@ -70,7 +70,11 @@ func (s *service) validateToolJavaScriptPublication(
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	validationErr := definition.Validate(&common.ValidationContext{Path: "$", Ctx: ctx})
+
+	validationErr := definition.Validate(&common.ValidationContext{
+		Path: "$",
+		Ctx:  ctx,
+	})
 	// Resource validation keeps field paths in its errors. Check the caller
 	// context before treating a cancellation as an authored definition error.
 	if err := ctx.Err(); err != nil {
@@ -79,10 +83,12 @@ func (s *service) validateToolJavaScriptPublication(
 	if validationErr != nil {
 		return nil, fmt.Errorf("%w: spec: %w", ErrInvalidArgument, validationErr)
 	}
+
 	limits, err := jsexec.ResolveLimits(toolPublishJavaScriptLimits, definition.Limits)
 	if err != nil {
 		return nil, fmt.Errorf("%w: spec.limits: %w", ErrInvalidArgument, err)
 	}
+
 	// Dependency latency must not consume the Tool's authored initialization
 	// allowance or turn a slow database/decryption into invalid authored code.
 	preparationCtx, cancel := context.WithTimeout(ctx, toolPublishJavaScriptLimits.Runtime.Timeout)
@@ -108,20 +114,24 @@ func (s *service) validateToolJavaScriptPublication(
 		return nil, err
 	}
 	connector := wrapConnector(*row, s)
+
 	// Load separately so storage/decryption errors cannot be reported as bad
 	// authored JavaScript. The bounded helper lookup below reuses this cache.
 	_, err = connector.getDefinitionWithContext(preparationCtx)
 	if err = failure(err, false); err != nil {
 		return nil, err
 	}
+
 	library, err := connector.getBoundedJavascriptLibrary(preparationCtx, *definition.Javascript, limits.Runtime)
 	if err = failure(err, true); err != nil {
 		return nil, err
 	}
+
 	program, err := jsexec.CompileWithContext(preparationCtx, *definition, library, limits)
 	if err = failure(err, true); err != nil {
 		return nil, err
 	}
+
 	cancel()
 
 	// Validate starts its own authored-lowered runtime deadline. An initialization
@@ -133,5 +143,6 @@ func (s *service) validateToolJavaScriptPublication(
 	if err != nil {
 		return nil, fmt.Errorf("%w: spec.javascript publication: %w", ErrInvalidArgument, err)
 	}
+
 	return connector, nil
 }

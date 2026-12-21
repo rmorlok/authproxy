@@ -102,7 +102,8 @@ func (s *service) invokeTool(
 		if errors.Is(context.Cause(workCtx), aphttp.ErrTimeout) {
 			code = "EXECUTION_LIMIT_EXCEEDED"
 			message = "The Tool invocation exceeded its time limit."
-		} else if errors.Is(err, apjsruntime.ErrLimitExceeded) || errors.Is(err, validation.ErrWorkLimit) {
+		} else if errors.Is(err, apjsruntime.ErrLimitExceeded) ||
+			errors.Is(err, validation.ErrWorkLimit) {
 			code = "EXECUTION_LIMIT_EXCEEDED"
 			message = "The Tool invocation exceeded an execution limit."
 		}
@@ -205,7 +206,11 @@ func (s *service) invokeTool(
 			)
 		}
 	} else {
-		program, err = httpexec.CompileWithContext(workCtx, authorized.definition, httpLimits)
+		program, err = httpexec.CompileWithContext(
+			workCtx,
+			authorized.definition,
+			httpLimits,
+		)
 		if err != nil {
 			return failBeforeExecution(
 				fmt.Errorf("failed to compile tool %s revision %d: %w", id, captured.Revision.Revision, err),
