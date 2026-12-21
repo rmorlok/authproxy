@@ -124,10 +124,14 @@ func compileSchema(ctx context.Context, raw common.RawJSON, requireObject bool) 
 		return nil, fmt.Errorf("invalid JSON schema: %w", err)
 	}
 
-	schema, err := compiler.CompileWithLimits(ctx, schemaResourceURL, jsonschema.WorkLimits{
-		MaxSteps: maxSchemaCompileSteps,
-		MaxDepth: maxSchemaCompileDepth,
-	})
+	schema, err := compiler.CompileWithLimits(
+		ctx,
+		schemaResourceURL,
+		jsonschema.WorkLimits{
+			MaxSteps: maxSchemaCompileSteps,
+			MaxDepth: maxSchemaCompileDepth,
+		},
+	)
 	if err != nil {
 		return nil, fmt.Errorf("invalid JSON schema: %w", err)
 	}
