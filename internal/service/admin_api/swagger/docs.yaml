@@ -131,6 +131,44 @@ definitions:
       name:
         type: string
     type: object
+  api.ToolContentAnnotations:
+    properties:
+      audience:
+        items:
+          type: string
+        type: array
+      lastModified:
+        type: string
+      priority:
+        type: number
+    type: object
+  api.ToolContentIcon:
+    properties:
+      mimeType:
+        type: string
+      sizes:
+        items:
+          type: string
+        type: array
+      src:
+        type: string
+      theme:
+        type: string
+    type: object
+  api.ToolContentType:
+    enum:
+    - text
+    - image
+    - audio
+    - resource_link
+    - resource
+    type: string
+    x-enum-varnames:
+    - ToolContentTypeText
+    - ToolContentTypeImage
+    - ToolContentTypeAudio
+    - ToolContentTypeResourceLink
+    - ToolContentTypeResource
   api.ToolDescriptorHints:
     properties:
       destructive:
@@ -140,6 +178,16 @@ definitions:
       readOnly:
         $ref: '#/definitions/api.ToolHint'
     type: object
+  api.ToolExecutionState:
+    enum:
+    - notStarted
+    - mayHaveExecuted
+    - completed
+    type: string
+    x-enum-varnames:
+    - ToolExecutionStateNotStarted
+    - ToolExecutionStateMayHaveExecuted
+    - ToolExecutionStateCompleted
   api.ToolHint:
     properties:
       provenance:
@@ -174,6 +222,15 @@ definitions:
     - ToolReadinessStateReady
     - ToolReadinessStateUnavailable
     - ToolReadinessStateUnknown
+  api.ToolResultMetadata:
+    properties:
+      catalogRevision:
+        type: integer
+      connectionId:
+        type: string
+      toolSetGeneration:
+        type: integer
+    type: object
   api.ToolSchemaDetail:
     enum:
     - none
@@ -1911,6 +1968,48 @@ definitions:
     - status
     - type
     type: object
+  openapi.ToolContentBlockJson:
+    properties:
+      annotations:
+        $ref: '#/definitions/api.ToolContentAnnotations'
+      data:
+        format: byte
+        type: string
+      description:
+        type: string
+      icons:
+        items:
+          $ref: '#/definitions/api.ToolContentIcon'
+        type: array
+      mimeType:
+        type: string
+      name:
+        type: string
+      provider:
+        additionalProperties: true
+        type: object
+      resource:
+        $ref: '#/definitions/openapi.ToolResourceContentJson'
+      size:
+        type: integer
+      text:
+        type: string
+      title:
+        type: string
+      type:
+        allOf:
+        - $ref: '#/definitions/api.ToolContentType'
+        enum:
+        - text
+        - image
+        - audio
+        - resource_link
+        - resource
+      uri:
+        type: string
+    required:
+    - type
+    type: object
   openapi.ToolDescriptorJson:
     properties:
       apiVersion:
@@ -1971,6 +2070,100 @@ definitions:
           Examples remain opaque JSON so nested nulls and large numbers survive.
         type: string
     type: object
+  openapi.ToolInvokeMetadataJson:
+    properties:
+      target:
+        $ref: '#/definitions/openapi.ToolInvokeTargetJson'
+    required:
+    - target
+    type: object
+  openapi.ToolInvokeRequestJson:
+    properties:
+      apiVersion:
+        enum:
+        - authproxy.net/v1alpha1
+        example: authproxy.net/v1alpha1
+        type: string
+      kind:
+        enum:
+        - ToolInvoke
+        example: ToolInvoke
+        type: string
+      metadata:
+        $ref: '#/definitions/openapi.ToolInvokeMetadataJson'
+      spec:
+        $ref: '#/definitions/openapi.ToolInvokeSpecJson'
+    required:
+    - apiVersion
+    - kind
+    - metadata
+    - spec
+    type: object
+  openapi.ToolInvokeResponseJson:
+    properties:
+      apiVersion:
+        enum:
+        - authproxy.net/v1alpha1
+        example: authproxy.net/v1alpha1
+        type: string
+      kind:
+        enum:
+        - ToolInvoke
+        example: ToolInvoke
+        type: string
+      metadata:
+        $ref: '#/definitions/openapi.ToolInvokeMetadataJson'
+      spec:
+        type: object
+      status:
+        $ref: '#/definitions/openapi.ToolInvokeStatusJson'
+    required:
+    - apiVersion
+    - kind
+    - metadata
+    - spec
+    - status
+    type: object
+  openapi.ToolInvokeSpecJson:
+    properties:
+      arguments:
+        additionalProperties: true
+        type: object
+      expectedRevision:
+        description: ExpectedRevision is an optional positive precondition for admission.
+        example: 7
+        minimum: 1
+        type: integer
+    required:
+    - arguments
+    type: object
+  openapi.ToolInvokeStatusJson:
+    properties:
+      result:
+        $ref: '#/definitions/openapi.ToolResultJson'
+    required:
+    - result
+    type: object
+  openapi.ToolInvokeTargetJson:
+    properties:
+      apiVersion:
+        enum:
+        - authproxy.net/v1alpha1
+        example: authproxy.net/v1alpha1
+        type: string
+      id:
+        example: tol_01example0000001
+        type: string
+      kind:
+        enum:
+        - Tool
+        example: Tool
+        type: string
+    required:
+    - apiVersion
+    - id
+    - kind
+    type: object
   openapi.ToolJson:
     description: Kubernetes-style connection-bound Tool resource
     properties:
@@ -2017,6 +2210,76 @@ definitions:
     - kind
     - metadata
     - spec
+    type: object
+  openapi.ToolResourceContentJson:
+    properties:
+      blob:
+        format: byte
+        type: string
+      mimeType:
+        type: string
+      provider:
+        additionalProperties: true
+        type: object
+      text:
+        type: string
+      uri:
+        type: string
+    required:
+    - uri
+    type: object
+  openapi.ToolResultErrorJson:
+    properties:
+      code:
+        type: string
+      details: {}
+      executionState:
+        allOf:
+        - $ref: '#/definitions/api.ToolExecutionState'
+        enum:
+        - notStarted
+        - mayHaveExecuted
+        - completed
+      message:
+        type: string
+      retryable:
+        type: boolean
+    required:
+    - code
+    - executionState
+    - message
+    - retryable
+    type: object
+  openapi.ToolResultJson:
+    properties:
+      content:
+        items:
+          $ref: '#/definitions/openapi.ToolContentBlockJson'
+        type: array
+      error:
+        $ref: '#/definitions/openapi.ToolResultErrorJson'
+      invocationId:
+        type: string
+      isError:
+        type: boolean
+      metadata:
+        $ref: '#/definitions/api.ToolResultMetadata'
+      provider:
+        additionalProperties: true
+        type: object
+      revision:
+        minimum: 1
+        type: integer
+      structuredContent: {}
+      toolId:
+        type: string
+    required:
+    - content
+    - invocationId
+    - isError
+    - metadata
+    - revision
+    - toolId
     type: object
   openapi.ToolSetConnectionSelectorJson:
     properties:
@@ -7188,6 +7451,65 @@ paths:
       security:
       - BearerAuth: []
       summary: Update tool
+      tags:
+      - tools
+  /tools/{id}/_invoke:
+    post:
+      consumes:
+      - application/json
+      description: Invoke through a matching Tool verb on the bound connection. Denied
+        and missing Tools both return 404. An authorized stale expectedRevision returns
+        409. A formed Tool result, including a Tool error, returns 200.
+      parameters:
+      - description: Tool ID
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: Tool invocation action
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/openapi.ToolInvokeRequestJson'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/openapi.ToolInvokeResponseJson'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/routes.ErrorResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/routes.ErrorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/routes.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/routes.ErrorResponse'
+        "409":
+          description: Conflict
+          schema:
+            $ref: '#/definitions/routes.ErrorResponse'
+        "413":
+          description: Request Entity Too Large
+          schema:
+            $ref: '#/definitions/routes.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/routes.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Invoke a Tool
       tags:
       - tools
   /toolsets:

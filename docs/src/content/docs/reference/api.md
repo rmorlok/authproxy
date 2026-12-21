@@ -376,6 +376,88 @@ health separately. The descriptor is read-only, and responses use
 A missing Tool and a Tool the authenticated caller cannot describe both return
 `404 Not Found`. See the [Tool permission rules](/security/permission-resources-and-verbs/#tool-permissions).
 
+## Tool invocation
+
+Use `POST /api/v1/tools/{id}/_invoke` on the application or Admin API to run an
+authorized Tool. Supply a `ToolInvoke` action with the same Tool ID in the URL
+and `metadata.target.id`. Pass the arguments as an object, including `{}` for
+a Tool without inputs.
+
+```json
+{
+  "apiVersion": "authproxy.net/v1alpha1",
+  "kind": "ToolInvoke",
+  "metadata": {
+    "target": {
+      "apiVersion": "authproxy.net/v1alpha1",
+      "kind": "Tool",
+      "id": "tol_01example0000001"
+    }
+  },
+  "spec": {
+    "expectedRevision": 7,
+    "arguments": { "calendar": "engineering", "limit": 5 }
+  }
+}
+```
+
+The optional positive `expectedRevision` compares the descriptor's revision to the
+current revision at admission. Omit it to use the current revision. Invocation
+always uses the exact revision that passed authorization. The
+[Tool permission rules](/security/permission-resources-and-verbs/#tool-permissions)
+apply to the Tool's bound connection.
+
+A formed result returns `200 OK`, including when the Tool reports an error.
+The response has an empty `spec` and carries the complete result in
+`status.result`.
+
+```json
+{
+  "apiVersion": "authproxy.net/v1alpha1",
+  "kind": "ToolInvoke",
+  "metadata": {
+    "target": {
+      "apiVersion": "authproxy.net/v1alpha1",
+      "kind": "Tool",
+      "id": "tol_01example0000001"
+    }
+  },
+  "spec": {},
+  "status": {
+    "result": {
+      "toolId": "tol_01example0000001",
+      "revision": 7,
+      "invocationId": "tiv_01example0000001",
+      "isError": false,
+      "structuredContent": { "events": [] },
+      "content": [{ "type": "text", "text": "No upcoming events found." }],
+      "metadata": { "connectionId": "cxn_01example0000001" }
+    }
+  }
+}
+```
+
+`structuredContent` can be any JSON value. `content` preserves ordered text,
+images, audio, resource links, and embedded resources. When `isError` is true,
+`error` supplies a public code, message, retry advice, and `executionState`
+of `notStarted`, `mayHaveExecuted`, or `completed`. Treat `mayHaveExecuted`
+as uncertainty about upstream side effects before deciding whether to retry.
+
+HTTP-level failures before a result can be formed use the standard error
+envelope.
+
+| Status | Meaning |
+| --- | --- |
+| `400 Bad Request` | Invalid action, including a mismatch between the URL ID and target ID. Invalid action bodies receive the fixed message `invalid Tool invocation action`. |
+| `401 Unauthorized` | Authentication is missing or invalid. |
+| `404 Not Found` | The Tool is missing or its invocation grants deny the authenticated caller. |
+| `409 Conflict` | The caller is authorized but `expectedRevision` differs. The error is `TOOL_REVISION_CHANGED`. |
+| `413 Content Too Large` | The action exceeds the server's argument byte limit plus 64 KiB of envelope overhead. |
+| `500 Internal Server Error` | AuthProxy could not form a result. |
+
+Invocation uses [`tools.invocation` limits](/reference/configuration/#tool-invocation-limits),
+and responses use `Cache-Control: private, no-store`.
+
 ## ToolSet binding installation status
 
 `GET /api/v1/connections/{id}/toolsets` returns the bindings visible to the caller.

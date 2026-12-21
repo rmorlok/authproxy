@@ -318,7 +318,8 @@ atomic activation.
 `ToolInvokeRequest` targets a Tool by its immutable ID. Its `spec.arguments`
 must be a JSON object; use `{}` when there are no inputs. Values stay intact,
 including nested nulls and large numbers. The contract validator checks this
-shape; the future admission path will validate against the tool's input schema.
+shape. The invocation path validates them against the captured Tool's input
+schema.
 
 ```yaml
 apiVersion: authproxy.net/v1alpha1
@@ -370,10 +371,11 @@ response status and its result are required. These types follow existing action
 decoding: explicit null for `expectedRevision` or request `status` is treated as
 omission. Constructors wrap supplied values without copying or validating them.
 
-This slice defines contracts only. Routes, permission checks, URL-target
-agreement, execution snapshots, and revision comparison follow in the invocation
-implementation. Producers remain responsible for keeping connection credentials
-and resolved configuration out of result content and diagnostics.
+`POST /tools/{id}/_invoke` uses these contracts and checks URL-target agreement.
+Core captures a Tool revision, checks its connection permissions and revision
+precondition, and executes that revision. Producers remain responsible for
+keeping connection credentials and resolved configuration out of result content
+and diagnostics.
 
 ## Tool results
 
@@ -381,7 +383,7 @@ and resolved configuration out of result content and diagnostics.
 `status.result`. It is an endpoint contract, not a stored resource or background
 task. The surrounding `v1alpha1` API versions the result and its content union;
 there is no separate per-block version field. This package defines validation,
-serialization, and cloning; invocation routes and execution follow later.
+serialization, and cloning for the invocation route and executors.
 
 ```json
 {

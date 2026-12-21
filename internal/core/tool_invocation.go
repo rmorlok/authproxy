@@ -19,6 +19,20 @@ import (
 	"github.com/rmorlok/authproxy/internal/tools/validation"
 )
 
+// InvokeTool authorizes and invokes one captured Tool revision on its connection.
+// The optional expected revision pins the call to a prior discovery result.
+// Known execution outcomes return rich ToolResults, while authorization and
+// unexpected failures return errors.
+func (s *service) InvokeTool(
+	ctx context.Context,
+	ra *authcore.RequestAuth,
+	id apid.ID,
+	expectedRevision *uint64,
+	arguments common.RawJSON,
+) (*api.ToolResult, error) {
+	return s.invokeTool(ctx, ra, id, expectedRevision, arguments)
+}
+
 // invokeTool authorizes, prepares, and executes a captured HTTP or JavaScript
 // Tool revision under the server's tools.invocation policy and finite defaults.
 //
