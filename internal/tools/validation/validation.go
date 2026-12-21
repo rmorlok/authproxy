@@ -54,10 +54,18 @@ func Compile(inputSchema, outputSchema common.RawJSON, limits Limits) (*Program,
 // JSON Schema 2020-12 with local references and finite native work. The context
 // applies to both schemas. Empty outputSchema disables output validation.
 // All supplied limits must be positive. Errors are intended for trusted callers.
-func CompileWithContext(ctx context.Context, inputSchema, outputSchema common.RawJSON, limits Limits) (*Program, error) {
-	if limits.MaxInputBytes <= 0 || limits.MaxOutputBytes <= 0 || limits.MaxDepth <= 0 || limits.MaxValues <= 0 {
+func CompileWithContext(
+	ctx context.Context,
+	inputSchema, outputSchema common.RawJSON,
+	limits Limits,
+) (*Program, error) {
+	if limits.MaxInputBytes <= 0 ||
+		limits.MaxOutputBytes <= 0 ||
+		limits.MaxDepth <= 0 ||
+		limits.MaxValues <= 0 {
 		return nil, errors.New("tool schema validation limits must all be positive")
 	}
+
 	if limits.EvaluationWork == (jsonschema.WorkLimits{}) {
 		// Native checks may visit one decoded value several times. Engine
 		// recursion also includes reference and composition frames.
@@ -70,6 +78,7 @@ func CompileWithContext(ctx context.Context, inputSchema, outputSchema common.Ra
 	if err != nil {
 		return nil, fmt.Errorf("input schema: %w", err)
 	}
+
 	var output *jsonschema.Schema
 	if len(outputSchema) != 0 {
 		output, err = toolschema.CompileOutputSchemaWithContext(ctx, outputSchema)
@@ -77,7 +86,12 @@ func CompileWithContext(ctx context.Context, inputSchema, outputSchema common.Ra
 			return nil, fmt.Errorf("output schema: %w", err)
 		}
 	}
-	return &Program{input: input, output: output, limits: limits}, nil
+
+	return &Program{
+		input:  input,
+		output: output,
+		limits: limits,
+	}, nil
 }
 
 // ValidateInput decodes and validates one argument object, returning a private
@@ -85,18 +99,24 @@ func CompileWithContext(ctx context.Context, inputSchema, outputSchema common.Ra
 // defaults, coercion, or removal of unknown fields occurs. Failures return no
 // partial tree and never expose argument values or library validation details.
 // The caller must not modify raw during this call.
-func (p *Program) ValidateInput(ctx context.Context, raw common.RawJSON) (map[string]any, error) {
+func (p *Program) ValidateInput(
+	ctx context.Context,
+	raw common.RawJSON,
+) (map[string]any, error) {
 	value, err := decode(ctx, raw, p.limits.MaxInputBytes, p.limits)
 	if err != nil {
 		return nil, validationError(err, ErrInvalidInput)
 	}
+
 	object, ok := value.(map[string]any)
 	if !ok {
 		return nil, ErrInvalidInput
 	}
+
 	if err := p.input.ValidateWithLimits(ctx, object, p.limits.EvaluationWork); err != nil {
 		return nil, validationError(err, ErrInvalidInput)
 	}
+
 	return object, nil
 }
 
@@ -112,22 +132,28 @@ func (p *Program) ValidateOutput(ctx context.Context, raw common.RawJSON) error 
 	if p.output == nil {
 		return nil
 	}
+
 	value, err := decode(ctx, raw, p.limits.MaxOutputBytes, p.limits)
 	if err != nil {
 		return validationError(err, ErrInvalidOutput)
 	}
+
 	if err := p.output.ValidateWithLimits(ctx, value, p.limits.EvaluationWork); err != nil {
 		return validationError(err, ErrInvalidOutput)
 	}
+
 	return nil
 }
 
 // validationError preserves cancellation and limit categories and replaces
 // other decoder or evaluator diagnostics with a fixed error.
 func validationError(err, invalid error) error {
-	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) ||
-		errors.Is(err, ErrLimit) || errors.Is(err, ErrWorkLimit) {
+	if errors.Is(err, context.Canceled) ||
+		errors.Is(err, context.DeadlineExceeded) ||
+		errors.Is(err, ErrLimit) ||
+		errors.Is(err, ErrWorkLimit) {
 		return err
 	}
+	
 	return invalid
 }
