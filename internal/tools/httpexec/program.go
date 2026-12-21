@@ -40,13 +40,20 @@ type Program struct {
 // its smaller caps before compiling the components. This compiler accepts exactly
 // the proxyHttp executor and retains no caller-owned definition data. Compiled
 // programs must not be reused for a different revision or policy.
-func Compile(definition toolschema.ToolDefinition, limits Limits) (*Program, error) {
+func Compile(
+	definition toolschema.ToolDefinition,
+	limits Limits,
+) (*Program, error) {
 	return CompileWithContext(context.Background(), definition, limits)
 }
 
 // CompileWithContext prepares an HTTP executor with a context for native
 // schema compilation. Invocation callers pass their existing work deadline.
-func CompileWithContext(ctx context.Context, definition toolschema.ToolDefinition, limits Limits) (*Program, error) {
+func CompileWithContext(
+	ctx context.Context,
+	definition toolschema.ToolDefinition,
+	limits Limits,
+) (*Program, error) {
 	if definition.ProxyHTTP == nil || definition.Javascript != nil {
 		return nil, errors.New("HTTP Tool requires only the proxyHttp executor")
 	}
@@ -64,7 +71,12 @@ func CompileWithContext(ctx context.Context, definition toolschema.ToolDefinitio
 		return nil, errors.New("HTTP Tool host limits must all be positive")
 	}
 
-	schemas, err := validation.CompileWithContext(ctx, definition.InputSchema, definition.OutputSchema, limits.Validation)
+	schemas, err := validation.CompileWithContext(
+		ctx,
+		definition.InputSchema,
+		definition.OutputSchema,
+		limits.Validation,
+	)
 	if err != nil {
 		return nil, err
 	}
@@ -81,7 +93,10 @@ func CompileWithContext(ctx context.Context, definition toolschema.ToolDefinitio
 
 	// This executor performs one logical request. Enforce the smaller response
 	// allowance during reading, before allocating a body the mapper would reject.
-	limits.HTTP.MaxResponseBytes = min(limits.HTTP.MaxResponseBytes, int64(limits.Response.MaxResponseBytes))
+	limits.HTTP.MaxResponseBytes = min(
+		limits.HTTP.MaxResponseBytes,
+		int64(limits.Response.MaxResponseBytes),
+	)
 
 	return &Program{
 		request:  request,
