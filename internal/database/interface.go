@@ -276,10 +276,7 @@ type DB interface {
 	SetConnectionEncryptedConfiguration(ctx context.Context, id apid.ID, encryptedConfig *encfield.EncryptedField) error
 	UpdateConnectionLabels(ctx context.Context, id apid.ID, labels map[string]string) (*Connection, error)
 	PutConnectionLabels(ctx context.Context, id apid.ID, labels map[string]string) (*Connection, error)
-	DeleteConnectionLabels(ctx context.Context, id apid.ID, keys []string) (*Connection, error)
 	UpdateConnectionAnnotations(ctx context.Context, id apid.ID, annotations map[string]string) (*Connection, error)
-	PutConnectionAnnotations(ctx context.Context, id apid.ID, annotations map[string]string) (*Connection, error)
-	DeleteConnectionAnnotations(ctx context.Context, id apid.ID, keys []string) (*Connection, error)
 	UpdateConnectionForGenerationMigration(ctx context.Context, update ConnectionGenerationMigrationUpdate) (*Connection, error)
 	ListConnectionsBuilder() ListConnectionsBuilder
 	ListConnectionsFromCursor(ctx context.Context, cursor string) (ListConnectionsExecutor, error)

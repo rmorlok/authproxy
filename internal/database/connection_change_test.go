@@ -139,8 +139,7 @@ func TestConnectionWritesRecordChanges(t *testing.T) {
 		f := newConnectionChangeFixture(t)
 		changed := []ResourceChangeRecord{connectionRecord(f.conn, "root.team", labels)}
 
-		// Replace, put and delete each record a labels change when they change
-		// a label.
+		// Replacing and merging user labels each record a labels change.
 		_, err := f.s.UpdateConnectionLabels(f.ctx, f.conn, map[string]string{"env": "staging"})
 		require.NoError(t, err)
 		require.Equal(t, changed, f.drain(t))
@@ -149,7 +148,8 @@ func TestConnectionWritesRecordChanges(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, changed, f.drain(t))
 
-		_, err = f.s.DeleteConnectionLabels(f.ctx, f.conn, []string{"team"})
+		// Replacing the map without the team label records its removal.
+		_, err = f.s.UpdateConnectionLabels(f.ctx, f.conn, map[string]string{"env": "staging"})
 		require.NoError(t, err)
 		require.Equal(t, changed, f.drain(t))
 
@@ -157,8 +157,6 @@ func TestConnectionWritesRecordChanges(t *testing.T) {
 		_, err = f.s.UpdateConnectionLabels(f.ctx, f.conn, map[string]string{"env": "staging"})
 		require.NoError(t, err)
 		_, err = f.s.PutConnectionLabels(f.ctx, f.conn, map[string]string{"env": "staging"})
-		require.NoError(t, err)
-		_, err = f.s.DeleteConnectionLabels(f.ctx, f.conn, []string{"absent"})
 		require.NoError(t, err)
 		require.Empty(t, f.drain(t))
 	})
