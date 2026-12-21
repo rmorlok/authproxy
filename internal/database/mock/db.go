@@ -578,36 +578,6 @@ func (mr *MockDBMockRecorder) DeleteConnection(ctx, id interface{}) *gomock.Call
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "DeleteConnection", reflect.TypeOf((*MockDB)(nil).DeleteConnection), ctx, id)
 }
 
-// DeleteConnectionAnnotations mocks base method.
-func (m *MockDB) DeleteConnectionAnnotations(ctx context.Context, id apid.ID, keys []string) (*database.Connection, error) {
-	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "DeleteConnectionAnnotations", ctx, id, keys)
-	ret0, _ := ret[0].(*database.Connection)
-	ret1, _ := ret[1].(error)
-	return ret0, ret1
-}
-
-// DeleteConnectionAnnotations indicates an expected call of DeleteConnectionAnnotations.
-func (mr *MockDBMockRecorder) DeleteConnectionAnnotations(ctx, id, keys interface{}) *gomock.Call {
-	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "DeleteConnectionAnnotations", reflect.TypeOf((*MockDB)(nil).DeleteConnectionAnnotations), ctx, id, keys)
-}
-
-// DeleteConnectionLabels mocks base method.
-func (m *MockDB) DeleteConnectionLabels(ctx context.Context, id apid.ID, keys []string) (*database.Connection, error) {
-	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "DeleteConnectionLabels", ctx, id, keys)
-	ret0, _ := ret[0].(*database.Connection)
-	ret1, _ := ret[1].(error)
-	return ret0, ret1
-}
-
-// DeleteConnectionLabels indicates an expected call of DeleteConnectionLabels.
-func (mr *MockDBMockRecorder) DeleteConnectionLabels(ctx, id, keys interface{}) *gomock.Call {
-	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "DeleteConnectionLabels", reflect.TypeOf((*MockDB)(nil).DeleteConnectionLabels), ctx, id, keys)
-}
-
 // DeleteConnector mocks base method.
 func (m *MockDB) DeleteConnector(ctx context.Context, id apid.ID) error {
 	m.ctrl.T.Helper()
@@ -2001,21 +1971,6 @@ func (m *MockDB) PutActorLabels(ctx context.Context, id apid.ID, labels map[stri
 func (mr *MockDBMockRecorder) PutActorLabels(ctx, id, labels interface{}) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "PutActorLabels", reflect.TypeOf((*MockDB)(nil).PutActorLabels), ctx, id, labels)
-}
-
-// PutConnectionAnnotations mocks base method.
-func (m *MockDB) PutConnectionAnnotations(ctx context.Context, id apid.ID, annotations map[string]string) (*database.Connection, error) {
-	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "PutConnectionAnnotations", ctx, id, annotations)
-	ret0, _ := ret[0].(*database.Connection)
-	ret1, _ := ret[1].(error)
-	return ret0, ret1
-}
-
-// PutConnectionAnnotations indicates an expected call of PutConnectionAnnotations.
-func (mr *MockDBMockRecorder) PutConnectionAnnotations(ctx, id, annotations interface{}) *gomock.Call {
-	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "PutConnectionAnnotations", reflect.TypeOf((*MockDB)(nil).PutConnectionAnnotations), ctx, id, annotations)
 }
 
 // PutConnectionLabels mocks base method.

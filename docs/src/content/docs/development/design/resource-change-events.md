@@ -275,7 +275,7 @@ The first set of writes to record, all for connections:
 |---|---|---|
 | `CreateConnection` | created, labels | add the record to the existing insert |
 | `SetConnectionState` | state | wrap the single `UPDATE` in a transaction |
-| `UpdateConnectionLabels`, `PutConnectionLabels`, `DeleteConnectionLabels` | labels | record only when effective labels differ |
+| `UpdateConnectionLabels`, `PutConnectionLabels` | labels | record only when effective labels differ |
 | `UpdateConnectionForGenerationMigration` | labels | migration hooks and the new connector generation can change labels |
 | `recomputeConnectionLabelsTx` | labels | record only when the row was corrected |
 | `DeleteConnection` | deleted | add the record to the existing soft-delete update |

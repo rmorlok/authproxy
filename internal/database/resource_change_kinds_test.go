@@ -292,12 +292,12 @@ func TestEveryResourceKindRecordsChanges(t *testing.T) {
 		require.NoError(t, f.s.SetConnectionSetupStep(f.ctx, f.conn, nil))
 		require.Equal(t, []ResourceChangeRecord{at(aState), at(aState)}, drain())
 
-		// Configuration is spec; aAnnotations record only when they change.
+		// Configuration records a spec change. Repeating the annotation update records no change.
 		require.NoError(t, f.s.SetConnectionEncryptedConfiguration(f.ctx, f.conn,
 			&encfield.EncryptedField{ID: apid.MustParse("dek_test000000000001"), Data: "c"}))
-		_, err := f.s.PutConnectionAnnotations(f.ctx, f.conn, map[string]string{"note": "x"})
+		_, err := f.s.UpdateConnectionAnnotations(f.ctx, f.conn, map[string]string{"note": "x"})
 		require.NoError(t, err)
-		_, err = f.s.PutConnectionAnnotations(f.ctx, f.conn, map[string]string{"note": "x"})
+		_, err = f.s.UpdateConnectionAnnotations(f.ctx, f.conn, map[string]string{"note": "x"})
 		require.NoError(t, err)
 		require.Equal(t, []ResourceChangeRecord{at(aSpec), at(aAnnotations)}, drain())
 
