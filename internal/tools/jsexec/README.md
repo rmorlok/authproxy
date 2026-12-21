@@ -216,9 +216,9 @@ produce a safe error when the original caller context remains live.
 
 Known argument and structured-output JSON passes consume the execution's shared
 native work/allocation ledger, along with managed VM and HTTP conversion work.
-Snapshot copying, schema data, and final envelope serialization also have their
-own finite limits. These do not supply a schema evaluation-step budget or a hard
-memory quota; synchronous bounded operations check cancellation on completion.
+Snapshot copying, schema data, and final envelope serialization have separate
+data limits. Native schema evaluation also has independent work and recursion
+limits and checks the invocation deadline at engine checkpoints.
 
 ## Check initialization
 
@@ -235,8 +235,7 @@ a context error and policy exhaustion is `apjsruntime.ErrLimitExceeded`.
 Each check uses a fresh VM, including concurrent checks of one program.
 
 Initialization checks do not prove that every invocation will return valid output.
-`Execute` performs argument/output validation, connection execution, and complete
-result limits; admission remains caller-owned. The current JSON Schema compiler and
-evaluator also need the [work bound tracked in #948](https://github.com/rmorlok/authproxy/issues/948)
-before public invocation is enabled. Schema compilation is synchronous and has
-no cancellation hook; callers must check cancellation around it.
+`Execute` validates arguments and output, runs the Tool through the captured
+connection, and enforces the final result limit. The caller owns admission and
+supplies the preparation context to `CompileWithContext` so native schema
+compilation shares the invocation deadline.

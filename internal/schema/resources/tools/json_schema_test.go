@@ -2,10 +2,12 @@ package tools
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/rmorlok/authproxy/internal/schema/common"
 	"github.com/stretchr/testify/assert"
@@ -62,6 +64,48 @@ func TestCompileOutputSchemaChecksValues(t *testing.T) {
 	schema, err = CompileOutputSchema(nil)
 	require.ErrorContains(t, err, "invalid JSON schema")
 	assert.Nil(t, schema)
+}
+
+// TestCompileSchemaObservesContext checks that both entry points use the
+// caller's cancellation before inspecting the document.
+func TestCompileSchemaObservesContext(t *testing.T) {
+	// Malformed source would report a different error if parsing started first.
+	raw := common.RawJSON(`{"type":`)
+	canceled, cancel := context.WithCancel(t.Context())
+	cancel()
+	input, err := CompileInputSchemaWithContext(canceled, raw)
+	require.ErrorIs(t, err, context.Canceled)
+	require.Nil(t, input)
+
+	expired, stop := context.WithDeadline(t.Context(), time.Unix(0, 0))
+	defer stop()
+	output, err := CompileOutputSchemaWithContext(expired, raw)
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+	require.Nil(t, output)
+
+	// Resource validation forwards its context and retains the field path.
+	err = validateSchema(raw, true, &common.ValidationContext{Ctx: canceled, Path: "spec.inputSchema"})
+	var fieldError *common.ValidationError
+	require.ErrorAs(t, err, &fieldError)
+	require.Equal(t, "spec.inputSchema", fieldError.Path)
+	require.Equal(t, context.Canceled.Error(), fieldError.Message)
+}
+
+// TestCompileInputSchemaAcceptsWideObject checks that a broad object with
+// straightforward property constraints fits the native compilation allowance.
+func TestCompileInputSchemaAcceptsWideObject(t *testing.T) {
+	properties := make(map[string]map[string]string, 512)
+	for i := range 512 {
+		properties[fmt.Sprintf("field%d", i)] = map[string]string{"type": "string"}
+	}
+	raw, err := json.Marshal(map[string]any{"type": "object", "properties": properties})
+	require.NoError(t, err)
+	schema, err := CompileInputSchemaWithContext(t.Context(), raw)
+	require.NoError(t, err)
+
+	// Confirm a property from the large declaration is present in the compiler output.
+	require.NoError(t, schema.Validate(map[string]any{"field511": "value"}))
+	require.Error(t, schema.Validate(map[string]any{"field511": false}))
 }
 
 // TestCompiledSchemaEnumDiagnostic preserves literal percent signs in enum

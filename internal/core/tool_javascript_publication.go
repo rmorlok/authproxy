@@ -7,6 +7,7 @@ import (
 
 	aphttp "github.com/rmorlok/authproxy/internal/apjs/http"
 	"github.com/rmorlok/authproxy/internal/database"
+	"github.com/rmorlok/authproxy/internal/schema/common"
 	toolschema "github.com/rmorlok/authproxy/internal/schema/resources/tools"
 	"github.com/rmorlok/authproxy/internal/tools/javascript"
 	"github.com/rmorlok/authproxy/internal/tools/jsexec"
@@ -58,9 +59,9 @@ var toolPublishJavaScriptLimits = jsexec.Limits{
 // does not invoke execute. Invalid authored code/schema wraps ErrInvalidArgument;
 // dependency failures remain internal errors, and caller cancellation wins over
 // validation failures. Preparation has its own fixed deadline; the authored
-// timeout starts only when initialization begins. Synchronous JavaScript/schema
-// compilation is checked after returning; schema compilation still needs the
-// separately tracked work bound in #948.
+// timeout starts only when initialization begins. The schema compiler observes
+// the preparation deadline through its native work checks. Synchronous
+// JavaScript source parsing is checked after returning.
 func (s *service) validateToolJavaScriptPublication(
 	ctx context.Context,
 	definition *toolschema.ToolDefinition,
@@ -69,13 +70,25 @@ func (s *service) validateToolJavaScriptPublication(
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	if err := definition.Validate(nil); err != nil {
-		return nil, fmt.Errorf("%w: spec: %w", ErrInvalidArgument, err)
+
+	validationErr := definition.Validate(&common.ValidationContext{
+		Path: "$",
+		Ctx:  ctx,
+	})
+	// Resource validation keeps field paths in its errors. Check the caller
+	// context before treating a cancellation as an authored definition error.
+	if err := ctx.Err(); err != nil {
+		return nil, err
 	}
+	if validationErr != nil {
+		return nil, fmt.Errorf("%w: spec: %w", ErrInvalidArgument, validationErr)
+	}
+
 	limits, err := jsexec.ResolveLimits(toolPublishJavaScriptLimits, definition.Limits)
 	if err != nil {
 		return nil, fmt.Errorf("%w: spec.limits: %w", ErrInvalidArgument, err)
 	}
+
 	// Dependency latency must not consume the Tool's authored initialization
 	// allowance or turn a slow database/decryption into invalid authored code.
 	preparationCtx, cancel := context.WithTimeout(ctx, toolPublishJavaScriptLimits.Runtime.Timeout)
@@ -101,20 +114,24 @@ func (s *service) validateToolJavaScriptPublication(
 		return nil, err
 	}
 	connector := wrapConnector(*row, s)
+
 	// Load separately so storage/decryption errors cannot be reported as bad
 	// authored JavaScript. The bounded helper lookup below reuses this cache.
 	_, err = connector.getDefinitionWithContext(preparationCtx)
 	if err = failure(err, false); err != nil {
 		return nil, err
 	}
+
 	library, err := connector.getBoundedJavascriptLibrary(preparationCtx, *definition.Javascript, limits.Runtime)
 	if err = failure(err, true); err != nil {
 		return nil, err
 	}
-	program, err := jsexec.Compile(*definition, library, limits)
+
+	program, err := jsexec.CompileWithContext(preparationCtx, *definition, library, limits)
 	if err = failure(err, true); err != nil {
 		return nil, err
 	}
+
 	cancel()
 
 	// Validate starts its own authored-lowered runtime deadline. An initialization
@@ -126,5 +143,6 @@ func (s *service) validateToolJavaScriptPublication(
 	if err != nil {
 		return nil, fmt.Errorf("%w: spec.javascript publication: %w", ErrInvalidArgument, err)
 	}
+
 	return connector, nil
 }

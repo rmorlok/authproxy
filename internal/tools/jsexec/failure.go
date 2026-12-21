@@ -58,6 +58,7 @@ func (p *Program) failure(
 	switch {
 	case errors.Is(err, apjsruntime.ErrLimitExceeded),
 		errors.Is(err, validation.ErrLimit),
+		errors.Is(err, validation.ErrWorkLimit),
 		errors.Is(err, render.ErrLimit),
 		errors.Is(err, aphttp.ErrTimeout),
 		errors.Is(err, aphttp.ErrRequestLimit):

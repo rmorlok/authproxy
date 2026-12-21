@@ -28,11 +28,9 @@ var ErrInvalidInvocation = errors.New("invalid JavaScript Tool invocation")
 //
 // One outer deadline spans argument validation, snapshot preparation, JavaScript,
 // HTTP/body reads, successful-output validation, and final envelope assembly.
-// Managed JavaScript work and admitted argument/output data share a native budget;
-// snapshot copying and envelope encoding retain their independent data limits.
-// Schema evaluation still needs its separately tracked work bound before public
-// invocation is enabled. Synchronous work is checked for cancellation afterward,
-// never abandoned in a detached validation goroutine.
+// Managed JavaScript work and admitted argument/output data share a native
+// budget. Snapshot copying and envelope encoding have separate data limits.
+// Schema evaluation checks the same deadline under its own work allowance.
 //
 // Runtime failures become safe ToolResults with captured send evidence. Caller
 // cancellation/deadline, invalid internal inputs, and an allowance too small for
@@ -88,8 +86,8 @@ func (p *Program) Execute(
 		return p.failure(ctx, workCtx, base, state, err, code, message)
 	}
 
-	// Charge the known JSON pass before decoding. Native schema evaluation has
-	// separate data limits; this charge does not claim to bound schema expansion.
+	// Charge the known JSON pass before decoding. Native schema evaluation
+	// applies its own work and recursion limits under this same context.
 	if err := chargeDataPass(workCtx, len(invocation.Arguments)); err != nil {
 		return fail(err, "INPUT_INVALID", "The Tool arguments cannot be prepared.")
 	}

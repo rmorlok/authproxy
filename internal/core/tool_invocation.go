@@ -16,22 +16,22 @@ import (
 	"github.com/rmorlok/authproxy/internal/tools/httpexec"
 	"github.com/rmorlok/authproxy/internal/tools/jsexec"
 	toolresult "github.com/rmorlok/authproxy/internal/tools/result"
+	"github.com/rmorlok/authproxy/internal/tools/validation"
 )
 
-// invokeTool authorizes, prepares, and executes the current captured HTTP or JavaScript
+// invokeTool authorizes, prepares, and executes a captured HTTP or JavaScript
 // Tool revision under the server's tools.invocation policy and finite defaults.
-// It is an internal composition point, not a public API: bounded schema
-// evaluation must be in place before a route can expose it.
 //
 // Authorization and expectedRevision errors remain Go errors. After authorization,
-// known readiness/capability failures return bounded notStarted ToolResults;
-// unexpected storage, decryption, or compilation failures remain internal errors.
+// known readiness, capability, and limit failures return bounded notStarted
+// ToolResults. Unexpected storage, decryption, or compilation failures remain
+// internal errors.
 // The executor preserves rich output and cumulative upstream send evidence.
 //
 // The effective timeout begins after authorization and covers preparation,
-// compilation, and execution. Synchronous schema compilation/evaluation can only
-// observe cancellation afterward for now; no work is detached on timeout. The
-// caller must not mutate arguments or request-auth data while this call runs.
+// compilation, and execution. Native schema compilation and evaluation check
+// for cancellation within that deadline. The caller must not mutate arguments
+// or request-auth data while this call runs.
 func (s *service) invokeTool(
 	ctx context.Context,
 	ra *authcore.RequestAuth,
@@ -102,7 +102,8 @@ func (s *service) invokeTool(
 		if errors.Is(context.Cause(workCtx), aphttp.ErrTimeout) {
 			code = "EXECUTION_LIMIT_EXCEEDED"
 			message = "The Tool invocation exceeded its time limit."
-		} else if errors.Is(err, apjsruntime.ErrLimitExceeded) {
+		} else if errors.Is(err, apjsruntime.ErrLimitExceeded) ||
+			errors.Is(err, validation.ErrWorkLimit) {
 			code = "EXECUTION_LIMIT_EXCEEDED"
 			message = "The Tool invocation exceeded an execution limit."
 		}
@@ -191,7 +192,8 @@ func (s *service) invokeTool(
 			return failBeforeExecution(err, "", "")
 		}
 
-		program, err = jsexec.Compile(
+		program, err = jsexec.CompileWithContext(
+			workCtx,
 			authorized.definition,
 			library,
 			javascriptLimits,
@@ -204,7 +206,11 @@ func (s *service) invokeTool(
 			)
 		}
 	} else {
-		program, err = httpexec.Compile(authorized.definition, httpLimits)
+		program, err = httpexec.CompileWithContext(
+			workCtx,
+			authorized.definition,
+			httpLimits,
+		)
 		if err != nil {
 			return failBeforeExecution(
 				fmt.Errorf("failed to compile tool %s revision %d: %w", id, captured.Revision.Revision, err),

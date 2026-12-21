@@ -25,10 +25,9 @@ var ErrInvalidInvocation = errors.New("invalid HTTP Tool invocation")
 // Client must use the admitted connection and explicit actor configuration.
 //
 // The invocation timeout spans input validation, rendering, I/O, projection, and
-// output validation. Schema evaluation currently checks cancellation only around
-// its synchronous library call; it still needs an evaluation budget before public
-// invocation is enabled. Snapshot copying is bounded synchronous work and observes
-// cancellation afterward. No work is detached or automatically retried here.
+// output validation. Schema evaluation checks its own work allowance and the
+// invocation context. Snapshot copying is bounded synchronous work and observes
+// cancellation afterward.
 //
 // Runtime failures produce safe bounded ToolResults with cumulative send evidence.
 // Caller cancellation/deadline, invalid internal inputs, or a result allowance
@@ -184,7 +183,8 @@ func (p *Program) failure(
 	switch {
 	case errors.Is(err, aphttp.ErrTimeout),
 		errors.Is(err, aphttp.ErrRequestLimit),
-		errors.Is(err, validation.ErrLimit):
+		errors.Is(err, validation.ErrLimit),
+		errors.Is(err, validation.ErrWorkLimit):
 		code, message = "EXECUTION_LIMIT_EXCEEDED", "The Tool invocation exceeded an execution limit."
 	case errors.Is(err, aphttp.ErrResponseLimit),
 		errors.Is(err, aphttp.ErrStreamLimit),

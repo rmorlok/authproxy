@@ -36,14 +36,26 @@ type Program struct {
 // compiled code is reused, preserving existing connector JavaScript semantics.
 // Validate separately checks initialization under the effective runtime policy.
 //
-// Schema compilation is synchronous and still needs the separately tracked
-// evaluation/compilation work bound before public invocation can be enabled.
 // Compiler errors are for trusted callers, not model-facing ToolResult messages.
 func Compile(
 	definition toolschema.ToolDefinition,
 	library *apjs.Library,
 	limits Limits,
 ) (*Program, error) {
+	return CompileWithContext(context.Background(), definition, library, limits)
+}
+
+// CompileWithContext prepares a JavaScript executor and observes the caller's
+// context before parsing source and during native schema compilation.
+func CompileWithContext(
+	ctx context.Context,
+	definition toolschema.ToolDefinition,
+	library *apjs.Library,
+	limits Limits,
+) (*Program, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	if definition.Javascript == nil || definition.ProxyHTTP != nil {
 		return nil, errors.New("JavaScript Tool requires only the javascript executor")
 	}
@@ -73,7 +85,8 @@ func Compile(
 		return nil, fmt.Errorf("JavaScript Tool source: %w", err)
 	}
 
-	schemas, err := validation.Compile(
+	schemas, err := validation.CompileWithContext(
+		ctx,
 		definition.InputSchema,
 		definition.OutputSchema,
 		limits.Validation,

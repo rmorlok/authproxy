@@ -2,6 +2,7 @@ package tools
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -16,6 +17,11 @@ const (
 	maxSchemaBytes      = 256 * 1024
 	maxSchemaDepth      = 64
 	schemaResourceURL   = "https://authproxy.invalid/tool-schema.json"
+
+	// Native compilation has a separate allowance per schema because shallow
+	// source can still require many resource lookups or nested reference calls.
+	maxSchemaCompileSteps = 64_000_000
+	maxSchemaCompileDepth = 512
 )
 
 // CompileInputSchema compiles a required native JSON Schema 2020-12 document
@@ -25,7 +31,13 @@ const (
 // Validation checks values without applying defaults, coercing types, or removing
 // properties. Callers should decode JSON numbers with json.Decoder.UseNumber.
 func CompileInputSchema(raw common.RawJSON) (*jsonschema.Schema, error) {
-	return compileSchema(raw, true)
+	return CompileInputSchemaWithContext(context.Background(), raw)
+}
+
+// CompileInputSchemaWithContext applies the input schema contract and observes
+// caller cancellation before parsing and during bounded native compilation.
+func CompileInputSchemaWithContext(ctx context.Context, raw common.RawJSON) (*jsonschema.Schema, error) {
+	return compileSchema(ctx, raw, true)
 }
 
 // CompileOutputSchema compiles a required native JSON Schema 2020-12 document
@@ -33,7 +45,13 @@ func CompileInputSchema(raw common.RawJSON) (*jsonschema.Schema, error) {
 // schema must be handled by the caller. Source ownership, local-reference policy,
 // concurrent reuse, and read-only validation match CompileInputSchema.
 func CompileOutputSchema(raw common.RawJSON) (*jsonschema.Schema, error) {
-	return compileSchema(raw, false)
+	return CompileOutputSchemaWithContext(context.Background(), raw)
+}
+
+// CompileOutputSchemaWithContext applies the output schema contract and observes
+// caller cancellation before parsing and during bounded native compilation.
+func CompileOutputSchemaWithContext(ctx context.Context, raw common.RawJSON) (*jsonschema.Schema, error) {
+	return compileSchema(ctx, raw, false)
 }
 
 // validateSchema attaches the resource field's validation path to schema
@@ -43,7 +61,7 @@ func validateSchema(
 	requireObject bool,
 	vc *common.ValidationContext,
 ) error {
-	if _, err := compileSchema(raw, requireObject); err != nil {
+	if _, err := compileSchema(vc.Context(), raw, requireObject); err != nil {
 		return vc.NewError(err.Error())
 	}
 	return nil
@@ -53,7 +71,10 @@ func validateSchema(
 // compiled validator. Input roots explicitly declare object; a local root $ref
 // may accompany that declaration. Source numbers must fit the rational
 // expansion bound before the native compiler runs its metaschema checks.
-func compileSchema(raw common.RawJSON, requireObject bool) (*jsonschema.Schema, error) {
+func compileSchema(ctx context.Context, raw common.RawJSON, requireObject bool) (*jsonschema.Schema, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	document, err := parseSchemaDocument(raw)
 	if err != nil {
 		return nil, err
@@ -91,16 +112,28 @@ func compileSchema(raw common.RawJSON, requireObject bool) (*jsonschema.Schema, 
 		nativeSchemaDialectCompiler{},
 	)
 
+	// The engine also parses the size-bounded source when registering it. Skip
+	// that work if structural validation spent the caller's remaining time.
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	if err := compiler.AddResource(
 		schemaResourceURL,
 		bytes.NewReader(raw),
 	); err != nil {
-		return nil, fmt.Errorf("invalid JSON schema: %v", err)
+		return nil, fmt.Errorf("invalid JSON schema: %w", err)
 	}
 
-	schema, err := compiler.Compile(schemaResourceURL)
+	schema, err := compiler.CompileWithLimits(
+		ctx,
+		schemaResourceURL,
+		jsonschema.WorkLimits{
+			MaxSteps: maxSchemaCompileSteps,
+			MaxDepth: maxSchemaCompileDepth,
+		},
+	)
 	if err != nil {
-		return nil, fmt.Errorf("invalid JSON schema: %v", err)
+		return nil, fmt.Errorf("invalid JSON schema: %w", err)
 	}
 
 	return schema, nil
