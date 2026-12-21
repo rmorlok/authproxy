@@ -175,12 +175,12 @@ does not mean unlimited. Sizes use strings such as <code dir="auto">512kib</code
 units); <code dir="auto">kb</code> and <code dir="auto">mb</code> use decimal units. Per-Tool limits can lower the server’s
 limits but cannot raise them. For example, a Tool with <code dir="auto">timeoutMillis: 5000</code>
 gets five seconds under the configuration above.</p>
-<p>These settings govern the internal HTTP and JavaScript Tool invocation paths. There
-is no public invocation endpoint yet; bounded schema evaluation remains a
-prerequisite. The declarative HTTP executor makes one logical request. Proxy
-credential recovery and redirects may make additional HTTP attempts under the
-existing proxy policy. JavaScript Tools can make multiple requests through their
-single captured connection; preparation and execution share the timeout.
+<p>These settings govern the internal HTTP and JavaScript Tool invocation paths.
+Public Tool invocation is tracked as a separate API change. The declarative
+HTTP executor makes one logical request. Proxy credential recovery and redirects
+may make additional HTTP attempts under the existing proxy policy. JavaScript
+Tools can make multiple requests through their single captured connection.
+Preparation and execution share the timeout.
 JavaScript-specific settings below do not change existing connector scripts or
 HTTP response transforms.</p>
 <p>Standalone JavaScript Tool publication and per-connection JavaScript ToolSet
@@ -298,6 +298,11 @@ initialization needs the helper library of each selected connection.</p>
 </tr>
 </tbody>
 </table>
+<p>Each authored input or output schema has a fixed native compilation allowance
+of 64 million work steps and 512 nested calls. Invocation arguments and
+successful structured output each have a separate evaluation allowance of 16
+million steps and 512 nested calls. Compilation and evaluation during invocation
+share its deadline.</p>
 <p>Authored schemas, invocation arguments, and structured output share a fixed
 limit of 4096 per JSON number, counted as mantissa digits plus the absolute
 decimal exponent. Remove <code dir="auto">tools.invocation.maxNumberDigits</code> from existing
@@ -332,9 +337,9 @@ Reading a response body uses a worker slot but does not spend another logical
 request. Raising the worker limit does not grant more requests or a fresh native
 budget. JavaScript source/input limits are independent of response-transform
 source/input settings.</p>
-<p>Nesting and value counts bound data processing; they do not count JavaScript
-instructions or JSON Schema evaluation steps. The timeout interrupts supported
-work and HTTP I/O, but cannot preempt synchronous schema-library evaluation.
+<p>Nesting and value counts bound data processing. The timeout interrupts managed
+JavaScript work and HTTP I/O. The native schema compiler and evaluator check
+the deadline at work checkpoints.
 These limits are not a hard memory quota.</p>
 <div class="sl-heading-wrapper level-h2"><h2 id="kubernetes-values">Kubernetes values</h2><a class="sl-anchor-link" href="#kubernetes-values"><span aria-hidden="true" class="sl-anchor-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="m12.11 15.39-3.88 3.88a2.52 2.52 0 0 1-3.5 0 2.47 2.47 0 0 1 0-3.5l3.88-3.88a1 1 0 1 0-1.42-1.42l-3.88 3.89a4.48 4.48 0 0 0 6.33 6.33l3.89-3.88a1 1 0 0 0-1.42-1.42m8.58-12.08a4.49 4.49 0 0 0-6.33 0l-3.89 3.88a1 1 0 1 0 1.42 1.42l3.88-3.88a2.52 2.52 0 0 1 3.5 0 2.47 2.47 0 0 1 0 3.5l-3.88 3.88a1 1 0 0 0 0 1.42 1 1 0 0 0 1.42 0l3.88-3.89a4.49 4.49 0 0 0 0-6.33M8.83 15.17a1 1 0 0 0 .71.29 1 1 0 0 0 .71-.29l4.92-4.92a1 1 0 1 0-1.42-1.42l-4.92 4.92a1 1 0 0 0 0 1.42"></path></svg></span><span class="sr-only" data-pagefind-ignore>Section titled “Kubernetes values”</span></a></div>
 <p>The Helm chart exposes typed values for common deployment settings and merges
@@ -352,4 +357,4 @@ repository changes, run:</p>
 <p>Connector definitions have their own schema and authoring guides; continue
 with <a href="/integration/connector-setup-flow/">connector setup flows</a> and
 <a href="/integration/connector-predicates/">connector predicates</a>.</p>
-</div><footer class="sl-flex astro-nntpd7kr"><div class="meta sl-flex astro-nntpd7kr"><a href="https://github.com/rmorlok/authproxy/edit/main/docs/src/content/docs/reference/configuration.md" class="sl-flex print:hidden astro-56gmmyul"><svg aria-hidden="true" class="astro-56gmmyul astro-qa7dmyhc" width="16" height="16" viewBox="0 0 24 24" fill="currentColor" style="--sl-icon-size: 1.2em;"><path d="M22 7.24a1 1 0 0 0-.29-.71l-4.24-4.24a1 1 0 0 0-1.1-.22 1 1 0 0 0-.32.22l-2.83 2.83L2.29 16.05a1 1 0 0 0-.29.71V21a1 1 0 0 0 1 1h4.24a1 1 0 0 0 .76-.29l10.87-10.93L21.71 8c.1-.1.17-.2.22-.33a1 1 0 0 0 0-.24v-.14l.07-.05ZM6.83 20H4v-2.83l9.93-9.93 2.83 2.83L6.83 20ZM18.17 8.66l-2.83-2.83 1.42-1.41 2.82 2.82-1.41 1.42Z"/></svg>Edit page</a><p>Last updated: <time datetime="2026-12-20T21:34:04.000Z">Dec 20, 2026</time></p></div><div class="pagination-links print:hidden astro-anvk7qgk" dir="ltr"><a href="/reference/" rel="prev" class="astro-anvk7qgk"><svg aria-hidden="true" class="astro-anvk7qgk astro-qa7dmyhc" width="16" height="16" viewBox="0 0 24 24" fill="currentColor" style="--sl-icon-size: 1.5rem;"><path d="M17 11H9.41l3.3-3.29a1.004 1.004 0 1 0-1.42-1.42l-5 5a1 1 0 0 0-.21.33 1 1 0 0 0 0 .76 1 1 0 0 0 .21.33l5 5a1.002 1.002 0 0 0 1.639-.325 1 1 0 0 0-.219-1.095L9.41 13H17a1 1 0 0 0 0-2Z"/></svg><span class="astro-anvk7qgk">Previous<br class="astro-anvk7qgk"><span class="link-title astro-anvk7qgk">Reference</span></span></a><a href="/reference/related-projects/" rel="next" class="astro-anvk7qgk"><svg aria-hidden="true" class="astro-anvk7qgk astro-qa7dmyhc" width="16" height="16" viewBox="0 0 24 24" fill="currentColor" style="--sl-icon-size: 1.5rem;"><path d="M17.92 11.62a1.001 1.001 0 0 0-.21-.33l-5-5a1.003 1.003 0 1 0-1.42 1.42l3.3 3.29H7a1 1 0 0 0 0 2h7.59l-3.3 3.29a1.002 1.002 0 0 0 .325 1.639 1 1 0 0 0 1.095-.219l5-5a1 1 0 0 0 .21-.33 1 1 0 0 0 0-.76Z"/></svg><span class="astro-anvk7qgk">Next<br class="astro-anvk7qgk"><span class="link-title astro-anvk7qgk">Related projects</span></span></a></div></footer></div></div></main></div></div></div></div></body></html>
+</div><footer class="sl-flex astro-nntpd7kr"><div class="meta sl-flex astro-nntpd7kr"><a href="https://github.com/rmorlok/authproxy/edit/main/docs/src/content/docs/reference/configuration.md" class="sl-flex print:hidden astro-56gmmyul"><svg aria-hidden="true" class="astro-56gmmyul astro-qa7dmyhc" width="16" height="16" viewBox="0 0 24 24" fill="currentColor" style="--sl-icon-size: 1.2em;"><path d="M22 7.24a1 1 0 0 0-.29-.71l-4.24-4.24a1 1 0 0 0-1.1-.22 1 1 0 0 0-.32.22l-2.83 2.83L2.29 16.05a1 1 0 0 0-.29.71V21a1 1 0 0 0 1 1h4.24a1 1 0 0 0 .76-.29l10.87-10.93L21.71 8c.1-.1.17-.2.22-.33a1 1 0 0 0 0-.24v-.14l.07-.05ZM6.83 20H4v-2.83l9.93-9.93 2.83 2.83L6.83 20ZM18.17 8.66l-2.83-2.83 1.42-1.41 2.82 2.82-1.41 1.42Z"/></svg>Edit page</a><p>Last updated: <time datetime="2026-12-21T14:47:54.000Z">Dec 21, 2026</time></p></div><div class="pagination-links print:hidden astro-anvk7qgk" dir="ltr"><a href="/reference/" rel="prev" class="astro-anvk7qgk"><svg aria-hidden="true" class="astro-anvk7qgk astro-qa7dmyhc" width="16" height="16" viewBox="0 0 24 24" fill="currentColor" style="--sl-icon-size: 1.5rem;"><path d="M17 11H9.41l3.3-3.29a1.004 1.004 0 1 0-1.42-1.42l-5 5a1 1 0 0 0-.21.33 1 1 0 0 0 0 .76 1 1 0 0 0 .21.33l5 5a1.002 1.002 0 0 0 1.639-.325 1 1 0 0 0-.219-1.095L9.41 13H17a1 1 0 0 0 0-2Z"/></svg><span class="astro-anvk7qgk">Previous<br class="astro-anvk7qgk"><span class="link-title astro-anvk7qgk">Reference</span></span></a><a href="/reference/related-projects/" rel="next" class="astro-anvk7qgk"><svg aria-hidden="true" class="astro-anvk7qgk astro-qa7dmyhc" width="16" height="16" viewBox="0 0 24 24" fill="currentColor" style="--sl-icon-size: 1.5rem;"><path d="M17.92 11.62a1.001 1.001 0 0 0-.21-.33l-5-5a1.003 1.003 0 1 0-1.42 1.42l3.3 3.29H7a1 1 0 0 0 0 2h7.59l-3.3 3.29a1.002 1.002 0 0 0 .325 1.639 1 1 0 0 0 1.095-.219l5-5a1 1 0 0 0 .21-.33 1 1 0 0 0 0-.76Z"/></svg><span class="astro-anvk7qgk">Next<br class="astro-anvk7qgk"><span class="link-title astro-anvk7qgk">Related projects</span></span></a></div></footer></div></div></main></div></div></div></div></body></html>
