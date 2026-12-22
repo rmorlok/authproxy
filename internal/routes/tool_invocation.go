@@ -120,7 +120,11 @@ func (r *ToolsRoutes) invoke(gctx *gin.Context) {
 		return
 	}
 	if result == nil {
-		apgin.WriteError(gctx, nil, httperr.InternalServerError(httperr.WithInternalErr(errors.New("Tool invocation returned no result"))))
+		apgin.WriteError(
+			gctx,
+			nil, // logger
+			httperr.InternalServerError(httperr.WithInternalErr(errors.New("Tool invocation returned no result"))),
+		)
 		return
 	}
 
@@ -131,6 +135,10 @@ func (r *ToolsRoutes) invoke(gctx *gin.Context) {
 		&response,
 		schemaapi.ToolInvokeActionKind,
 	); err != nil {
-		apgin.WriteError(gctx, nil, httperr.InternalServerError(httperr.WithInternalErr(err)))
+		apgin.WriteError(
+			gctx,
+			nil, // logger
+			httperr.InternalServerError(httperr.WithInternalErr(err)),
+		)
 	}
 }
