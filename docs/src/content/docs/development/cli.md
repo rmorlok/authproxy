@@ -219,8 +219,9 @@ An invocation that returns a Tool error prints its result and exits with code
 response can occur after upstream side effects, so inspect the execution state
 before deciding whether another invocation is safe.
 
-`--request-timeout` defaults to 30 seconds. Use a longer duration for Tools
-whose configured execution limits allow longer operations. `0` disables the
+`--request-timeout` defaults to 90 seconds, which exceeds the server's default
+60-second execution limit. Use a longer duration if the server is configured
+with a higher limit. `0` disables the
 client deadline. The CLI limits API response bodies to 16 MiB, including the
 invocation action envelope.
 
