@@ -54,7 +54,10 @@ type toolsTestSetup struct {
 type toolRouteTestRequestLog struct{}
 
 // NewRoundTripper passes requests directly to the wrapped transport.
-func (toolRouteTestRequestLog) NewRoundTripper(_ httpf2.RequestInfo, parent http.RoundTripper) http.RoundTripper {
+func (toolRouteTestRequestLog) NewRoundTripper(
+	_ httpf2.RequestInfo,
+	parent http.RoundTripper,
+) http.RoundTripper {
 	return parent
 }
 
@@ -67,7 +70,12 @@ func newToolsTestSetup(t *testing.T, opts ...core.Option) (*toolsTestSetup, map[
 	cfg, db := database.MustApplyBlankTestDbConfig(t, cfg)
 	cfg, rds := apredis.MustApplyTestConfig(cfg)
 	cfg, auth, authUtil := auth2.TestAuthServiceWithDb(sconfig.ServiceIdApi, cfg, db)
-	h := httpf2.CreateFactory(cfg, rds, toolRouteTestRequestLog{}, aplog.NewNoopLogger())
+	h := httpf2.CreateFactory(
+		cfg,
+		rds,
+		toolRouteTestRequestLog{},
+		aplog.NewNoopLogger(),
+	)
 	cfg, e := encrypt.NewTestEncryptService(cfg, db)
 	ctrl := gomock.NewController(t)
 	t.Cleanup(ctrl.Finish)
