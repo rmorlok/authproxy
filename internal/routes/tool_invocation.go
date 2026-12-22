@@ -25,14 +25,16 @@ var (
 // optional revision condition in addition to the argument JSON allowance.
 const toolInvocationEnvelopeBytes = 64 << 10
 
-// toolInvocationBodyLimit bounds the complete HTTP action before JSON decoding.
+// toolInvocationBodyLimitBytes bounds the complete HTTP action before JSON decoding.
 // The core independently enforces the server and authored argument limits on
 // the captured Tool revision. Clamp before adding overhead to avoid overflow.
-func (r *ToolsRoutes) toolInvocationBodyLimit() int64 {
+func (r *ToolsRoutes) toolInvocationBodyLimitBytes() int64 {
 	limit := uint64(sconfig.DefaultToolInvocationMaxInputBytes)
 	if r.cfg != nil {
 		root := r.cfg.GetRoot()
-		if root != nil && root.Tools != nil && root.Tools.Invocation != nil && root.Tools.Invocation.MaxInputBytes != nil {
+		if root != nil && root.Tools != nil &&
+			root.Tools.Invocation != nil &&
+			root.Tools.Invocation.MaxInputBytes != nil {
 			limit = root.Tools.Invocation.MaxInputBytes.Value()
 		}
 	}
@@ -69,8 +71,13 @@ func (r *ToolsRoutes) invoke(gctx *gin.Context) {
 	// Bound the full action even when the request has no Content-Length. The
 	// argument bytes alone are bounded again after the core authorizes the Tool.
 	if gctx.Request.Body != nil {
-		gctx.Request.Body = http.MaxBytesReader(gctx.Writer, gctx.Request.Body, r.toolInvocationBodyLimit())
+		gctx.Request.Body = http.MaxBytesReader(
+			gctx.Writer,
+			gctx.Request.Body,
+			r.toolInvocationBodyLimitBytes(),
+		)
 	}
+
 	var req schemaapi.ToolInvokeRequest
 	if err := apgin.BindActionJSON(gctx, &req, schemaapi.ToolInvokeActionKind); err != nil {
 		var tooLarge *http.MaxBytesError
@@ -81,6 +88,7 @@ func (r *ToolsRoutes) invoke(gctx *gin.Context) {
 		}
 		return
 	}
+
 	if req.Metadata.Target.ID != id.String() {
 		apgin.WriteError(gctx, nil, httperr.BadRequest("metadata.target.id must match the URL Tool ID"))
 		return
@@ -117,7 +125,12 @@ func (r *ToolsRoutes) invoke(gctx *gin.Context) {
 	}
 
 	response := schemaapi.NewToolInvokeResponse(req.Metadata.Target, *result)
-	if err := apgin.RenderActionJSON(gctx, http.StatusOK, &response, schemaapi.ToolInvokeActionKind); err != nil {
+	if err := apgin.RenderActionJSON(
+		gctx,
+		http.StatusOK,
+		&response,
+		schemaapi.ToolInvokeActionKind,
+	); err != nil {
 		apgin.WriteError(gctx, nil, httperr.InternalServerError(httperr.WithInternalErr(err)))
 	}
 }

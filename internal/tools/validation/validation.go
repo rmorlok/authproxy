@@ -154,6 +154,6 @@ func validationError(err, invalid error) error {
 		errors.Is(err, ErrWorkLimit) {
 		return err
 	}
-	
+
 	return invalid
 }
