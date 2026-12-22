@@ -17,7 +17,7 @@ dimension. Prefer the explicit values below for least-privilege grants.
 |---|---|---|
 | `actors` | `create`, `delete`, `get`, `list`, `update` | Actor records, permissions, labels, annotations, and signing keys |
 | `app-metrics` | `query`, `schema` | Aggregate application-metric queries and metric-schema discovery |
-| `connections` | `create`, `disconnect`, `force_state`, `get`, `list`, `proxy`, `update`, and Tool-defined verbs | Connection setup, configuration, lifecycle, ToolSet binding migration, authenticated proxy requests, agent connection and Tool discovery, and internal Tool invocation |
+| `connections` | `create`, `disconnect`, `force_state`, `get`, `list`, `proxy`, `update`, and Tool-defined verbs | Connection setup, configuration, lifecycle, ToolSet binding migration, authenticated proxy requests, agent connection and Tool discovery, and Tool invocation (`POST /tools/{id}/_invoke`) |
 | `connectors` | `archive`, `create`, `disconnect_all`, `force_state`, `get`, `list`, `list/generations`, `update` | Connector definitions, generations, metadata, and lifecycle operations |
 | `keys` | `create`, `delete`, `get`, `list`, `update` | Reusable signing and encryption-key resources; `delete` also gates `DELETE /keys/{id}/unused`, which rejects namespace references and encryption history |
 | `namespaces` | `create`, `get`, `list`, `update` | Namespace records, metadata, and namespace key assignments |
@@ -64,11 +64,12 @@ Tool's namespace. The bound connection must be in that same namespace. Granting
 `tools:update` lets an actor change what an executable Tool does, so treat it
 as trusted administration.
 
-`GET /agent/tools/{id}` checks the verbs declared by the captured Tool revision
-on the `connections` resource, using the bound connection's namespace and ID.
-At least one of those exact verbs must be allowed by both the actor and any JWT
-restrictions. A missing Tool and a Tool the authenticated caller cannot describe
-both return `404 Not Found`.
+`GET /agent/tools/{id}` and `POST /tools/{id}/_invoke` check the verbs declared
+by the captured Tool revision on the `connections` resource, using the bound
+connection's namespace and ID. At least one of those exact verbs must be
+allowed by both the actor and any JWT restrictions. A missing Tool and a Tool
+the authenticated caller cannot describe or invoke both return `404 Not Found`.
+An authorized invocation with a stale `spec.expectedRevision` returns `409 Conflict`.
 
 `GET /agent/tools` applies the same alias check to each matching Tool before
 ranking and pagination. Search returns only permitted Tools. A request without
@@ -86,11 +87,13 @@ actor only `tool:read` and the JWT only `tool:inspect` does not authorize it.
 Granting both the same verb does. A broad administrator grant is still narrowed
 by JWT restrictions.
 
-A Tool alias alone can authorize its descriptor. Tool management uses separate
-`tools` grants, and connection proxy requests require a separate
-`connections:proxy` grant. In verb matching, `tool:*` is a literal string and
-`*` is the wildcard. Internal Tool candidate scans and invocation use the same
-alias check.
+A matching Tool alias is sufficient for its descriptor and invocation. Tool
+management uses separate `tools` grants, and raw connection proxy requests
+require a separate `connections:proxy` grant. In verb matching, `tool:*` is a
+literal string and `*` is the wildcard.
+
+See [Tool invocation](/reference/api/#tool-invocation) for the request and result
+contract.
 
 ## ToolSet permissions
 

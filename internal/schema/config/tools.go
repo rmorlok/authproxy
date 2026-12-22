@@ -7,6 +7,10 @@ import (
 	"github.com/rmorlok/authproxy/internal/schema/common"
 )
 
+// DefaultToolInvocationMaxInputBytes is the server's argument JSON limit when
+// tools.invocation.maxInputBytes is omitted.
+const DefaultToolInvocationMaxInputBytes = 1 << 20
+
 // Tools contains operator policy for Tool execution. It does not define Tool
 // resources or grant permission to invoke them.
 type Tools struct {

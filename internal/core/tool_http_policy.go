@@ -71,7 +71,7 @@ func (s *service) toolHTTPInvocationPolicy() (httpexec.Limits, error) {
 			MaxSteps: toolPolicyInt(settings.MaxRenderSteps, 1_000_000),
 		},
 		Validation: validation.Limits{
-			MaxInputBytes:  toolPolicyBytes(settings.MaxInputBytes, 1<<20),
+			MaxInputBytes:  toolPolicyBytes(settings.MaxInputBytes, sconfig.DefaultToolInvocationMaxInputBytes),
 			MaxOutputBytes: outputBytes,
 			MaxDepth:       depth,
 			MaxValues:      values,

@@ -127,12 +127,12 @@ units); `kb` and `mb` use decimal units. Per-Tool limits can lower the server's
 limits but cannot raise them. For example, a Tool with `timeoutMillis: 5000`
 gets five seconds under the configuration above.
 
-These settings govern the internal HTTP and JavaScript Tool invocation paths.
-Public Tool invocation is tracked as a separate API change. The declarative
-HTTP executor makes one logical request. Proxy credential recovery and redirects
-may make additional HTTP attempts under the existing proxy policy. JavaScript
-Tools can make multiple requests through their single captured connection.
-Preparation and execution share the timeout.
+These settings govern HTTP and JavaScript Tools invoked through
+[`POST /api/v1/tools/{id}/_invoke`](/reference/api/#tool-invocation). The
+declarative HTTP executor makes one logical request. Proxy credential recovery
+and redirects may make additional HTTP attempts under the existing proxy
+policy. JavaScript Tools can make multiple requests through their single
+captured connection. Preparation and execution share the timeout.
 JavaScript-specific settings below do not change existing connector scripts or
 HTTP response transforms.
 
@@ -178,6 +178,11 @@ Authored schemas, invocation arguments, and structured output share a fixed
 limit of 4096 per JSON number, counted as mantissa digits plus the absolute
 decimal exponent. Remove `tools.invocation.maxNumberDigits` from existing
 configuration files before upgrading. The server rejects unknown settings.
+
+The HTTP action body limit is `maxInputBytes` plus 64 KiB of envelope overhead.
+With the default `maxInputBytes` of 1 MiB, bodies larger than 1 MiB plus 64 KiB
+receive `413 Content Too Large`. The server checks the argument bytes again
+against the effective Tool limits during invocation.
 
 The byte allowances are independent. Arguments may be small while connection
 configuration or a response makes the transform input large. Raising
