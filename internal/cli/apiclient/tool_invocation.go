@@ -47,12 +47,18 @@ func (e *InvocationError) Unwrap() error { return e.cause }
 // validated, unwrapped result. A Tool-level error still returns a result. Any
 // Go error is an InvocationError and retains the client's knowledge of whether
 // execution may have occurred. The request is never retried.
-func (c *Client) InvokeTool(ctx context.Context, id apid.ID, spec schemaapi.ToolInvokeSpec) (*schemaapi.ToolResult, error) {
+func (c *Client) InvokeTool(
+	ctx context.Context,
+	id apid.ID,
+	spec schemaapi.ToolInvokeSpec,
+) (*schemaapi.ToolResult, error) {
 	kind := schemaapi.ToolInvokeActionKind
 	request := schemaapi.NewToolInvokeRequest(tools.NewToolReference(id), spec)
+
 	if err := request.ValidateRequest(kind); err != nil {
 		return nil, &InvocationError{cause: ErrInvalidToolInvocation}
 	}
+
 	body, err := json.Marshal(&request)
 	if err != nil {
 		return nil, &InvocationError{cause: ErrInvalidToolInvocation}
@@ -64,19 +70,31 @@ func (c *Client) InvokeTool(ctx context.Context, id apid.ID, spec schemaapi.Tool
 	path := "tools/" + url.PathEscape(id.String()) + "/_invoke"
 	data, _, err := c.Request(ctx, http.MethodPost, path, nil, body)
 	if err != nil {
-		return nil, &InvocationError{cause: err, MayHaveExecuted: invocationMayHaveExecuted(err)}
+		return nil, &InvocationError{
+			cause:           err,
+			MayHaveExecuted: invocationMayHaveExecuted(err),
+		}
 	}
+
 	var response schemaapi.ToolInvokeResponse
-	if err := util.DecodeJSONStrict(data, &response); err != nil || response.ValidateResponse(kind) != nil {
-		return nil, &InvocationError{cause: ErrInvalidToolInvocationResponse, MayHaveExecuted: true}
+	if err := util.DecodeJSONStrict(data, &response); err != nil ||
+		response.ValidateResponse(kind) != nil {
+		return nil, &InvocationError{
+			cause:           ErrInvalidToolInvocationResponse,
+			MayHaveExecuted: true,
+		}
 	}
 
 	// A well-formed result for another Tool or revision cannot establish the
 	// outcome of this request. Check identity before exposing result content.
 	if response.Metadata.Target != request.Metadata.Target ||
 		(spec.ExpectedRevision != nil && response.Status.Result.Revision != *spec.ExpectedRevision) {
-		return nil, &InvocationError{cause: ErrInvalidToolInvocationResponse, MayHaveExecuted: true}
+		return nil, &InvocationError{
+			cause:           ErrInvalidToolInvocationResponse,
+			MayHaveExecuted: true,
+		}
 	}
+
 	return &response.Status.Result, nil
 }
 
@@ -86,10 +104,15 @@ func invocationMayHaveExecuted(err error) bool {
 	var apiErr *APIError
 	if errors.As(err, &apiErr) {
 		switch apiErr.StatusCode {
-		case http.StatusBadRequest, http.StatusUnauthorized, http.StatusForbidden,
-			http.StatusNotFound, http.StatusConflict, http.StatusRequestEntityTooLarge:
+		case http.StatusBadRequest,
+			http.StatusUnauthorized,
+			http.StatusForbidden,
+			http.StatusNotFound,
+			http.StatusConflict,
+			http.StatusRequestEntityTooLarge:
 			return false
 		}
 	}
+
 	return true
 }
