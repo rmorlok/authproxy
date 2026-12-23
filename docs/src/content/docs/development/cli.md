@@ -66,6 +66,84 @@ Results go to stdout. Failures write a JSON diagnostic to stderr and exit with
 `2` for a local error or `3` for a discovery request or response error. HTTP
 failures include `httpStatus`, including `401` when the JWT has expired.
 
+## Agent invocation
+
+Use a Tool ID and the same scoped JWT configuration to invoke a Tool. The
+caller needs a matching [Tool verb](/security/permission-resources-and-verbs/#tool-permissions)
+on the bound connection.
+
+```bash
+ap-agent tools describe tol_01example0000001
+ap-agent tools invoke tol_01example0000001 --input '{"calendar":"engineering"}'
+ap-agent tools invoke tol_01example0000001 --input @arguments.json --expected-revision 7
+cat arguments.json | ap-agent tools invoke tol_01example0000001 --input -
+```
+
+`--input` accepts a JSON object, `@path` for a JSON file, or `-` (also `@-`)
+for stdin. Without `--input`, the command sends `{}`. The server validates
+the arguments against the Tool's schema. Use the positive revision number
+returned by `describe` with `--expected-revision` to require that revision at
+admission. Omit the flag to use the current revision.
+
+The command prints the unwrapped [Tool result](/reference/api/#tool-invocation)
+as JSON by default. It supports the same output formats and projection flags
+as discovery. For example, extract structured content or read the invocation ID.
+
+```bash
+ap-agent tools invoke tol_01example0000001 --input @arguments.json \
+  -o 'jsonpath={.structuredContent.id}'
+ap-agent tools invoke tol_01example0000001 -o 'go-template={{.invocationId}}{{"\n"}}'
+```
+
+`--request-timeout` defaults to 90 seconds. Set a longer duration for Tools
+whose server execution limit is higher. A timeout of `0` disables the client
+deadline. The CLI limits incoming API response bodies to 16 MiB, including the
+invocation action envelope.
+
+### Save a result to a file
+
+Use `--result-file` to keep large results out of the agent's stdout stream.
+The command writes the complete unwrapped JSON result, including rich content
+and any Tool error, to a file with permissions `0600`.
+
+```bash
+ap-agent tools invoke tol_01example0000001 --input @arguments.json \
+  --result-file result.json
+```
+
+The command reserves the destination before invoking the Tool. Existing files
+require `--overwrite`. Symbolic links and nonregular files are rejected even
+with overwrite enabled. An existing result is preserved if the CLI cannot
+obtain a valid Tool result or write its replacement.
+
+Result-file mode uses JSON output without a projection. Standard output
+contains a compact manifest with `path`, `bytes`, `toolId`, `revision`,
+`invocationId`, `isError`, and `contentTypes`. Use `path` to locate the saved
+result and `contentTypes` to identify the kinds of rich content it contains.
+
+### Invocation exit codes and diagnostics
+
+Tool results go to stdout, or to the result file with its manifest on stdout.
+Failures emit a JSON diagnostic to stderr.
+
+| Exit code | Meaning |
+|---|---|
+| `0` | Successful invocation and output. |
+| `1` | The Tool returned an error. The result is still printed or saved. |
+| `2` | Local usage, input, projection, or output failure. |
+| `3` | API, transport, or invalid response failure. |
+
+Invocation diagnostics include `code`, `message`, and `mayHaveExecuted`, with
+`httpStatus` for HTTP errors and `executionState` when a formed result supplies
+it. For example, an authorized caller with a stale revision receives a diagnostic
+with code `TOOL_REVISION_CHANGED`, HTTP status `409`, and `mayHaveExecuted: false`.
+Missing and denied Tools both return HTTP `404`.
+
+An output failure or a lost response can occur after upstream side effects.
+When `mayHaveExecuted` is `true`, inspect the execution state and any saved
+result before deciding whether to invoke again. The CLI never retries an
+invocation automatically.
+
 ## Configuration
 
 ### The config file

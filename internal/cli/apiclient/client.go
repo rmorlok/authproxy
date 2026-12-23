@@ -17,6 +17,10 @@ import (
 // DefaultRequestTimeout bounds the complete request, including the body read.
 const DefaultRequestTimeout = 30 * time.Second
 
+// DefaultInvocationTimeout exceeds the server's default 60-second Tool
+// execution limit, leaving time for admission and response transfer.
+const DefaultInvocationTimeout = 90 * time.Second
+
 const maxResponseBytes = 16 << 20
 
 // ErrAuthorizationRequired indicates that the caller supplied no request authorizer.
