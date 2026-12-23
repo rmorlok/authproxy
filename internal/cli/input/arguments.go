@@ -28,7 +28,7 @@ func ReadArguments(
 ) (common.RawJSON, error) {
 	var data []byte
 	var err error
-	
+
 	switch {
 	case input == "-" || input == "@-":
 		if stdin == nil {
