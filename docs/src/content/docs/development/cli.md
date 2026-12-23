@@ -192,6 +192,39 @@ JSONPath and Go-template formats as `ap apply`. Templates receive the resource
 array or object directly. These commands use the configured API or admin API
 and the existing management permissions.
 
+### `ap invoke`
+
+Run a Tool by ID using the configured signing credentials and API endpoint.
+The caller needs a matching [Tool verb](/security/permission-resources-and-verbs/#tool-permissions)
+on the bound connection.
+
+```bash
+ap invoke tol_01example0000001 --input '{"calendar":"engineering"}'
+ap invoke tol_01example0000001 --input @arguments.json --expected-revision 7
+cat arguments.json | ap invoke tol_01example0000001 --input -
+ap invoke tol_01example0000001 --input @arguments.json -o 'jsonpath={.structuredContent.id}'
+```
+
+`--input` accepts a JSON object, `@path` for a JSON file, or `-` (also `@-`)
+for stdin. Without `--input`, the command sends `{}`. The server validates
+arguments against the Tool's schema. An optional `--expected-revision`
+requires the selected revision to be current at admission. A mismatch returns
+`TOOL_REVISION_CHANGED` before execution.
+
+JSON is the default output. YAML, JSONPath, JSONPath-as-JSON, and Go templates
+operate on the unwrapped [Tool result](/reference/api/#tool-invocation), including
+`structuredContent`, ordered `content` blocks, metadata, and any Tool error.
+An invocation that returns a Tool error prints its result and exits with code
+1. HTTP and local failures also exit with code 1. An output failure or a lost
+response can occur after upstream side effects, so inspect the execution state
+before deciding whether another invocation is safe.
+
+`--request-timeout` defaults to 90 seconds, which exceeds the server's default
+60-second execution limit. Use a longer duration if the server is configured
+with a higher limit. `0` disables the
+client deadline. The CLI limits API response bodies to 16 MiB, including the
+invocation action envelope.
+
 ### `ap delete tools` / `ap delete toolsets`
 
 Delete one standalone Tool or one logical ToolSet. Address it by ID, or by
