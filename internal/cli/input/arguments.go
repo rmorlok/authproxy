@@ -21,9 +21,14 @@ import (
 // Canceling ctx stops waiting on a stream or file read. A blocked read may
 // continue until its source is closed or the CLI process exits. In particular,
 // ownership of stdin remains with the caller.
-func ReadArguments(ctx context.Context, input string, stdin io.Reader) (common.RawJSON, error) {
+func ReadArguments(
+	ctx context.Context,
+	input string,
+	stdin io.Reader,
+) (common.RawJSON, error) {
 	var data []byte
 	var err error
+	
 	switch {
 	case input == "-" || input == "@-":
 		if stdin == nil {
@@ -59,7 +64,10 @@ func ReadArguments(ctx context.Context, input string, stdin io.Reader) (common.R
 // readWithContext waits for a possibly blocking read or cancellation. The
 // buffered result lets a canceled read finish without waiting for its caller.
 // Only the context error or a fixed diagnostic is returned on failure.
-func readWithContext(ctx context.Context, read func() ([]byte, error), readError string) ([]byte, error) {
+func readWithContext(
+	ctx context.Context,
+	read func() ([]byte, error), readError string,
+) ([]byte, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -69,6 +77,7 @@ func readWithContext(ctx context.Context, read func() ([]byte, error), readError
 		err  error
 	}
 	var result readResult
+
 	if ctx.Done() == nil {
 		result.data, result.err = read()
 	} else {
@@ -83,11 +92,14 @@ func readWithContext(ctx context.Context, read func() ([]byte, error), readError
 		case result = <-done:
 		}
 	}
+
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
+
 	if result.err != nil {
 		return nil, errors.New(readError)
 	}
+
 	return result.data, nil
 }
