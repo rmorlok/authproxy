@@ -19,7 +19,7 @@ func newConnectionsCommand(getenv func(string) string) *cobra.Command {
 	group := &cobra.Command{Use: "connections", Short: "Discover permitted connections"}
 	var limit int
 	var continuation string
-	var output discoveryOutputOptions
+	var output resultOutputOptions
 
 	list := &cobra.Command{
 		Use:   "list",
@@ -52,10 +52,10 @@ func newConnectionsCommand(getenv func(string) string) *cobra.Command {
 	return group
 }
 
-// newToolsCommand registers the read-only Tool discovery commands.
+// newToolsCommand registers Tool discovery and invocation commands.
 func newToolsCommand(getenv func(string) string) *cobra.Command {
-	group := &cobra.Command{Use: "tools", Short: "Discover permitted Tools"}
-	group.AddCommand(newToolSearchCommand(getenv), newToolDescribeCommand(getenv))
+	group := &cobra.Command{Use: "tools", Short: "Discover and invoke permitted Tools"}
+	group.AddCommand(newToolSearchCommand(getenv), newToolDescribeCommand(getenv), newToolInvokeCommand(getenv))
 	return group
 }
 
@@ -65,7 +65,7 @@ func newToolSearchCommand(getenv func(string) string) *cobra.Command {
 	var query api.ToolSearchQuery
 	var limit int
 	var detail, orderBy string
-	var output discoveryOutputOptions
+	var output resultOutputOptions
 	search := &cobra.Command{
 		Use:   "search [query]",
 		Short: "Search one page of permitted Tools",
@@ -137,7 +137,7 @@ func toolSearchParams(request api.ToolSearchQuery) url.Values {
 // ID. The response must refer to the same Tool requested by the caller.
 func newToolDescribeCommand(getenv func(string) string) *cobra.Command {
 	var detail string
-	var output discoveryOutputOptions
+	var output resultOutputOptions
 	describe := &cobra.Command{
 		Use:   "describe <tool-id>",
 		Short: "Describe one permitted Tool",
@@ -179,8 +179,8 @@ func validSchemaDetail(detail api.ToolSchemaDetail) bool {
 // getAndPrint prepares the selected output before loading credentials, performs
 // one authenticated GET, and validates the typed response before rendering it.
 // Invalid responses yield a safe diagnostic without printing their contents.
-func getAndPrint[T any](cmd *cobra.Command, getenv func(string) string, output discoveryOutputOptions, path string, query url.Values, validate func(*T) error) error {
-	printer, err := output.prepare()
+func getAndPrint[T any](cmd *cobra.Command, getenv func(string) string, output resultOutputOptions, path string, query url.Values, validate func(*T) error) error {
+	printer, err := output.prepare("discovery")
 	if err != nil {
 		return err
 	}

@@ -16,11 +16,6 @@ import (
 	"github.com/spf13/cobra"
 )
 
-// defaultInvokeTimeout exceeds the server's default 60-second Tool execution
-// limit, leaving time for admission and response transfer so that a slow Tool
-// can still report its result.
-const defaultInvokeTimeout = 90 * time.Second
-
 // cmdInvoke executes one Tool using the configured signing credentials and
 // renders its unwrapped result. A formed Tool error still produces output and
 // causes the command to fail. No failure triggers another invocation.
@@ -41,7 +36,7 @@ func cmdInvoke() *cobra.Command {
 	cmd.Flags().StringVarP(&output, "output", "o", "json", "Output: json, yaml, go-template[-file], jsonpath[-file], jsonpath-as-json")
 	cmd.Flags().StringVar(&expression, "template", "", "Go-template or JSONPath expression, or path with a file output format")
 	cmd.Flags().BoolVar(&allowMissing, "allow-missing-template-keys", true, "Ignore missing fields in templates and JSONPath")
-	cmd.Flags().DurationVar(&timeout, "request-timeout", defaultInvokeTimeout, "Timeout for the invocation request; 0 disables the deadline")
+	cmd.Flags().DurationVar(&timeout, "request-timeout", apiclient.DefaultInvocationTimeout, "Timeout for the invocation request; 0 disables the deadline")
 
 	cmd.RunE = func(cmd *cobra.Command, args []string) error {
 		if err := toolschema.ValidateID(args[0]); err != nil {
@@ -64,7 +59,7 @@ func cmdInvoke() *cobra.Command {
 		if err != nil {
 			return err
 		}
-		spec.Arguments, err = cliinput.ReadArguments(input, cmd.InOrStdin())
+		spec.Arguments, err = cliinput.ReadArguments(cmd.Context(), input, cmd.InOrStdin())
 		if err != nil {
 			return err
 		}

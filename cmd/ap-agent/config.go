@@ -5,6 +5,7 @@ import (
 	"io"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/rmorlok/authproxy/internal/apauth/jwt"
 	"github.com/rmorlok/authproxy/internal/cli/apiclient"
@@ -12,10 +13,15 @@ import (
 
 const maxAgentTokenBytes = 64 * 1024
 
-// loadClient reads the host-supplied API endpoint and bearer token. A configured
-// file takes precedence and is read on each call so the host can rotate it.
-// Errors identify the configuration setting without exposing its value.
+// loadClient creates the client for discovery using the default request timeout.
 func loadClient(getenv func(string) string) (*apiclient.Client, error) {
+	return loadClientWithTimeout(getenv, apiclient.DefaultRequestTimeout)
+}
+
+// loadClientWithTimeout reads the host-supplied API endpoint and bearer token.
+// A configured file takes precedence and is read on each call so the host can
+// rotate it. Errors identify the configuration setting without exposing its value.
+func loadClientWithTimeout(getenv func(string) string, timeout time.Duration) (*apiclient.Client, error) {
 	serviceURL := strings.TrimSpace(getenv("AUTHPROXY_URL"))
 	if serviceURL == "" {
 		return nil, errors.New("AUTHPROXY_URL is required")
@@ -57,7 +63,7 @@ func loadClient(getenv func(string) string) (*apiclient.Client, error) {
 	client, err := apiclient.NewClient(
 		serviceURL,
 		"API", // serviceName
-		apiclient.DefaultRequestTimeout,
+		timeout,
 		jwt.NewSigner(token).SignAuthHeader,
 	)
 	if err != nil {
