@@ -81,6 +81,7 @@ func (o Options) Handler() http.HandlerFunc {
 			http.Error(w, fmt.Sprintf("ap proxy: build outbound request: %s", err), http.StatusInternalServerError)
 			return
 		}
+
 		// Copy inbound headers (minus hop-by-hop / Host) onto the outbound
 		// request. Set the resolved envelope header separately below.
 		for k, vv := range req.Header {
@@ -93,10 +94,13 @@ func (o Options) Handler() http.HandlerFunc {
 			}
 			outbound.Header[canon] = append([]string(nil), vv...)
 		}
+
 		outbound.Header.Set(rawProxyEnvelopeHeader, upstream)
+
 		// Forward the inbound Content-Length so the chunked-vs-known
 		// framing decision propagates end-to-end. -1 means chunked.
 		outbound.ContentLength = req.ContentLength
+		
 		// Keep credential failures local and avoid exposing credential details
 		// in a response to the proxy caller.
 		if o.Authorize == nil || o.Authorize(outbound) != nil {

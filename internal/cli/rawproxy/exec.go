@@ -110,7 +110,7 @@ func withLoopbackNoProxy(tool string, env []string) []string {
 	if tool == "curl" && bypassAll {
 		value = "*"
 	}
-	
+
 	return append(result, "no_proxy="+value, "NO_PROXY="+value)
 }
 
