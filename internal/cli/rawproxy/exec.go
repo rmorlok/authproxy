@@ -16,7 +16,13 @@ import (
 // no upstream base was configured, the URL's scheme and host determine it.
 // The caller owns cancellation and process exit handling. A child process
 // failure is returned as an exec.ExitError after listener cleanup runs.
-func (o Options) RunExec(ctx context.Context, tool string, toolArgs []string, stdin io.Reader, stdout, stderr io.Writer) error {
+func (o Options) RunExec(
+	ctx context.Context,
+	tool string,
+	toolArgs []string,
+	stdin io.Reader,
+	stdout, stderr io.Writer,
+) error {
 	if tool != "curl" && tool != "wget" {
 		return fmt.Errorf("ap proxy: unexpected positional %q (only `curl <args>` or `wget <args>` are supported)", tool)
 	}
@@ -36,6 +42,7 @@ func (o Options) RunExec(ctx context.Context, tool string, toolArgs []string, st
 	if err != nil {
 		return fmt.Errorf("ap proxy %s: start listener: %w", tool, err)
 	}
+
 	defer func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		defer cancel()
@@ -59,6 +66,7 @@ func (o Options) RunExec(ctx context.Context, tool string, toolArgs []string, st
 	cmd.Stdin = stdin
 	cmd.Stdout = stdout
 	cmd.Stderr = stderr
+
 	return cmd.Run()
 }
 
@@ -73,18 +81,21 @@ func findURLArg(args []string) (int, *url.URL, error) {
 				return i + 1, u, nil
 			}
 		}
+
 		// --url=<value> stores the value as the suffix.
 		if strings.HasPrefix(a, "--url=") {
 			if u, ok := parseAbsHTTP(strings.TrimPrefix(a, "--url=")); ok {
 				return i, u, nil
 			}
 		}
+
 		if !strings.HasPrefix(a, "-") {
 			if u, ok := parseAbsHTTP(a); ok {
 				return i, u, nil
 			}
 		}
 	}
+	
 	return -1, nil, fmt.Errorf("could not find an http(s) URL in the curl args")
 }
 
@@ -95,8 +106,10 @@ func parseAbsHTTP(s string) (*url.URL, bool) {
 	if err != nil {
 		return nil, false
 	}
+
 	if !u.IsAbs() || (u.Scheme != "http" && u.Scheme != "https") {
 		return nil, false
 	}
+
 	return u, true
 }
