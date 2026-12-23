@@ -18,15 +18,55 @@ func loadClient(getenv func(string) string) (*apiclient.Client, error) {
 	return loadClientWithTimeout(getenv, apiclient.DefaultRequestTimeout)
 }
 
-// loadClientWithTimeout reads the host-supplied API endpoint and bearer token.
-// A configured file takes precedence and is read on each call so the host can
-// rotate it. Errors identify the configuration setting without exposing its value.
-func loadClientWithTimeout(getenv func(string) string, timeout time.Duration) (*apiclient.Client, error) {
-	serviceURL := strings.TrimSpace(getenv("AUTHPROXY_URL"))
-	if serviceURL == "" {
-		return nil, errors.New("AUTHPROXY_URL is required")
+// loadClientWithTimeout creates a bounded JSON client from the host's API
+// endpoint and bearer token.
+func loadClientWithTimeout(
+	getenv func(string) string,
+	timeout time.Duration,
+) (*apiclient.Client, error) {
+	serviceURL, signer, err := loadAgentCredentials(getenv)
+	if err != nil {
+		return nil, err
 	}
 
+	return apiclient.NewClient(
+		serviceURL,
+		"API", // serviceName
+		timeout,
+		signer.SignAuthHeader,
+	)
+}
+
+// loadAgentCredentials reads the host-supplied API endpoint and bearer token
+// for both bounded JSON requests and the streaming proxy.
+// A configured file takes precedence and is read on each call so the host can
+// rotate it. Errors identify the configuration setting without exposing its value.
+func loadAgentCredentials(getenv func(string) string) (string, jwt.Signer, error) {
+	serviceURL := strings.TrimSpace(getenv("AUTHPROXY_URL"))
+	if serviceURL == "" {
+		return "", nil, errors.New("AUTHPROXY_URL is required")
+	}
+
+	signer, err := loadAgentSigner(getenv)
+	if err != nil {
+		return "", nil, err
+	}
+
+	if err := apiclient.ValidateServiceURL(
+		serviceURL,
+		"API", // serviceName
+	); err != nil {
+		return "", nil, errors.New("AUTHPROXY_URL must be a valid HTTP or HTTPS service URL without credentials, query, or fragment")
+	}
+
+	return serviceURL, signer, nil
+}
+
+// loadAgentSigner reads the current host-supplied bearer token. The proxy
+// calls this for each request so a rotated token file takes effect without
+// restarting the listener. A configured file takes precedence over the
+// environment token, including when reading the file fails.
+func loadAgentSigner(getenv func(string) string) (jwt.Signer, error) {
 	tokenSetting := "AUTHPROXY_TOKEN"
 	var rawToken string
 	if path := getenv("AUTHPROXY_TOKEN_FILE"); path != "" {
@@ -60,17 +100,7 @@ func loadClientWithTimeout(getenv func(string) string, timeout time.Duration) (*
 		}
 	}
 
-	client, err := apiclient.NewClient(
-		serviceURL,
-		"API", // serviceName
-		timeout,
-		jwt.NewSigner(token).SignAuthHeader,
-	)
-	if err != nil {
-		return nil, errors.New("AUTHPROXY_URL must be a valid HTTP or HTTPS service URL without credentials, query, or fragment")
-	}
-
-	return client, nil
+	return jwt.NewSigner(token), nil
 }
 
 // readAgentTokenFile reads at most one byte beyond the token limit so the caller

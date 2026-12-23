@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"errors"
 	"io"
 	"net"
 	"net/http"
@@ -11,6 +12,7 @@ import (
 	"net/url"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -19,10 +21,15 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// stubSigner returns a jwt.Signer that stamps a fixed bearer token —
-// good enough to assert that signing happens, without setting up the
-// real key plumbing.
-func stubSigner(token string) jwt.Signer { return jwt.NewSigner(token) }
+// stubAuthorizer stamps a fixed bearer token so tests can assert that
+// signing happens without setting up the real key plumbing.
+func stubAuthorizer(token string) func(*http.Request) error {
+	signer := jwt.NewSigner(token)
+	return func(req *http.Request) error {
+		signer.SignAuthHeader(req)
+		return nil
+	}
+}
 
 // TestRawProxyHandler_DerivesUpstreamFromBase covers the common path —
 // caller hits /v1/foo, --upstream-base is https://upstream/, handler
@@ -45,8 +52,7 @@ func TestRawProxyHandler_DerivesUpstreamFromBase(t *testing.T) {
 	defer authproxy.Close()
 
 	base, _ := url.Parse("https://upstream.example.com/")
-	signer := stubSigner("test-token")
-	h := (Options{APIURL: authproxy.URL, ConnectionID: "cxn_test", UpstreamBase: base, Authorize: signer.SignAuthHeader}).Handler()
+	h := (Options{APIURL: authproxy.URL, ConnectionID: "cxn_test", UpstreamBase: base, Authorize: stubAuthorizer("test-token")}).Handler()
 
 	req := httptest.NewRequest(http.MethodPost, "/v1/foo?q=1", strings.NewReader("hello"))
 	req.Header.Set("X-Caller", "ap-curl-test")
@@ -69,7 +75,7 @@ func TestRawProxyHandler_HeaderSuppliedUpstream(t *testing.T) {
 	}))
 	defer authproxy.Close()
 
-	h := (Options{APIURL: authproxy.URL, ConnectionID: "cxn_abc", UpstreamBase: nil, Authorize: stubSigner("t").SignAuthHeader}).Handler()
+	h := (Options{APIURL: authproxy.URL, ConnectionID: "cxn_abc", UpstreamBase: nil, Authorize: stubAuthorizer("t")}).Handler()
 	req := httptest.NewRequest(http.MethodGet, "/anything", nil)
 	req.Header.Set("X-AuthProxy-Upstream-URL", "https://other.example.com/explicit")
 	rr := httptest.NewRecorder()
@@ -83,11 +89,60 @@ func TestRawProxyHandler_HeaderSuppliedUpstream(t *testing.T) {
 // no --upstream-base, no caller-supplied header. The handler refuses
 // rather than guessing.
 func TestRawProxyHandler_MissingUpstreamReturns502(t *testing.T) {
-	h := (Options{APIURL: "http://does-not-matter", ConnectionID: "cxn_abc", Authorize: stubSigner("t").SignAuthHeader}).Handler()
+	h := (Options{APIURL: "http://does-not-matter", ConnectionID: "cxn_abc", Authorize: stubAuthorizer("t")}).Handler()
 	req := httptest.NewRequest(http.MethodGet, "/x", nil)
 	rr := httptest.NewRecorder()
 	h(rr, req)
 	assert.Equal(t, http.StatusBadGateway, rr.Code)
+}
+
+// TestRawProxyHandler_AuthorizationFailure verifies failed credential reads
+// prevent upstream requests and keep sensitive error details out of responses.
+func TestRawProxyHandler_AuthorizationFailure(t *testing.T) {
+	var requests atomic.Int32
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer api.Close()
+	options := Options{
+		APIURL:       api.URL,
+		ConnectionID: "cxn_test",
+		Authorize: func(req *http.Request) error {
+			return errors.New("private token file could not be read")
+		},
+	}
+
+	// Simulate a credential failure even when the caller supplies its own
+	// authorization header. Neither credential nor request can escape.
+	req := httptest.NewRequest(http.MethodGet, "/x", nil)
+	req.Header.Set(rawProxyEnvelopeHeader, "https://upstream.example.com/x")
+	req.Header.Set("Authorization", "Bearer caller-token")
+	w := httptest.NewRecorder()
+	options.Handler()(w, req)
+	require.Equal(t, http.StatusServiceUnavailable, w.Code)
+	assert.Equal(t, "ap proxy: could not obtain AuthProxy credentials\n", w.Body.String())
+	assert.Zero(t, requests.Load())
+}
+
+// TestRawProxyHandler_EscapesConnectionID verifies the connection identity
+// stays inside the route segment even when it contains URL delimiters.
+func TestRawProxyHandler_EscapesConnectionID(t *testing.T) {
+	const id = "cxn_test?query=1#fragment%"
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		assert.Equal(t, "/api/v1/connections/"+id+"/_proxyRaw", r.URL.Path)
+		assert.Equal(t, "/api/v1/connections/"+url.PathEscape(id)+"/_proxyRaw", r.URL.EscapedPath())
+		assert.Empty(t, r.URL.RawQuery)
+		assert.Equal(t, "Bearer t", r.Header.Get("Authorization"))
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer api.Close()
+	options := Options{APIURL: api.URL, ConnectionID: id, Authorize: stubAuthorizer("t")}
+	req := httptest.NewRequest(http.MethodGet, "/x", nil)
+	req.Header.Set("X-AuthProxy-Upstream-URL", "https://example.test/x")
+	w := httptest.NewRecorder()
+	options.Handler()(w, req)
+	require.Equal(t, http.StatusNoContent, w.Code)
 }
 
 // TestRawProxyHandler_StreamsChunkedResponse proves the SSE-shaped path:
@@ -111,7 +166,7 @@ func TestRawProxyHandler_StreamsChunkedResponse(t *testing.T) {
 	defer authproxy.Close()
 
 	base, _ := url.Parse("https://upstream.example.com")
-	h := (Options{APIURL: authproxy.URL, ConnectionID: "cxn_sse", UpstreamBase: base, Authorize: stubSigner("t").SignAuthHeader}).Handler()
+	h := (Options{APIURL: authproxy.URL, ConnectionID: "cxn_sse", UpstreamBase: base, Authorize: stubAuthorizer("t")}).Handler()
 
 	// Serve the handler on a real socket so we can drive a real
 	// streaming client against it.
@@ -212,7 +267,7 @@ func assertRawProxyResponseBeforeUploadCompletes(t *testing.T, chunked bool) {
 	defer authproxy.Close()
 	base, err := url.Parse("https://upstream.example.com")
 	require.NoError(t, err)
-	srv := httptest.NewServer((Options{APIURL: authproxy.URL, ConnectionID: "cxn_duplex", UpstreamBase: base, Authorize: stubSigner("t").SignAuthHeader}).Handler())
+	srv := httptest.NewServer((Options{APIURL: authproxy.URL, ConnectionID: "cxn_duplex", UpstreamBase: base, Authorize: stubAuthorizer("t")}).Handler())
 	defer srv.Close()
 
 	// Send a prefix through a real client, withholding the rest until headers
@@ -300,7 +355,7 @@ func TestRawProxyHandler_StripsHopByHopHeaders(t *testing.T) {
 	}))
 	defer authproxy.Close()
 
-	h := (Options{APIURL: authproxy.URL, ConnectionID: "cxn_x", UpstreamBase: nil, Authorize: stubSigner("t").SignAuthHeader}).Handler()
+	h := (Options{APIURL: authproxy.URL, ConnectionID: "cxn_x", UpstreamBase: nil, Authorize: stubAuthorizer("t")}).Handler()
 	req := httptest.NewRequest(http.MethodGet, "/y", nil)
 	req.Header.Set("X-AuthProxy-Upstream-URL", "https://upstream.example.com/y")
 	req.Header.Set("Connection", "close")
@@ -330,7 +385,7 @@ func TestStartListener_ShutdownClosesActiveStreams(t *testing.T) {
 		APIURL:       api.URL,
 		ConnectionID: "cxn_test",
 		UpstreamBase: base,
-		Authorize:    stubSigner("t").SignAuthHeader,
+		Authorize:    stubAuthorizer("t"),
 	}
 	listenURL, shutdown, err := options.StartListener("127.0.0.1:0")
 	require.NoError(t, err)
@@ -398,7 +453,7 @@ func TestRunListener_Cancellation(t *testing.T) {
 	defer cancel()
 	done := make(chan error, 1)
 	go func() {
-		options := Options{Authorize: stubSigner("t").SignAuthHeader}
+		options := Options{Authorize: stubAuthorizer("t")}
 		done <- options.RunListener(ctx, "127.0.0.1", port)
 	}()
 

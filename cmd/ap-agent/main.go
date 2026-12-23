@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"os/exec"
 	"os/signal"
 	"syscall"
 
@@ -71,17 +72,35 @@ func runWithInput(ctx context.Context, args []string, getenv func(string) string
 	root.SetIn(stdin)
 	root.SetOut(stdout)
 	root.SetErr(stderr)
-	root.AddCommand(newConnectionsCommand(getenv), newToolsCommand(getenv))
+
+	proxyCmd := newProxyCommand(getenv)
+
+	root.AddCommand(
+		newConnectionsCommand(getenv),
+		newToolsCommand(getenv),
+		proxyCmd,
+	)
 
 	command, err := root.ExecuteContextC(ctx)
 	if err != nil {
+		// A proxy child owns its raw output and exit status, just as in the
+		// signed CLI. The relay has already shut down when RunE returns.
+		var childExit *exec.ExitError
+		if command == proxyCmd && errors.As(err, &childExit) {
+			return childExit.ExitCode()
+		}
+
 		// Cobra returns the matched command even when it rejects invocation
 		// flags or arguments. Include execution certainty for those local errors.
-		if command != nil && command.Name() == "invoke" && command.Parent() != nil && command.Parent().Name() == "tools" {
+		if command != nil &&
+			command.Name() == "invoke" &&
+			command.Parent() != nil &&
+			command.Parent().Name() == "tools" {
 			code, diagnostic := invocationFailure(err)
 			_ = json.NewEncoder(stderr).Encode(diagnostic)
 			return code
 		}
+
 		exitCode := exitUsage
 		diagnostic := failure{
 			Code:    "local_error",

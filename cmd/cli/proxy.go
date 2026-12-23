@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"net/http"
 	"net/url"
 	"os"
 	"os/exec"
@@ -79,8 +80,11 @@ Two modes:
 				APIURL:       apiURL,
 				ConnectionID: connectionID,
 				UpstreamBase: base,
-				Authorize:    signer.SignAuthHeader,
-				Logger:       log.Default(),
+				Authorize: func(req *http.Request) error {
+					signer.SignAuthHeader(req)
+					return nil
+				},
+				Logger: log.Default(),
 			}
 
 			// `curl` / `wget` discriminator: anything after it is the

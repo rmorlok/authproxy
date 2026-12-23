@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 )
 
@@ -41,9 +42,13 @@ type Options struct {
 	// UpstreamBase is optional when callers supply an upstream URL header.
 	UpstreamBase *url.URL
 	// Authorize is required and applies AuthProxy credentials to the request.
-	Authorize func(*http.Request)
+	// If credentials cannot be applied, return an error to prevent forwarding.
+	Authorize func(*http.Request) error
 	// Logger is optional and receives relay status and listener messages.
 	Logger *log.Logger
+	// ChildEnv optionally selects the environment for one-shot curl or wget.
+	// Nil inherits the calling process's environment.
+	ChildEnv []string
 }
 
 // Handler returns a relay for the configured connection. It streams bodies
@@ -51,7 +56,7 @@ type Options struct {
 // incoming request does not provide an upstream URL header, Handler appends
 // its path and query to UpstreamBase.
 func (o Options) Handler() http.HandlerFunc {
-	rawProxyURL := strings.TrimRight(o.APIURL, "/") + "/api/v1/connections/" + o.ConnectionID + "/_proxyRaw"
+	rawProxyURL := strings.TrimRight(o.APIURL, "/") + "/api/v1/connections/" + url.PathEscape(o.ConnectionID) + "/_proxyRaw"
 
 	return func(w http.ResponseWriter, req *http.Request) {
 		upstream := req.Header.Get(rawProxyEnvelopeHeader)
@@ -76,6 +81,7 @@ func (o Options) Handler() http.HandlerFunc {
 			http.Error(w, fmt.Sprintf("ap proxy: build outbound request: %s", err), http.StatusInternalServerError)
 			return
 		}
+
 		// Copy inbound headers (minus hop-by-hop / Host) onto the outbound
 		// request. Set the resolved envelope header separately below.
 		for k, vv := range req.Header {
@@ -88,11 +94,19 @@ func (o Options) Handler() http.HandlerFunc {
 			}
 			outbound.Header[canon] = append([]string(nil), vv...)
 		}
+
 		outbound.Header.Set(rawProxyEnvelopeHeader, upstream)
+
 		// Forward the inbound Content-Length so the chunked-vs-known
 		// framing decision propagates end-to-end. -1 means chunked.
 		outbound.ContentLength = req.ContentLength
-		o.Authorize(outbound)
+		
+		// Keep credential failures local and avoid exposing credential details
+		// in a response to the proxy caller.
+		if o.Authorize == nil || o.Authorize(outbound) != nil {
+			http.Error(w, "ap proxy: could not obtain AuthProxy credentials", http.StatusServiceUnavailable)
+			return
+		}
 
 		// AuthProxy can return response headers while this hop is still
 		// uploading. Disable HTTP/1's automatic request-body drain before
@@ -150,21 +164,16 @@ func (fw *flushWriter) Write(p []byte) (int, error) {
 	return n, err
 }
 
-// StartListener boots a streaming proxy on addr (use ":0" for an ephemeral
-// port). It returns the bound URL and a shutdown function for the caller to
-// release the listener when the child process exits. The shutdown function
-// forcibly closes active connections if graceful shutdown fails.
+// StartListener boots a one-shot streaming proxy on addr (use ":0" for an
+// ephemeral port). It returns the bound URL and a shutdown function for the
+// caller to release the listener when the child process exits. The shutdown
+// function forcibly closes active connections if graceful shutdown fails.
 func (o Options) StartListener(addr string) (string, func(context.Context) error, error) {
 	ln, err := net.Listen("tcp", addr)
 	if err != nil {
 		return "", nil, err
 	}
-	srv := &http.Server{
-		Handler: o.Handler(),
-		// Disable HTTP/2 — h2's framing rules collide with the
-		// streaming semantics we're trying to preserve.
-		TLSNextProto: make(map[string]func(*http.Server, *tls.Conn, http.Handler)),
-	}
+	srv := o.listenerServer(ln, true)
 	go func() {
 		if err := srv.Serve(ln); err != nil && err != http.ErrServerClosed && o.Logger != nil {
 			o.Logger.Printf("ap proxy listener: %v", err)
@@ -196,9 +205,17 @@ func ParseUpstreamBase(s string) (*url.URL, error) {
 // canceled. Cancellation closes active connections to interrupt long-lived
 // streams and releases the listening socket.
 func (o Options) RunListener(ctx context.Context, ip string, port int) error {
-	addr := fmt.Sprintf("%s:%d", ip, port)
+	// Signed CLI callers may already supply a bracketed IPv6 literal.
+	if strings.HasPrefix(ip, "[") && strings.HasSuffix(ip, "]") {
+		ip = ip[1 : len(ip)-1]
+	}
+	addr := net.JoinHostPort(ip, strconv.Itoa(port))
+	ln, err := net.Listen("tcp", addr)
+	if err != nil {
+		return err
+	}
 	if o.Logger != nil {
-		o.Logger.Printf("ap proxy listening on %s", addr)
+		o.Logger.Printf("ap proxy listening on %s", ln.Addr())
 		o.Logger.Printf("forwarding through %s/api/v1/connections/%s/_proxyRaw", strings.TrimRight(o.APIURL, "/"), o.ConnectionID)
 		if o.UpstreamBase != nil {
 			o.Logger.Printf("upstream-base: %s", o.UpstreamBase.String())
@@ -206,19 +223,15 @@ func (o Options) RunListener(ctx context.Context, ip string, port int) error {
 			o.Logger.Printf("no --upstream-base; callers must set %s on each inbound request", rawProxyEnvelopeHeader)
 		}
 	}
-	server := &http.Server{
-		Addr:         addr,
-		Handler:      o.Handler(),
-		TLSNextProto: make(map[string]func(*http.Server, *tls.Conn, http.Handler)),
-	}
+	server := o.listenerServer(ln, false)
 	closed := make(chan struct{})
 	stop := context.AfterFunc(ctx, func() {
 		defer close(closed)
 		_ = server.Close()
 	})
 
-	err := server.ListenAndServe()
-	// ListenAndServe may return as soon as Close releases the listening
+	err = server.Serve(ln)
+	// Serve may return as soon as Close releases the listening
 	// socket. Wait for the callback to finish closing active streams too.
 	if !stop() {
 		<-closed
@@ -227,4 +240,21 @@ func (o Options) RunListener(ctx context.Context, ip string, port int) error {
 		return ctx.Err()
 	}
 	return err
+}
+
+// listenerServer configures the relay for its actual bind address and mode.
+// Loopback listeners guard against browser requests from other origins, with
+// the one-shot mode accommodating headers supplied by curl or wget.
+func (o Options) listenerServer(ln net.Listener, oneShot bool) *http.Server {
+	handler := o.Handler()
+	if addr, ok := ln.Addr().(*net.TCPAddr); ok && addr.IP.IsLoopback() {
+		handler = loopbackHandler(handler, oneShot)
+	}
+	return &http.Server{
+		Addr:    ln.Addr().String(),
+		Handler: handler,
+		// Disable HTTP/2 — h2's framing rules collide with the
+		// streaming semantics we're trying to preserve.
+		TLSNextProto: make(map[string]func(*http.Server, *tls.Conn, http.Handler)),
+	}
 }
