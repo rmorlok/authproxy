@@ -80,13 +80,16 @@ func withLoopbackNoProxy(tool string, env []string) []string {
 	var exemptions []string
 	seen := make(map[string]bool)
 	bypassAll := false
+
 	for _, entry := range env {
 		key, value, _ := strings.Cut(entry, "=")
 		if !strings.EqualFold(key, "no_proxy") {
 			result = append(result, entry)
 			continue
 		}
+
 		bypassAll = bypassAll || strings.TrimSpace(value) == "*"
+
 		for _, exemption := range strings.Split(value, ",") {
 			exemption = strings.TrimSpace(exemption)
 			if exemption != "" && !seen[exemption] {
@@ -95,15 +98,19 @@ func withLoopbackNoProxy(tool string, env []string) []string {
 			}
 		}
 	}
+
 	if !seen["127.0.0.1"] {
 		exemptions = append(exemptions, "127.0.0.1")
 	}
+
 	value := strings.Join(exemptions, ",")
+
 	// Curl treats a sole wildcard as an exemption for every host, including
 	// loopback. Adding anything to it would disable that wildcard behavior.
 	if tool == "curl" && bypassAll {
 		value = "*"
 	}
+	
 	return append(result, "no_proxy="+value, "NO_PROXY="+value)
 }
 
