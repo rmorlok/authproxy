@@ -87,7 +87,14 @@ stderr and exit status.`,
 		}
 		if len(args) != 0 {
 			proxy.ChildEnv = proxyChildEnv()
-			return proxy.RunExec(cmd.Context(), args[0], args[1:], cmd.InOrStdin(), cmd.OutOrStdout(), cmd.ErrOrStderr())
+			return proxy.RunExec(
+				cmd.Context(),
+				args[0],  // tool (curl/wget)
+				args[1:], // toolArgs
+				cmd.InOrStdin(),
+				cmd.OutOrStdout(),
+				cmd.ErrOrStderr(),
+			)
 		}
 
 		err = proxy.RunListener(cmd.Context(), ip, port)
@@ -105,6 +112,7 @@ stderr and exit status.`,
 func proxyChildEnv() []string {
 	return slices.DeleteFunc(os.Environ(), func(entry string) bool {
 		key, _, _ := strings.Cut(entry, "=")
-		return strings.EqualFold(key, "AUTHPROXY_TOKEN") || strings.EqualFold(key, "AUTHPROXY_TOKEN_FILE")
+		return strings.EqualFold(key, "AUTHPROXY_TOKEN") ||
+			strings.EqualFold(key, "AUTHPROXY_TOKEN_FILE")
 	})
 }
