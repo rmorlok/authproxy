@@ -74,7 +74,11 @@ func ValidateServiceURL(serviceURL, serviceName string) error {
 // NewClient validates the base service URL and configures the request deadline.
 // The service name is used in diagnostics. A zero timeout disables the client
 // deadline, leaving any caller context deadline in effect.
-func NewClient(serviceURL, serviceName string, timeout time.Duration, authorize func(*http.Request)) (*Client, error) {
+func NewClient(
+	serviceURL, serviceName string,
+	timeout time.Duration,
+	authorize func(*http.Request),
+) (*Client, error) {
 	if err := ValidateServiceURL(serviceURL, serviceName); err != nil {
 		return nil, err
 	}
@@ -111,10 +115,12 @@ func (c *Client) Request(
 	if len(query) > 0 {
 		endpoint += "?" + query.Encode()
 	}
+
 	req, err := http.NewRequestWithContext(ctx, method, endpoint, bytes.NewReader(body))
 	if err != nil {
 		return nil, nil, fmt.Errorf("cannot construct API request")
 	}
+
 	req.Header.Set("Accept", "application/json")
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
@@ -126,9 +132,11 @@ func (c *Client) Request(
 		if ctx.Err() != nil {
 			return nil, nil, ctx.Err()
 		}
+
 		if errors.Is(err, context.DeadlineExceeded) {
 			return nil, nil, fmt.Errorf("API request timed out: %w", context.DeadlineExceeded)
 		}
+
 		return nil, nil, ErrRequestFailed
 	}
 	defer resp.Body.Close()
@@ -142,11 +150,14 @@ func (c *Client) Request(
 		if ctx.Err() != nil {
 			return nil, nil, ctx.Err()
 		}
+
 		if errors.Is(err, context.DeadlineExceeded) {
 			return nil, nil, fmt.Errorf("API response timed out: %w", context.DeadlineExceeded)
 		}
+
 		return nil, nil, fmt.Errorf("cannot read API response")
 	}
+
 	if len(data) > maxResponseBytes {
 		return nil, nil, fmt.Errorf("API response exceeds 16 MiB limit")
 	}
