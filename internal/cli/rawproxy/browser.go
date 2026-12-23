@@ -9,12 +9,12 @@ import (
 	"strings"
 )
 
-// loopbackHandler rejects browser requests from other origins and requests
-// using non-loopback host names (which could be used for DNS rebinding).
-// Non-browser clients such as curl and wget need no Origin or fetch metadata.
-func loopbackHandler(next http.HandlerFunc) http.HandlerFunc {
+// loopbackHandler rejects browser requests from other origins. The ephemeral
+// one-shot listener permits CLI-supplied Origin and Host headers when there is
+// no browser fetch metadata, so callers can test upstream HTTP behavior.
+func loopbackHandler(next http.HandlerFunc, oneShot bool) http.HandlerFunc {
 	return func(w http.ResponseWriter, req *http.Request) {
-		if !allowedLoopbackRequest(req) {
+		if !allowedLoopbackRequest(req, oneShot) {
 			http.Error(w, "ap proxy: disallowed loopback request", http.StatusForbidden)
 			return
 		}
@@ -22,17 +22,20 @@ func loopbackHandler(next http.HandlerFunc) http.HandlerFunc {
 	}
 }
 
-// allowedLoopbackRequest checks both browser origin signals before forwarding
-// any request. Some browser requests omit Origin, so we also check fetch
-// metadata when present.
-func allowedLoopbackRequest(req *http.Request) bool {
-	authority, ok := loopbackAuthority(req.Host)
-	if !ok {
-		return false
-	}
-
+// allowedLoopbackRequest checks fetch metadata for both listener modes. The
+// long-running listener always validates Host and Origin. For one-shot mode,
+// validate them when fetch metadata identifies a browser request.
+func allowedLoopbackRequest(req *http.Request, oneShot bool) bool {
 	fetchSites := req.Header.Values("Sec-Fetch-Site")
 	if len(fetchSites) > 0 && (len(fetchSites) != 1 || (fetchSites[0] != "same-origin" && fetchSites[0] != "none")) {
+		return false
+	}
+	if oneShot && len(fetchSites) == 0 {
+		return true
+	}
+
+	authority, ok := loopbackAuthority(req.Host)
+	if !ok {
 		return false
 	}
 

@@ -185,6 +185,12 @@ ap-agent proxy --connection cxn_01example0000001 \
   wget https://api.example.com/files/report.csv -O report.csv
 ```
 
+One-shot requests without `Sec-Fetch-Site` can supply custom `Origin` and
+`Host` headers. For example, pass `-H 'Origin: https://app.example.com'` to
+curl to test an upstream's CORS behavior. The relay forwards `Origin` and
+derives the upstream host from the upstream URL. Requests with browser Fetch
+Metadata must pass the loopback Host and Origin checks described above.
+
 The relay holds the JWT. The child process does not receive the
 `AUTHPROXY_TOKEN` or `AUTHPROXY_TOKEN_FILE` environment variables. One-shot
 mode includes loopback in the child's `NO_PROXY` and `no_proxy` exemptions,

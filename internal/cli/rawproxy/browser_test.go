@@ -17,15 +17,17 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// TestLoopbackListenersRestrictBrowserRequests verifies both the one-shot
-// listener and the long-running listener enforce the loopback request guard.
+// TestLoopbackListenersRestrictBrowserRequests verifies both listener modes
+// reject cross-origin browser requests identified by fetch metadata. Only the
+// long-running mode also restricts Host and Origin without fetch metadata.
 func TestLoopbackListenersRestrictBrowserRequests(t *testing.T) {
 	for _, start := range []struct {
-		name string
-		fn   func(*testing.T, Options) string
+		name    string
+		fn      func(*testing.T, Options) string
+		oneShot bool
 	}{
-		{"one-shot", startTestListener},
-		{"long-running", runTestListener},
+		{"one-shot", startTestListener, true},
+		{"long-running", runTestListener, false},
 	} {
 		t.Run(start.name, func(t *testing.T) {
 			var requests atomic.Int32
@@ -45,12 +47,13 @@ func TestLoopbackListenersRestrictBrowserRequests(t *testing.T) {
 			})
 			client := &http.Client{Timeout: 3 * time.Second}
 			for _, tc := range []struct {
-				name   string
-				host   string
-				origin []string
-				site   []string
-				post   bool
-				allow  bool
+				name         string
+				host         string
+				origin       []string
+				site         []string
+				post         bool
+				allow        bool
+				allowOneShot bool
 			}{
 				{name: "command-line client", allow: true},
 				{name: "loopback IPv4", host: "127.0.0.2:1234", allow: true},
@@ -60,22 +63,25 @@ func TestLoopbackListenersRestrictBrowserRequests(t *testing.T) {
 				{name: "browser navigation from address bar", site: []string{"none"}, allow: true},
 				{name: "IPv6 same origin", host: "[::1]:8010", origin: []string{"http://[0:0:0:0:0:0:0:1]:8010"}, allow: true},
 				{name: "IPv6 no port", host: "[::1]", allow: true},
-				{name: "DNS rebinding", host: "evil.example.com:8010", origin: []string{"http://evil.example.com:8010"}},
-				{name: "non-loopback IP", host: "192.0.2.1:8010"},
-				{name: "invalid port", host: "localhost:65536"},
-				{name: "invalid IPv6 authority", host: "::1"},
-				{name: "foreign origin simple POST", origin: []string{"https://evil.example.com"}, post: true},
-				{name: "different local origin", host: "localhost:8010", origin: []string{"http://localhost:8011"}},
-				{name: "different local hostname", host: "localhost:8010", origin: []string{"http://127.0.0.1:8010"}},
-				{name: "different scheme", host: "localhost:8010", origin: []string{"https://localhost:8010"}},
-				{name: "null origin", origin: []string{"null"}},
-				{name: "empty origin", origin: []string{""}},
-				{name: "duplicate origins", origin: []string{listenURL, listenURL}},
-				{name: "combined origins", origin: []string{listenURL + " " + listenURL}},
-				{name: "origin with path", origin: []string{listenURL + "/path"}},
-				{name: "origin with query", origin: []string{listenURL + "?q=1"}},
-				{name: "origin with fragment", origin: []string{listenURL + "#"}},
-				{name: "origin with userinfo", origin: []string{"http://user@localhost:8010"}, host: "localhost:8010"},
+				{name: "non-loopback hostname without metadata", host: "evil.example.com:8010", origin: []string{"http://evil.example.com:8010"}, allowOneShot: true},
+				{name: "non-loopback IP", host: "192.0.2.1:8010", allowOneShot: true},
+				{name: "invalid port", host: "localhost:65536", allowOneShot: true},
+				{name: "invalid IPv6 authority", host: "::1", allowOneShot: true},
+				{name: "foreign origin simple POST without metadata", origin: []string{"https://evil.example.com"}, post: true, allowOneShot: true},
+				{name: "different local origin", host: "localhost:8010", origin: []string{"http://localhost:8011"}, allowOneShot: true},
+				{name: "different local hostname", host: "localhost:8010", origin: []string{"http://127.0.0.1:8010"}, allowOneShot: true},
+				{name: "different scheme", host: "localhost:8010", origin: []string{"https://localhost:8010"}, allowOneShot: true},
+				{name: "null origin", origin: []string{"null"}, allowOneShot: true},
+				{name: "empty origin", origin: []string{""}, allowOneShot: true},
+				{name: "duplicate origins", origin: []string{listenURL, listenURL}, allowOneShot: true},
+				{name: "combined origins", origin: []string{listenURL + " " + listenURL}, allowOneShot: true},
+				{name: "origin with path", origin: []string{listenURL + "/path"}, allowOneShot: true},
+				{name: "origin with query", origin: []string{listenURL + "?q=1"}, allowOneShot: true},
+				{name: "origin with fragment", origin: []string{listenURL + "#"}, allowOneShot: true},
+				{name: "origin with userinfo", origin: []string{"http://user@localhost:8010"}, host: "localhost:8010", allowOneShot: true},
+				{name: "DNS rebinding with same-origin metadata", host: "evil.example.com:8010", origin: []string{"http://evil.example.com:8010"}, site: []string{"same-origin"}},
+				{name: "foreign origin simple POST with metadata", origin: []string{"https://evil.example.com"}, post: true, site: []string{"cross-site"}},
+				{name: "foreign origin with same-origin metadata", origin: []string{"https://evil.example.com"}, site: []string{"same-origin"}},
 				{name: "cross site browser with no Origin", site: []string{"cross-site"}},
 				{name: "same site browser with no Origin", site: []string{"same-site"}},
 				{name: "multiple fetch sites", site: []string{"same-origin", "cross-site"}},
@@ -109,7 +115,7 @@ func TestLoopbackListenersRestrictBrowserRequests(t *testing.T) {
 					defer resp.Body.Close()
 					_, err = io.Copy(io.Discard, resp.Body)
 					require.NoError(t, err)
-					if tc.allow {
+					if tc.allow || (start.oneShot && tc.allowOneShot) {
 						assert.Equal(t, http.StatusNoContent, resp.StatusCode)
 						assert.Equal(t, before+1, requests.Load())
 					} else {

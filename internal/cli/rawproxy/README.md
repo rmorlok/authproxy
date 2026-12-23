@@ -33,7 +33,9 @@ also construct a relay without a base and supply that header for each request.
 `RunExec` starts an ephemeral loopback listener and rewrites the first HTTP(S)
 URL in a curl or wget argument list. It forwards the caller's streams to the
 child process and returns any child exit error after releasing the listener.
-The CLI owns signal handling and selects its process exit code. The listener
-constructors guard loopback requests against cross-origin browser traffic and
-non-loopback Host headers. `RunExec` adds an exemption for its loopback URL to
-the child's proxy environment.
+The CLI owns signal handling and selects its process exit code. Long-running
+loopback listeners validate Host, Origin, and browser Fetch Metadata. The
+one-shot listener accepts caller-supplied Host and Origin headers when
+`Sec-Fetch-Site` is absent and applies the full guard when it is present.
+`RunExec` adds an exemption for its loopback URL to the child's proxy
+environment.

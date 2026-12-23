@@ -160,16 +160,16 @@ func (fw *flushWriter) Write(p []byte) (int, error) {
 	return n, err
 }
 
-// StartListener boots a streaming proxy on addr (use ":0" for an ephemeral
-// port). It returns the bound URL and a shutdown function for the caller to
-// release the listener when the child process exits. The shutdown function
-// forcibly closes active connections if graceful shutdown fails.
+// StartListener boots a one-shot streaming proxy on addr (use ":0" for an
+// ephemeral port). It returns the bound URL and a shutdown function for the
+// caller to release the listener when the child process exits. The shutdown
+// function forcibly closes active connections if graceful shutdown fails.
 func (o Options) StartListener(addr string) (string, func(context.Context) error, error) {
 	ln, err := net.Listen("tcp", addr)
 	if err != nil {
 		return "", nil, err
 	}
-	srv := o.listenerServer(ln)
+	srv := o.listenerServer(ln, true)
 	go func() {
 		if err := srv.Serve(ln); err != nil && err != http.ErrServerClosed && o.Logger != nil {
 			o.Logger.Printf("ap proxy listener: %v", err)
@@ -219,7 +219,7 @@ func (o Options) RunListener(ctx context.Context, ip string, port int) error {
 			o.Logger.Printf("no --upstream-base; callers must set %s on each inbound request", rawProxyEnvelopeHeader)
 		}
 	}
-	server := o.listenerServer(ln)
+	server := o.listenerServer(ln, false)
 	closed := make(chan struct{})
 	stop := context.AfterFunc(ctx, func() {
 		defer close(closed)
@@ -238,12 +238,13 @@ func (o Options) RunListener(ctx context.Context, ip string, port int) error {
 	return err
 }
 
-// listenerServer configures the relay for its actual bind address. Loopback
-// listeners guard against browser requests from other origins.
-func (o Options) listenerServer(ln net.Listener) *http.Server {
+// listenerServer configures the relay for its actual bind address and mode.
+// Loopback listeners guard against browser requests from other origins, with
+// the one-shot mode accommodating headers supplied by curl or wget.
+func (o Options) listenerServer(ln net.Listener, oneShot bool) *http.Server {
 	handler := o.Handler()
 	if addr, ok := ln.Addr().(*net.TCPAddr); ok && addr.IP.IsLoopback() {
-		handler = loopbackHandler(handler)
+		handler = loopbackHandler(handler, oneShot)
 	}
 	return &http.Server{
 		Addr:    ln.Addr().String(),

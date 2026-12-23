@@ -146,6 +146,24 @@ func TestRunExecChild(t *testing.T) {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(2)
 	}
+	// Emulate the curl/wget header flags used in the one-shot regression cases.
+	// HTTP Host is a request authority in Go and needs to be assigned separately.
+	for i := 0; i+1 < len(args); i++ {
+		if args[i] != "-H" && args[i] != "--header" {
+			continue
+		}
+		key, value, ok := strings.Cut(args[i+1], ":")
+		if !ok {
+			fmt.Fprintln(os.Stderr, "invalid header argument")
+			os.Exit(2)
+		}
+		if strings.EqualFold(key, "Host") {
+			req.Host = strings.TrimSpace(value)
+		} else {
+			req.Header.Set(key, strings.TrimSpace(value))
+		}
+		i++
+	}
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
@@ -165,7 +183,8 @@ func TestRunExecChild(t *testing.T) {
 
 // TestRunExec verifies the one-shot lifecycle with a fake curl or wget that
 // makes a real request through the listener. Both success and a nonzero
-// child exit must preserve streams and arguments and close the listener.
+// child exit must preserve streams and arguments and close the listener. It
+// also verifies custom Origin and Host headers and cross-site request denial.
 func TestRunExec(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("test subprocess wrapper uses /bin/sh")
@@ -192,18 +211,25 @@ exec "$AUTHPROXY_TEST_RAWPROXY_BINARY" -test.run '^TestRunExecChild$' -- "$@"
 		args                       []string
 		exitCode                   int
 		customEnv                  bool
+		denied                     bool
 	}{
 		{
 			name: "derived base, attached URL", tool: "curl",
-			args:     []string{"-X", "POST", "--url=https://api.example.com/v1/events?q=one", "-d", "@-"},
+			args:     []string{"-X", "POST", "--url=https://api.example.com/v1/events?q=one", "-d", "@-", "-H", "Origin: https://app.example.com", "-H", "Host: api.example.com"},
 			upstream: "https://api.example.com/v1/events?q=one",
 		},
 		{
 			name: "explicit base, positional URL, nonzero exit", tool: "wget",
 			base: "https://other.example.com/api/", exitCode: 17,
-			args:      []string{"-O", "-", "https://api.example.com/v1/events?q=one", "--user-agent", "ap proxy"},
+			args:      []string{"-O", "-", "https://api.example.com/v1/events?q=one", "--user-agent", "ap proxy", "--header", "Origin: https://app.example.com", "--header", "Host: api.example.com"},
 			upstream:  "https://other.example.com/api/v1/events?q=one",
 			customEnv: true,
+		},
+		{
+			name: "cross-site fetch metadata is denied", tool: "curl",
+			args:     []string{"https://api.example.com/v1/events?q=one", "-H", "Origin: https://app.example.com", "-H", "Host: api.example.com", "-H", "Sec-Fetch-Site: cross-site"},
+			exitCode: 2,
+			denied:   true,
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -218,6 +244,10 @@ exec "$AUTHPROXY_TEST_RAWPROXY_BINARY" -test.run '^TestRunExecChild$' -- "$@"
 				assert.Equal(t, "/api/v1/connections/cxn_test/_proxyRaw", r.URL.Path)
 				assert.Equal(t, tc.upstream, r.Header.Get("X-AuthProxy-Upstream-URL"))
 				assert.Equal(t, "Bearer fixed-token", r.Header.Get("Authorization"))
+				// Origin reaches the API, while the caller's Host still cannot
+				// replace the authority of the configured AuthProxy API URL.
+				assert.Equal(t, "https://app.example.com", r.Header.Get("Origin"))
+				assert.Equal(t, r.Context().Value(http.LocalAddrContextKey).(net.Addr).String(), r.Host)
 				body, err := io.ReadAll(r.Body)
 				assert.NoError(t, err)
 				assert.Equal(t, "body from stdin", string(body))
@@ -257,8 +287,13 @@ exec "$AUTHPROXY_TEST_RAWPROXY_BINARY" -test.run '^TestRunExecChild$' -- "$@"
 				require.ErrorAs(t, err, &exitErr)
 				require.Equal(t, tc.exitCode, exitErr.ExitCode())
 			}
-			require.Equal(t, int32(1), calls.Load())
-			require.Equal(t, "response from server", stdout.String())
+			if tc.denied {
+				require.Zero(t, calls.Load())
+				require.Contains(t, stdout.String(), "disallowed loopback request")
+			} else {
+				require.Equal(t, int32(1), calls.Load())
+				require.Equal(t, "response from server", stdout.String())
+			}
 			require.Equal(t, originalEnv, options.ChildEnv)
 			require.Equal(t, "parent.lower.example", os.Getenv("no_proxy"))
 			require.Equal(t, "parent.upper.example", os.Getenv("NO_PROXY"))
@@ -291,15 +326,16 @@ exec "$AUTHPROXY_TEST_RAWPROXY_BINARY" -test.run '^TestRunExecChild$' -- "$@"
 	}
 }
 
-// TestRunExecBypassesExternalProxy exercises the behavior of installed curl
-// and wget binaries when the user's environment configures an HTTP proxy.
+// TestRunExecBypassesExternalProxy exercises installed curl and wget binaries
+// when the user's environment configures an HTTP proxy and the caller supplies
+// an Origin and Host header for an upstream request.
 func TestRunExecBypassesExternalProxy(t *testing.T) {
 	for _, tc := range []struct {
 		tool string
 		args []string
 	}{
-		{"curl", []string{"-q", "-fsS", "--max-time", "5", "--data", "request body"}},
-		{"wget", []string{"--no-config", "-q", "-O", "-", "--timeout=5", "--tries=1", "--post-data=request body"}},
+		{"curl", []string{"-q", "-fsS", "--max-time", "5", "--data", "request body", "-H", "Origin: https://app.example.com", "-H", "Host: api.example.com"}},
+		{"wget", []string{"--no-config", "-q", "-O", "-", "--timeout=5", "--tries=1", "--post-data=request body", "--header=Origin: https://app.example.com", "--header=Host: api.example.com"}},
 	} {
 		t.Run(tc.tool, func(t *testing.T) {
 			if _, err := exec.LookPath(tc.tool); err != nil {
@@ -327,6 +363,8 @@ func TestRunExecBypassesExternalProxy(t *testing.T) {
 				assert.Equal(t, http.MethodPost, r.Method)
 				assert.Equal(t, "https://api.example.com/v1/events?q=1", r.Header.Get("X-AuthProxy-Upstream-URL"))
 				assert.Equal(t, "Bearer fixed-token", r.Header.Get("Authorization"))
+				assert.Equal(t, "https://app.example.com", r.Header.Get("Origin"))
+				assert.Equal(t, r.Context().Value(http.LocalAddrContextKey).(net.Addr).String(), r.Host)
 				body, err := io.ReadAll(r.Body)
 				assert.NoError(t, err)
 				assert.Equal(t, "request body", string(body))
