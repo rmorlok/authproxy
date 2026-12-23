@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"syscall"
 
 	"github.com/rmorlok/authproxy/internal/cli/apiclient"
 	"github.com/rmorlok/authproxy/internal/schema/api"
@@ -41,9 +42,10 @@ func (e *discoveryError) Error() string { return e.cause.Error() }
 // Unwrap allows the command runner to inspect an API status.
 func (e *discoveryError) Unwrap() error { return e.cause }
 
-// main runs one command and cancels the request when the process is interrupted.
+// main cancels the command on interrupt or termination so it can release any
+// result-file reservation and report whether an invocation may have executed.
 func main() {
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	code := run(ctx, os.Args[1:], os.Getenv, os.Stdout, os.Stderr)
 	stop()
 	os.Exit(code)

@@ -59,7 +59,7 @@ func cmdInvoke() *cobra.Command {
 		if err != nil {
 			return err
 		}
-		spec.Arguments, err = cliinput.ReadArguments(input, cmd.InOrStdin())
+		spec.Arguments, err = cliinput.ReadArguments(cmd.Context(), input, cmd.InOrStdin())
 		if err != nil {
 			return err
 		}
