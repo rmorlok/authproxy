@@ -36,7 +36,7 @@ func (o Options) RunExec(
 	}
 	if o.UpstreamBase == nil {
 		o.UpstreamBase, _ = url.Parse(origURL.Scheme + "://" + origURL.Host)
-	}
+	}cmd/ap-agent/config.go
 
 	listenURL, shutdown, err := o.StartListener("127.0.0.1:0")
 	if err != nil {

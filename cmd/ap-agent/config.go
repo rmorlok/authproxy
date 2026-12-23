@@ -20,13 +20,21 @@ func loadClient(getenv func(string) string) (*apiclient.Client, error) {
 
 // loadClientWithTimeout creates a bounded JSON client from the host's API
 // endpoint and bearer token.
-func loadClientWithTimeout(getenv func(string) string, timeout time.Duration) (*apiclient.Client, error) {
+func loadClientWithTimeout(
+	getenv func(string) string,
+	timeout time.Duration,
+) (*apiclient.Client, error) {
 	serviceURL, signer, err := loadAgentCredentials(getenv)
 	if err != nil {
 		return nil, err
 	}
 
-	return apiclient.NewClient(serviceURL, "API", timeout, signer.SignAuthHeader)
+	return apiclient.NewClient(
+		serviceURL,
+		"API", // serviceName
+		timeout,
+		signer.SignAuthHeader,
+	)
 }
 
 // loadAgentCredentials reads the host-supplied API endpoint and bearer token
@@ -72,7 +80,10 @@ func loadAgentCredentials(getenv func(string) string) (string, jwt.Signer, error
 		}
 	}
 
-	if err := apiclient.ValidateServiceURL(serviceURL, "API"); err != nil {
+	if err := apiclient.ValidateServiceURL(
+		serviceURL,
+		"API", // serviceName
+	); err != nil {
 		return "", nil, errors.New("AUTHPROXY_URL must be a valid HTTP or HTTPS service URL without credentials, query, or fragment")
 	}
 
