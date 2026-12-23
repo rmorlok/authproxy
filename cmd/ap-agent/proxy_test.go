@@ -289,6 +289,78 @@ func TestAgentProxyListener(t *testing.T) {
 	require.EqualValues(t, 2, calls.Load(), "denied requests must not be retried")
 }
 
+// TestAgentProxyListenerTokenRotation verifies that a running listener uses
+// the current file contents per request, rejects unreadable or invalid files
+// locally, and resumes forwarding when the host restores a valid token.
+func TestAgentProxyListenerTokenRotation(t *testing.T) {
+	var calls atomic.Int32
+	upstreamTokens := make(chan string, 4)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		upstreamTokens <- r.Header.Get("Authorization")
+		w.WriteHeader(http.StatusOK)
+	}))
+	t.Cleanup(server.Close)
+	tokenPath := filepath.Join(t.TempDir(), "private-token")
+	require.NoError(t, os.WriteFile(tokenPath, []byte("one\n"), 0600))
+	env := map[string]string{
+		"AUTHPROXY_URL":        server.URL,
+		"AUTHPROXY_TOKEN":      testBearer,
+		"AUTHPROXY_TOKEN_FILE": tokenPath,
+	}
+	getenv := func(key string) string { return env[key] }
+	listener := startAgentProxyListener(t, getenv, testConnectionID, "--upstream-base", "https://upstream.example.test")
+	client := &http.Client{Timeout: 5 * time.Second}
+
+	// The caller's Authorization header must never replace the host token.
+	// A local credential error must not send any request to AuthProxy.
+	request := func(wantToken string, wantStatus int, wantCalls int32) {
+		t.Helper()
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, "http://"+listener.address+"/items", nil)
+		require.NoError(t, err)
+		req.Header.Set("Authorization", "Bearer private-caller-token")
+		resp, err := client.Do(req)
+		require.NoError(t, err)
+		defer resp.Body.Close()
+		require.Equal(t, wantStatus, resp.StatusCode)
+		body, err := io.ReadAll(resp.Body)
+		require.NoError(t, err)
+		require.NotContains(t, string(body), testBearer)
+		require.NotContains(t, string(body), tokenPath)
+		require.NotContains(t, string(body), "private-invalid-token")
+		require.NotContains(t, string(body), "private-caller-token")
+		require.Equal(t, wantCalls, calls.Load())
+		if wantToken != "" {
+			select {
+			case got := <-upstreamTokens:
+				require.Equal(t, "Bearer "+wantToken, got)
+			default:
+				t.Fatal("expected an authenticated request")
+			}
+		}
+	}
+
+	// Both successful requests use the same listener, with the second
+	// observing a replacement token file without restarting the command.
+	request("one", http.StatusOK, 1)
+	replacementPath := tokenPath + ".replacement"
+	require.NoError(t, os.WriteFile(replacementPath, []byte("two\n"), 0600))
+	require.NoError(t, os.Rename(replacementPath, tokenPath))
+	request("two", http.StatusOK, 2)
+
+	// During failed rotations the relay refuses the request before sending,
+	// without falling back to the environment or the caller's bearer token.
+	require.NoError(t, os.WriteFile(tokenPath, []byte("private-invalid-token\r\nInjected: value"), 0600))
+	request("", http.StatusServiceUnavailable, 2)
+	require.NoError(t, os.Remove(tokenPath))
+	request("", http.StatusServiceUnavailable, 2)
+
+	// Restoring valid credentials recovers the listener without a restart.
+	require.NoError(t, os.WriteFile(tokenPath, []byte("three\n"), 0600))
+	request("three", http.StatusOK, 3)
+	listener.stop(t)
+}
+
 // TestAgentProxyConnectionIDPath verifies that delimiters within a prefixed ID
 // cannot alter the AuthProxy request route or introduce a query or fragment.
 func TestAgentProxyConnectionIDPath(t *testing.T) {

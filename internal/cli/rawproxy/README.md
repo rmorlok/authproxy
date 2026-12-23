@@ -17,7 +17,10 @@ proxy := rawproxy.Options{
     APIURL:       "http://localhost:8081",
     ConnectionID: "cxn_01example0000001",
     UpstreamBase: base,
-    Authorize:    signer.SignAuthHeader,
+    Authorize: func(req *http.Request) error {
+        signer.SignAuthHeader(req)
+        return nil
+    },
     Logger:       log.Default(),
 }
 err = proxy.RunListener(ctx, "127.0.0.1", 9999)
@@ -30,4 +33,7 @@ also construct a relay without a base and supply that header for each request.
 `RunExec` starts an ephemeral loopback listener and rewrites the first HTTP(S)
 URL in a curl or wget argument list. It forwards the caller's streams to the
 child process and returns any child exit error after releasing the listener.
-The CLI owns signal handling and selects its process exit code.
+The CLI owns signal handling and selects its process exit code. The listener
+constructors guard loopback requests against cross-origin browser traffic and
+non-loopback Host headers. `RunExec` adds an exemption for its loopback URL to
+the child's proxy environment.

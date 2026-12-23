@@ -60,12 +60,70 @@ func TestFindURLArg(t *testing.T) {
 	})
 }
 
+// TestWithLoopbackNoProxy verifies that both proxy exemption variables cover
+// the local listener while retaining exemptions for unrelated destinations.
+func TestWithLoopbackNoProxy(t *testing.T) {
+	for _, tc := range []struct {
+		name, tool string
+		input      []string
+		want       string
+	}{
+		{
+			name: "no existing exemptions", tool: "curl",
+			want: "127.0.0.1",
+		},
+		{
+			name: "preserve union and remove duplicates", tool: "wget",
+			input: []string{"no_proxy=example.com, 127.0.0.1", "NO_PROXY=example.org,example.com"},
+			want:  "example.com,127.0.0.1,example.org",
+		},
+		{
+			name: "uppercase only", tool: "curl",
+			input: []string{"NO_PROXY=.example.com"},
+			want:  ".example.com,127.0.0.1",
+		},
+		{
+			name: "empty variables", tool: "wget",
+			input: []string{"no_proxy=", "NO_PROXY="},
+			want:  "127.0.0.1",
+		},
+		{
+			name: "curl wildcard", tool: "curl",
+			input: []string{"NO_PROXY=*", "no_proxy=.example.com"},
+			want:  "*",
+		},
+		{
+			name: "wget wildcard", tool: "wget",
+			input: []string{"no_proxy=*"},
+			want:  "*,127.0.0.1",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			// Keep unrelated proxy variables and the caller's environment intact.
+			unrelated := []string{"http_proxy=http://proxy.example.com", "ALL_PROXY=http://proxy.example.org", "OTHER=value"}
+			input := append(slices.Clone(unrelated), tc.input...)
+			original := slices.Clone(input)
+			got := withLoopbackNoProxy(tc.tool, input)
+			require.Equal(t, append(unrelated, "no_proxy="+tc.want, "NO_PROXY="+tc.want), got)
+			require.Equal(t, original, input)
+		})
+	}
+}
+
 // TestRunExecChild is the test subprocess used in place of curl or wget. It
 // echoes argv to stderr, POSTs its stdin through the rewritten URL, and copies
 // the response to stdout before returning the configured child exit status.
 func TestRunExecChild(t *testing.T) {
 	if os.Getenv("AUTHPROXY_TEST_RAWPROXY_CHILD") != "1" {
 		return
+	}
+	exemptions := strings.Split(os.Getenv("no_proxy"), ",")
+	expected := strings.Split(os.Getenv("AUTHPROXY_TEST_RAWPROXY_NO_PROXY"), ",")
+	slices.Sort(exemptions)
+	slices.Sort(expected)
+	if !slices.Equal(exemptions, expected) || os.Getenv("no_proxy") != os.Getenv("NO_PROXY") {
+		fmt.Fprintln(os.Stderr, "child proxy exemptions differ from expected")
+		os.Exit(2)
 	}
 	separator := slices.Index(os.Args, "--")
 	if separator < 0 {
@@ -117,6 +175,8 @@ func TestRunExec(t *testing.T) {
 	require.NoError(t, err)
 	t.Setenv("AUTHPROXY_TEST_RAWPROXY_BINARY", testExecutable)
 	t.Setenv("AUTHPROXY_TEST_RAWPROXY_CHILD", "1")
+	t.Setenv("no_proxy", "parent.lower.example")
+	t.Setenv("NO_PROXY", "parent.upper.example")
 	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
 	// Each fake executable invokes the same test helper and delivers the exact
 	// child argv after --, without needing curl or wget installed on the host.
@@ -131,6 +191,7 @@ exec "$AUTHPROXY_TEST_RAWPROXY_BINARY" -test.run '^TestRunExecChild$' -- "$@"
 		name, tool, base, upstream string
 		args                       []string
 		exitCode                   int
+		customEnv                  bool
 	}{
 		{
 			name: "derived base, attached URL", tool: "curl",
@@ -140,12 +201,14 @@ exec "$AUTHPROXY_TEST_RAWPROXY_BINARY" -test.run '^TestRunExecChild$' -- "$@"
 		{
 			name: "explicit base, positional URL, nonzero exit", tool: "wget",
 			base: "https://other.example.com/api/", exitCode: 17,
-			args:     []string{"-O", "-", "https://api.example.com/v1/events?q=one", "--user-agent", "ap proxy"},
-			upstream: "https://other.example.com/api/v1/events?q=one",
+			args:      []string{"-O", "-", "https://api.example.com/v1/events?q=one", "--user-agent", "ap proxy"},
+			upstream:  "https://other.example.com/api/v1/events?q=one",
+			customEnv: true,
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Setenv("AUTHPROXY_TEST_RAWPROXY_EXIT_CODE", strconv.Itoa(tc.exitCode))
+			t.Setenv("AUTHPROXY_TEST_RAWPROXY_NO_PROXY", "parent.lower.example,parent.upper.example,127.0.0.1")
 			// Verify the child's HTTP request enters the real raw relay and
 			// arrives at AuthProxy with the chosen destination and credentials.
 			var calls atomic.Int32
@@ -165,8 +228,19 @@ exec "$AUTHPROXY_TEST_RAWPROXY_BINARY" -test.run '^TestRunExecChild$' -- "$@"
 			options := Options{
 				APIURL:       server.URL,
 				ConnectionID: "cxn_test",
-				Authorize:    func(req *http.Request) { req.Header.Set("Authorization", "Bearer fixed-token") },
+				Authorize: func(req *http.Request) error {
+					req.Header.Set("Authorization", "Bearer fixed-token")
+					return nil
+				},
 			}
+			// An explicit child environment replaces the inherited environment.
+			// Its exemptions must be used while the parent environment stays intact.
+			if tc.customEnv {
+				options.ChildEnv = append(os.Environ(),
+					"no_proxy=child.lower.example", "NO_PROXY=child.upper.example",
+					"AUTHPROXY_TEST_RAWPROXY_NO_PROXY=child.lower.example,child.upper.example,127.0.0.1")
+			}
+			originalEnv := slices.Clone(options.ChildEnv)
 			if tc.base != "" {
 				options.UpstreamBase, err = url.Parse(tc.base)
 				require.NoError(t, err)
@@ -185,6 +259,9 @@ exec "$AUTHPROXY_TEST_RAWPROXY_BINARY" -test.run '^TestRunExecChild$' -- "$@"
 			}
 			require.Equal(t, int32(1), calls.Load())
 			require.Equal(t, "response from server", stdout.String())
+			require.Equal(t, originalEnv, options.ChildEnv)
+			require.Equal(t, "parent.lower.example", os.Getenv("no_proxy"))
+			require.Equal(t, "parent.upper.example", os.Getenv("NO_PROXY"))
 			// Only the selected URL is rewritten, including retaining an
 			// attached --url= prefix. Caller-owned argv stays unchanged.
 			var actual []string
@@ -210,6 +287,68 @@ exec "$AUTHPROXY_TEST_RAWPROXY_BINARY" -test.run '^TestRunExecChild$' -- "$@"
 				conn.Close()
 			}
 			require.Error(t, err, "one-shot listener still accepts connections")
+		})
+	}
+}
+
+// TestRunExecBypassesExternalProxy exercises the behavior of installed curl
+// and wget binaries when the user's environment configures an HTTP proxy.
+func TestRunExecBypassesExternalProxy(t *testing.T) {
+	for _, tc := range []struct {
+		tool string
+		args []string
+	}{
+		{"curl", []string{"-q", "-fsS", "--max-time", "5", "--data", "request body"}},
+		{"wget", []string{"--no-config", "-q", "-O", "-", "--timeout=5", "--tries=1", "--post-data=request body"}},
+	} {
+		t.Run(tc.tool, func(t *testing.T) {
+			if _, err := exec.LookPath(tc.tool); err != nil {
+				t.Skipf("%s is not installed", tc.tool)
+			}
+
+			// A local stand-in for an external proxy detects any child request
+			// which incorrectly follows the inherited proxy configuration.
+			var proxyCalls atomic.Int32
+			externalProxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				proxyCalls.Add(1)
+				_, _ = io.WriteString(w, "unexpected proxy response")
+			}))
+			defer externalProxy.Close()
+			for _, key := range []string{"http_proxy", "HTTP_PROXY", "all_proxy", "ALL_PROXY"} {
+				t.Setenv(key, externalProxy.URL)
+			}
+			t.Setenv("no_proxy", "lower.example")
+			t.Setenv("NO_PROXY", "upper.example")
+
+			// The request should reach AuthProxy through the ephemeral listener.
+			var calls atomic.Int32
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				calls.Add(1)
+				assert.Equal(t, http.MethodPost, r.Method)
+				assert.Equal(t, "https://api.example.com/v1/events?q=1", r.Header.Get("X-AuthProxy-Upstream-URL"))
+				assert.Equal(t, "Bearer fixed-token", r.Header.Get("Authorization"))
+				body, err := io.ReadAll(r.Body)
+				assert.NoError(t, err)
+				assert.Equal(t, "request body", string(body))
+				_, _ = io.WriteString(w, "response from server")
+			}))
+			defer server.Close()
+
+			options := Options{
+				APIURL: server.URL, ConnectionID: "cxn_test",
+				Authorize: func(req *http.Request) error {
+					req.Header.Set("Authorization", "Bearer fixed-token")
+					return nil
+				},
+			}
+			ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+			defer cancel()
+			args := append(slices.Clone(tc.args), "https://api.example.com/v1/events?q=1")
+			var stdout, stderr bytes.Buffer
+			require.NoError(t, options.RunExec(ctx, tc.tool, args, nil, &stdout, &stderr), stderr.String())
+			require.Equal(t, "response from server", stdout.String())
+			require.Equal(t, int32(1), calls.Load())
+			require.Zero(t, proxyCalls.Load())
 		})
 	}
 }

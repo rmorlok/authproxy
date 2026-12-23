@@ -164,6 +164,12 @@ curl http://127.0.0.1:9999/v1/events
 The listener defaults to `127.0.0.1:9999`. Use `--ip` and `--port` to choose a
 different address. The listener applies the configured JWT to its requests to
 AuthProxy, so restrict access to the listening address to the intended callers.
+When bound to loopback, it rejects non-loopback Host headers, foreign Origin
+headers, and cross-site browser requests identified by Fetch Metadata headers.
+If `AUTHPROXY_TOKEN_FILE` is configured, the listener reads it for every request
+so the host can rotate credentials without restarting the command. A missing
+or locally invalid token fails the request with HTTP `503` before forwarding.
+Subsequent requests can resume when the token file is restored.
 Without `--upstream-base`, supply `X-AuthProxy-Upstream-URL` on each request.
 The listener streams uploads and responses, including SSE, until interrupted.
 
@@ -180,8 +186,10 @@ ap-agent proxy --connection cxn_01example0000001 \
 ```
 
 The relay holds the JWT. The child process does not receive the
-`AUTHPROXY_TOKEN` or `AUTHPROXY_TOKEN_FILE` environment variables. A denied proxy
-request returns the server's HTTP error through the relay. Use curl's `--fail`
+`AUTHPROXY_TOKEN` or `AUTHPROXY_TOKEN_FILE` environment variables. One-shot
+mode includes loopback in the child's `NO_PROXY` and `no_proxy` exemptions,
+preserving any existing exemptions so the local request bypasses external proxies.
+A denied proxy request returns the server's HTTP error through the relay. Use curl's `--fail`
 option when you need an HTTP error to produce a nonzero child exit status.
 One-shot mode preserves the child process's stdout, stderr, and exit status.
 Local setup failures use the agent's JSON stderr diagnostic and exit code `2`.
@@ -566,6 +574,8 @@ without colliding with ours.
 
 Hop-by-hop headers (RFC 7230 §6.1) are stripped on both legs of the proxy hop. 
 Response bodies are flushed after each write so SSE streams tick out in real time.
+The listener uses the same loopback request checks and one-shot proxy environment
+handling described in [Agent raw proxy](#agent-raw-proxy).
 
 ### `ap sign-marketplace-login-url`
 

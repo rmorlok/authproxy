@@ -36,7 +36,7 @@ func (o Options) RunExec(
 	}
 	if o.UpstreamBase == nil {
 		o.UpstreamBase, _ = url.Parse(origURL.Scheme + "://" + origURL.Host)
-	}cmd/ap-agent/config.go
+	}
 
 	listenURL, shutdown, err := o.StartListener("127.0.0.1:0")
 	if err != nil {
@@ -67,8 +67,44 @@ func (o Options) RunExec(
 	cmd.Stdout = stdout
 	cmd.Stderr = stderr
 	cmd.Env = o.ChildEnv
+	cmd.Env = withLoopbackNoProxy(tool, cmd.Environ())
 
 	return cmd.Run()
+}
+
+// withLoopbackNoProxy combines existing proxy exemptions in a fresh environment
+// so the child reaches the ephemeral loopback listener directly. Both spellings
+// receive the same list because curl and wget prefer different spellings.
+func withLoopbackNoProxy(tool string, env []string) []string {
+	result := make([]string, 0, len(env)+2)
+	var exemptions []string
+	seen := make(map[string]bool)
+	bypassAll := false
+	for _, entry := range env {
+		key, value, _ := strings.Cut(entry, "=")
+		if !strings.EqualFold(key, "no_proxy") {
+			result = append(result, entry)
+			continue
+		}
+		bypassAll = bypassAll || strings.TrimSpace(value) == "*"
+		for _, exemption := range strings.Split(value, ",") {
+			exemption = strings.TrimSpace(exemption)
+			if exemption != "" && !seen[exemption] {
+				seen[exemption] = true
+				exemptions = append(exemptions, exemption)
+			}
+		}
+	}
+	if !seen["127.0.0.1"] {
+		exemptions = append(exemptions, "127.0.0.1")
+	}
+	value := strings.Join(exemptions, ",")
+	// Curl treats a sole wildcard as an exemption for every host, including
+	// loopback. Adding anything to it would disable that wildcard behavior.
+	if tool == "curl" && bypassAll {
+		value = "*"
+	}
+	return append(result, "no_proxy="+value, "NO_PROXY="+value)
 }
 
 // findURLArg locates the first HTTP(S) URL inside the tool's argv and returns

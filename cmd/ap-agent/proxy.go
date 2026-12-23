@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"net"
+	"net/http"
 	"net/url"
 	"os"
 	"slices"
@@ -65,7 +66,7 @@ stderr and exit status.`,
 			return errors.New("only curl and wget are supported as one-shot proxy commands")
 		}
 
-		serviceURL, signer, err := loadAgentCredentials(getenv)
+		serviceURL, _, err := loadAgentCredentials(getenv)
 		if err != nil {
 			return err
 		}
@@ -73,7 +74,16 @@ stderr and exit status.`,
 			APIURL:       serviceURL,
 			ConnectionID: connectionID,
 			UpstreamBase: base,
-			Authorize:    signer.SignAuthHeader,
+			Authorize: func(req *http.Request) error {
+				// Keep the validated service URL fixed for this listener,
+				// but reload credentials so token file rotations take effect.
+				signer, err := loadAgentSigner(getenv)
+				if err != nil {
+					return err
+				}
+				signer.SignAuthHeader(req)
+				return nil
+			},
 		}
 		if len(args) != 0 {
 			proxy.ChildEnv = proxyChildEnv()

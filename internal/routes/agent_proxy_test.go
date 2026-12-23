@@ -34,7 +34,10 @@ func agentProxyRequest(t *testing.T, apiURL string, upstream *url.URL, connectio
 		APIURL:       apiURL,
 		ConnectionID: connectionID.String(),
 		UpstreamBase: upstream,
-		Authorize:    jwt.NewSigner(token).SignAuthHeader,
+		Authorize: func(req *http.Request) error {
+			jwt.NewSigner(token).SignAuthHeader(req)
+			return nil
+		},
 	}
 	relay := httptest.NewServer(options.Handler())
 	t.Cleanup(relay.Close)

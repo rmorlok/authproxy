@@ -47,37 +47,9 @@ func loadAgentCredentials(getenv func(string) string) (string, jwt.Signer, error
 		return "", nil, errors.New("AUTHPROXY_URL is required")
 	}
 
-	tokenSetting := "AUTHPROXY_TOKEN"
-	var rawToken string
-	if path := getenv("AUTHPROXY_TOKEN_FILE"); path != "" {
-		tokenSetting = "AUTHPROXY_TOKEN_FILE"
-		var err error
-		rawToken, err = readAgentTokenFile(path)
-		if err != nil {
-			return "", nil, err
-		}
-	} else {
-		rawToken = getenv(tokenSetting)
-	}
-
-	if len(rawToken) > maxAgentTokenBytes {
-		return "", nil, errors.New(tokenSetting + " exceeds the 64 KiB token limit")
-	}
-
-	token := strings.TrimSpace(rawToken)
-	if token == "" {
-		if tokenSetting == "AUTHPROXY_TOKEN_FILE" {
-			return "", nil, errors.New("AUTHPROXY_TOKEN_FILE does not contain a token")
-		}
-		return "", nil, errors.New("set AUTHPROXY_TOKEN or AUTHPROXY_TOKEN_FILE")
-	}
-
-	// A bearer token must fit in a single header value. The server validates
-	// the token format, signature, and expiry.
-	for i := 0; i < len(token); i++ {
-		if token[i] < '!' || token[i] > '~' {
-			return "", nil, errors.New(tokenSetting + " contains an invalid bearer token character")
-		}
+	signer, err := loadAgentSigner(getenv)
+	if err != nil {
+		return "", nil, err
 	}
 
 	if err := apiclient.ValidateServiceURL(
@@ -87,7 +59,48 @@ func loadAgentCredentials(getenv func(string) string) (string, jwt.Signer, error
 		return "", nil, errors.New("AUTHPROXY_URL must be a valid HTTP or HTTPS service URL without credentials, query, or fragment")
 	}
 
-	return serviceURL, jwt.NewSigner(token), nil
+	return serviceURL, signer, nil
+}
+
+// loadAgentSigner reads the current host-supplied bearer token. The proxy
+// calls this for each request so a rotated token file takes effect without
+// restarting the listener. A configured file takes precedence over the
+// environment token, including when reading the file fails.
+func loadAgentSigner(getenv func(string) string) (jwt.Signer, error) {
+	tokenSetting := "AUTHPROXY_TOKEN"
+	var rawToken string
+	if path := getenv("AUTHPROXY_TOKEN_FILE"); path != "" {
+		tokenSetting = "AUTHPROXY_TOKEN_FILE"
+		var err error
+		rawToken, err = readAgentTokenFile(path)
+		if err != nil {
+			return nil, err
+		}
+	} else {
+		rawToken = getenv(tokenSetting)
+	}
+
+	if len(rawToken) > maxAgentTokenBytes {
+		return nil, errors.New(tokenSetting + " exceeds the 64 KiB token limit")
+	}
+
+	token := strings.TrimSpace(rawToken)
+	if token == "" {
+		if tokenSetting == "AUTHPROXY_TOKEN_FILE" {
+			return nil, errors.New("AUTHPROXY_TOKEN_FILE does not contain a token")
+		}
+		return nil, errors.New("set AUTHPROXY_TOKEN or AUTHPROXY_TOKEN_FILE")
+	}
+
+	// A bearer token must fit in a single header value. The server validates
+	// the token format, signature, and expiry.
+	for i := 0; i < len(token); i++ {
+		if token[i] < '!' || token[i] > '~' {
+			return nil, errors.New(tokenSetting + " contains an invalid bearer token character")
+		}
+	}
+
+	return jwt.NewSigner(token), nil
 }
 
 // readAgentTokenFile reads at most one byte beyond the token limit so the caller
