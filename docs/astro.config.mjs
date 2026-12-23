@@ -61,6 +61,7 @@ export default defineConfig({
             'sdks',
             'sdks/proxying',
             'sdks/javascript',
+            'sdks/python',
             'development/cli',
             'reference/resources',
             'reference/api',
