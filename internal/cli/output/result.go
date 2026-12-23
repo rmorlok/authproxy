@@ -20,6 +20,7 @@ func NewResultPrinter(name, format, expression string, allowMissing bool) (Proje
 	if wireFormat == "" || wireFormat == "name" {
 		return nil, fmt.Errorf("unsupported output format %q", wireFormat)
 	}
+
 	project, err := NewProjection(name, format, expression, allowMissing)
 	if err != nil {
 		return nil, err
@@ -29,6 +30,7 @@ func NewResultPrinter(name, format, expression string, allowMissing bool) (Proje
 			return writeResult(w, result, wireFormat, name)
 		}, nil
 	}
+
 	return func(w io.Writer, result any) error {
 		// Use the published JSON field names and retain number precision in
 		// structured content and schemas during projection.
@@ -36,16 +38,20 @@ func NewResultPrinter(name, format, expression string, allowMissing bool) (Proje
 		if err != nil {
 			return fmt.Errorf("cannot encode %s result", name)
 		}
+
 		decoder := json.NewDecoder(bytes.NewReader(encoded))
 		decoder.UseNumber()
+
 		var object any
 		if err := decoder.Decode(&object); err != nil {
 			return fmt.Errorf("cannot encode %s result", name)
 		}
+
 		if err := project(w, projectionNumbers(object)); err != nil {
 			// Render errors can quote data from the API response.
 			return fmt.Errorf("cannot render %s projection", name)
 		}
+
 		return nil
 	}, nil
 }

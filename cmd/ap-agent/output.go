@@ -25,5 +25,10 @@ func (o *discoveryOutputOptions) register(cmd *cobra.Command) {
 // prepare validates the flags and compiles any projection before the command
 // loads credentials. The returned printer receives a validated discovery DTO.
 func (o discoveryOutputOptions) prepare() (func(io.Writer, any) error, error) {
-	return clioutput.NewResultPrinter("discovery", o.format, o.expression, o.allowMissing)
+	return clioutput.NewResultPrinter(
+		"discovery", // name
+		o.format,
+		o.expression,
+		o.allowMissing,
+	)
 }
