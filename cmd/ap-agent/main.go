@@ -79,6 +79,7 @@ func runWithInput(ctx context.Context, args []string, getenv func(string) string
 		newConnectionsCommand(getenv),
 		newToolsCommand(getenv),
 		proxyCmd,
+		newSchemaCommand(),
 	)
 
 	command, err := root.ExecuteContextC(ctx)

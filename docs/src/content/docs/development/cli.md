@@ -30,7 +30,7 @@ ap-agent tools describe tol_01example0000001
 ```
 
 Set `AUTHPROXY_URL` to the service base URL. The client appends `/api/v1`. It
-reads `AUTHPROXY_TOKEN_FILE` on every command when set, and otherwise uses
+reads `AUTHPROXY_TOKEN_FILE` on every API command when set, and otherwise uses
 `AUTHPROXY_TOKEN`. Each token source accepts up to 64 KiB. A failure reading the
 configured token file fails the command.
 
@@ -65,6 +65,42 @@ for quoted comparisons.
 Results go to stdout. Failures write a JSON diagnostic to stderr and exit with
 `2` for a local error or `3` for a discovery request or response error. HTTP
 failures include `httpStatus`, including `401` when the JWT has expired.
+
+## Agent command schema
+
+Use `ap-agent schema` to discover the commands and flags supported by the
+installed binary. It writes JSON to stdout without requiring credentials or
+connecting to AuthProxy.
+
+```bash
+ap-agent schema
+ap-agent schema | jq '.commands[] | select(.path == ["tools", "invoke"])'
+```
+
+The manifest contains `schemaVersion` (currently `1`), `name` (`ap-agent`),
+and a `commands` array covering executable AuthProxy commands. Each command
+entry has the following fields.
+
+- `path`, the command words to append after `ap-agent`, with a `summary`
+  and `usage` string.
+- `arguments`, ordered positional argument definitions with `name`,
+  `description`, `required`, `variadic`, and optional `choices`.
+- `flags`, definitions with `name`, optional `shorthand`, `type`,
+  `description`, `defaultValue`, `required`, and optional `implicitValue`.
+  The default and implicit values are CLI argument strings. The default is
+  the registered value when the flag is omitted. Some flags have additional
+  validation when supplied, such as a positive `--expected-revision`.
+  An implicit value is used when a flag is supplied without an explicit value.
+- `flagsBeforeArguments`, whether flags must precede positional arguments,
+  and `requiresCredentials`, whether the command requires API credentials.
+- `output`, which is `projectable` for discovery and invocation, `raw` for
+  proxying, or `json` for the schema command.
+
+Commands without arguments or flags use empty arrays. The manifest omits
+Cobra's help command and help flags. The proxy entry
+describes the optional `curl` or `wget` program and its variadic arguments.
+Place all proxy flags before the program name. AuthProxy still evaluates the
+caller's permissions when a credentialed command runs.
 
 ## Agent invocation
 

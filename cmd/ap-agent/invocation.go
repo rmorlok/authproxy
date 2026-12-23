@@ -30,10 +30,10 @@ func newToolInvokeCommand(getenv func(string) string) *cobra.Command {
 		Args:  cobra.ExactArgs(1),
 	}
 	cmd.Flags().StringVar(&input, "input", "{}", "JSON argument object, @file, or - for stdin")
-	cmd.Flags().Uint64Var(&revision, "expected-revision", 0, "Require this Tool revision before execution")
+	cmd.Flags().Uint64Var(&revision, "expected-revision", 0, "Require a positive Tool revision before execution (omit for the current revision)")
 	cmd.Flags().DurationVar(&timeout, "request-timeout", apiclient.DefaultInvocationTimeout, "Timeout for the invocation request; 0 disables the deadline")
-	cmd.Flags().StringVar(&resultPath, "result-file", "", "Write the complete JSON result to a private file and print a manifest")
-	cmd.Flags().BoolVar(&overwrite, "overwrite", false, "Replace an existing regular result file")
+	cmd.Flags().StringVar(&resultPath, "result-file", "", "Write the complete result to a private file and print a manifest (JSON output without a projection)")
+	cmd.Flags().BoolVar(&overwrite, "overwrite", false, "Replace an existing regular result file (requires --result-file)")
 	output.register(cmd)
 
 	cmd.RunE = func(cmd *cobra.Command, args []string) error {

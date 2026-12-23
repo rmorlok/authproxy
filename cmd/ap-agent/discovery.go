@@ -104,7 +104,7 @@ func newToolSearchCommand(getenv func(string) string) *cobra.Command {
 	search.Flags().StringVar(&detail, "schema", string(api.ToolSchemaDetailCompact), "Schema detail (none, compact, full)")
 	search.Flags().StringVar(&query.LabelSelector, "label-selector", "", "Select Tools by label")
 	search.Flags().StringVar(&query.ToolSetID, "tool-set-id", "", "Select Tools from an installed ToolSet")
-	search.Flags().StringVar(&orderBy, "order-by", "", "Sort by id, created_at, updated_at, or relevance with optional asc or desc")
+	search.Flags().StringVar(&orderBy, "order-by", "", "Sort by id, created_at, updated_at, or relevance with optional asc or desc (relevance requires a query)")
 	search.Flags().BoolVar(&query.IncludeUnavailable, "include-unavailable", false, "Include permitted unavailable Tools")
 	search.Flags().StringVar(&query.Continue, "continue", "", "Continuation from the preceding page")
 	output.register(search)
