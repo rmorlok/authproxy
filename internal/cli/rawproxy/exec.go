@@ -66,6 +66,7 @@ func (o Options) RunExec(
 	cmd.Stdin = stdin
 	cmd.Stdout = stdout
 	cmd.Stderr = stderr
+	cmd.Env = o.ChildEnv
 
 	return cmd.Run()
 }
@@ -95,7 +96,7 @@ func findURLArg(args []string) (int, *url.URL, error) {
 			}
 		}
 	}
-	
+
 	return -1, nil, fmt.Errorf("could not find an http(s) URL in the curl args")
 }
 

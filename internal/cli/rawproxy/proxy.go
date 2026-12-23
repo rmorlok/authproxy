@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 )
 
@@ -44,6 +45,9 @@ type Options struct {
 	Authorize func(*http.Request)
 	// Logger is optional and receives relay status and listener messages.
 	Logger *log.Logger
+	// ChildEnv optionally selects the environment for one-shot curl or wget.
+	// Nil inherits the calling process's environment.
+	ChildEnv []string
 }
 
 // Handler returns a relay for the configured connection. It streams bodies
@@ -51,7 +55,7 @@ type Options struct {
 // incoming request does not provide an upstream URL header, Handler appends
 // its path and query to UpstreamBase.
 func (o Options) Handler() http.HandlerFunc {
-	rawProxyURL := strings.TrimRight(o.APIURL, "/") + "/api/v1/connections/" + o.ConnectionID + "/_proxyRaw"
+	rawProxyURL := strings.TrimRight(o.APIURL, "/") + "/api/v1/connections/" + url.PathEscape(o.ConnectionID) + "/_proxyRaw"
 
 	return func(w http.ResponseWriter, req *http.Request) {
 		upstream := req.Header.Get(rawProxyEnvelopeHeader)
@@ -196,7 +200,11 @@ func ParseUpstreamBase(s string) (*url.URL, error) {
 // canceled. Cancellation closes active connections to interrupt long-lived
 // streams and releases the listening socket.
 func (o Options) RunListener(ctx context.Context, ip string, port int) error {
-	addr := fmt.Sprintf("%s:%d", ip, port)
+	// Signed CLI callers may already supply a bracketed IPv6 literal.
+	if strings.HasPrefix(ip, "[") && strings.HasSuffix(ip, "]") {
+		ip = ip[1 : len(ip)-1]
+	}
+	addr := net.JoinHostPort(ip, strconv.Itoa(port))
 	if o.Logger != nil {
 		o.Logger.Printf("ap proxy listening on %s", addr)
 		o.Logger.Printf("forwarding through %s/api/v1/connections/%s/_proxyRaw", strings.TrimRight(o.APIURL, "/"), o.ConnectionID)

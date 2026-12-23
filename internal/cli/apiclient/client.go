@@ -55,10 +55,9 @@ type Client struct {
 	http      *http.Client
 }
 
-// NewClient validates the base service URL and configures the request deadline.
-// The service name is used in diagnostics. A zero timeout disables the client
-// deadline, leaving any caller context deadline in effect.
-func NewClient(serviceURL, serviceName string, timeout time.Duration, authorize func(*http.Request)) (*Client, error) {
+// ValidateServiceURL checks the base URL shared by JSON and streaming clients.
+// Errors identify the service without exposing the supplied URL.
+func ValidateServiceURL(serviceURL, serviceName string) error {
 	u, err := url.Parse(serviceURL)
 	if err != nil ||
 		u.Host == "" ||
@@ -67,7 +66,17 @@ func NewClient(serviceURL, serviceName string, timeout time.Duration, authorize 
 		u.RawQuery != "" ||
 		u.ForceQuery ||
 		strings.Contains(serviceURL, "#") {
-		return nil, fmt.Errorf("a valid %s service URL without credentials, query or fragment is required", serviceName)
+		return fmt.Errorf("a valid %s service URL without credentials, query or fragment is required", serviceName)
+	}
+	return nil
+}
+
+// NewClient validates the base service URL and configures the request deadline.
+// The service name is used in diagnostics. A zero timeout disables the client
+// deadline, leaving any caller context deadline in effect.
+func NewClient(serviceURL, serviceName string, timeout time.Duration, authorize func(*http.Request)) (*Client, error) {
+	if err := ValidateServiceURL(serviceURL, serviceName); err != nil {
+		return nil, err
 	}
 	if authorize == nil {
 		return nil, ErrAuthorizationRequired

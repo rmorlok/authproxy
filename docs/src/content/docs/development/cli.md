@@ -144,6 +144,48 @@ When `mayHaveExecuted` is `true`, inspect the execution state and any saved
 result before deciding whether to invoke again. The CLI never retries an
 invocation automatically.
 
+## Agent raw proxy
+
+Use `ap-agent proxy` with the same host-supplied JWT configuration to send raw
+HTTP requests through a connection. The actor and any JWT restrictions must
+allow [`connections:proxy`](/security/permission-resources-and-verbs/#tool-permissions)
+on that connection. `ap-agent connections list` reports the effective grant in
+`canProxy`. AuthProxy checks permission on every forwarded request.
+
+Start a streaming listener and use any HTTP client to call it.
+
+```bash
+ap-agent proxy --connection cxn_01example0000001 \
+  --upstream-base https://api.example.com
+
+curl http://127.0.0.1:9999/v1/events
+```
+
+The listener defaults to `127.0.0.1:9999`. Use `--ip` and `--port` to choose a
+different address. The listener applies the configured JWT to its requests to
+AuthProxy, so restrict access to the listening address to the intended callers.
+Without `--upstream-base`, supply `X-AuthProxy-Upstream-URL` on each request.
+The listener streams uploads and responses, including SSE, until interrupted.
+
+One-shot mode starts an ephemeral loopback listener for curl or wget and rewrites
+the first HTTP(S) URL to reach it. Without `--upstream-base`, the original URL
+supplies the upstream scheme and host. Put all `ap-agent` flags before the tool
+name.
+
+```bash
+ap-agent proxy --connection cxn_01example0000001 \
+  curl --fail https://api.example.com/v1/events
+ap-agent proxy --connection cxn_01example0000001 \
+  wget https://api.example.com/files/report.csv -O report.csv
+```
+
+The relay holds the JWT. The child process does not receive the
+`AUTHPROXY_TOKEN` or `AUTHPROXY_TOKEN_FILE` environment variables. A denied proxy
+request returns the server's HTTP error through the relay. Use curl's `--fail`
+option when you need an HTTP error to produce a nonzero child exit status.
+One-shot mode preserves the child process's stdout, stderr, and exit status.
+Local setup failures use the agent's JSON stderr diagnostic and exit code `2`.
+
 ## Configuration
 
 ### The config file

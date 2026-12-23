@@ -90,6 +90,26 @@ func TestRawProxyHandler_MissingUpstreamReturns502(t *testing.T) {
 	assert.Equal(t, http.StatusBadGateway, rr.Code)
 }
 
+// TestRawProxyHandler_EscapesConnectionID verifies the connection identity
+// stays inside the route segment even when it contains URL delimiters.
+func TestRawProxyHandler_EscapesConnectionID(t *testing.T) {
+	const id = "cxn_test?query=1#fragment%"
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		assert.Equal(t, "/api/v1/connections/"+id+"/_proxyRaw", r.URL.Path)
+		assert.Equal(t, "/api/v1/connections/"+url.PathEscape(id)+"/_proxyRaw", r.URL.EscapedPath())
+		assert.Empty(t, r.URL.RawQuery)
+		assert.Equal(t, "Bearer t", r.Header.Get("Authorization"))
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer api.Close()
+	options := Options{APIURL: api.URL, ConnectionID: id, Authorize: stubSigner("t").SignAuthHeader}
+	req := httptest.NewRequest(http.MethodGet, "/x", nil)
+	req.Header.Set("X-AuthProxy-Upstream-URL", "https://example.test/x")
+	w := httptest.NewRecorder()
+	options.Handler()(w, req)
+	require.Equal(t, http.StatusNoContent, w.Code)
+}
+
 // TestRawProxyHandler_StreamsChunkedResponse proves the SSE-shaped path:
 // upstream emits tokens with explicit flushes, each one must reach the
 // client before the next is emitted. If the proxy buffered the full

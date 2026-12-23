@@ -18,13 +18,25 @@ func loadClient(getenv func(string) string) (*apiclient.Client, error) {
 	return loadClientWithTimeout(getenv, apiclient.DefaultRequestTimeout)
 }
 
-// loadClientWithTimeout reads the host-supplied API endpoint and bearer token.
+// loadClientWithTimeout creates a bounded JSON client from the host's API
+// endpoint and bearer token.
+func loadClientWithTimeout(getenv func(string) string, timeout time.Duration) (*apiclient.Client, error) {
+	serviceURL, signer, err := loadAgentCredentials(getenv)
+	if err != nil {
+		return nil, err
+	}
+
+	return apiclient.NewClient(serviceURL, "API", timeout, signer.SignAuthHeader)
+}
+
+// loadAgentCredentials reads the host-supplied API endpoint and bearer token
+// for both bounded JSON requests and the streaming proxy.
 // A configured file takes precedence and is read on each call so the host can
 // rotate it. Errors identify the configuration setting without exposing its value.
-func loadClientWithTimeout(getenv func(string) string, timeout time.Duration) (*apiclient.Client, error) {
+func loadAgentCredentials(getenv func(string) string) (string, jwt.Signer, error) {
 	serviceURL := strings.TrimSpace(getenv("AUTHPROXY_URL"))
 	if serviceURL == "" {
-		return nil, errors.New("AUTHPROXY_URL is required")
+		return "", nil, errors.New("AUTHPROXY_URL is required")
 	}
 
 	tokenSetting := "AUTHPROXY_TOKEN"
@@ -34,43 +46,37 @@ func loadClientWithTimeout(getenv func(string) string, timeout time.Duration) (*
 		var err error
 		rawToken, err = readAgentTokenFile(path)
 		if err != nil {
-			return nil, err
+			return "", nil, err
 		}
 	} else {
 		rawToken = getenv(tokenSetting)
 	}
 
 	if len(rawToken) > maxAgentTokenBytes {
-		return nil, errors.New(tokenSetting + " exceeds the 64 KiB token limit")
+		return "", nil, errors.New(tokenSetting + " exceeds the 64 KiB token limit")
 	}
 
 	token := strings.TrimSpace(rawToken)
 	if token == "" {
 		if tokenSetting == "AUTHPROXY_TOKEN_FILE" {
-			return nil, errors.New("AUTHPROXY_TOKEN_FILE does not contain a token")
+			return "", nil, errors.New("AUTHPROXY_TOKEN_FILE does not contain a token")
 		}
-		return nil, errors.New("set AUTHPROXY_TOKEN or AUTHPROXY_TOKEN_FILE")
+		return "", nil, errors.New("set AUTHPROXY_TOKEN or AUTHPROXY_TOKEN_FILE")
 	}
 
 	// A bearer token must fit in a single header value. The server validates
 	// the token format, signature, and expiry.
 	for i := 0; i < len(token); i++ {
 		if token[i] < '!' || token[i] > '~' {
-			return nil, errors.New(tokenSetting + " contains an invalid bearer token character")
+			return "", nil, errors.New(tokenSetting + " contains an invalid bearer token character")
 		}
 	}
 
-	client, err := apiclient.NewClient(
-		serviceURL,
-		"API", // serviceName
-		timeout,
-		jwt.NewSigner(token).SignAuthHeader,
-	)
-	if err != nil {
-		return nil, errors.New("AUTHPROXY_URL must be a valid HTTP or HTTPS service URL without credentials, query, or fragment")
+	if err := apiclient.ValidateServiceURL(serviceURL, "API"); err != nil {
+		return "", nil, errors.New("AUTHPROXY_URL must be a valid HTTP or HTTPS service URL without credentials, query, or fragment")
 	}
 
-	return client, nil
+	return serviceURL, jwt.NewSigner(token), nil
 }
 
 // readAgentTokenFile reads at most one byte beyond the token limit so the caller
