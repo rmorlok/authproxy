@@ -144,12 +144,17 @@ func resourceGrantsCondition(
 
 	conditions := make([]sq.Sqlizer, 0, len(grants))
 	for _, grant := range grants {
-		condition := sq.And{toolNamespaceScope(namespaceColumn, []string{grant.NamespaceMatcher})}
+		condition := sq.And{
+			toolNamespaceScope(namespaceColumn, []string{grant.NamespaceMatcher}),
+		}
 		if len(grant.ResourceIds) > 0 {
-			condition = append(condition, sq.Eq{resourceIdColumn: grant.ResourceIds})
+			condition = append(condition, sq.Eq{
+				resourceIdColumn: grant.ResourceIds,
+			})
 		}
 		conditions = append(conditions, condition)
 	}
+
 	return balancedOr(conditions)
 }
 
@@ -162,7 +167,10 @@ func balancedOr(conditions []sq.Sqlizer) sq.Sqlizer {
 		return sq.Or(conditions)
 	}
 	middle := len(conditions) / 2
-	return sq.Or{balancedOr(conditions[:middle]), balancedOr(conditions[middle:])}
+	return sq.Or{
+		balancedOr(conditions[:middle]),
+		balancedOr(conditions[middle:]),
+	}
 }
 
 // publishResourceChangesTx marks the claim's rows published inside tx and
