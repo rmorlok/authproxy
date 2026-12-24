@@ -1,0 +1,23 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "authproxy-tools"
+version = "0.1.0"
+description = "Discover and invoke permitted AuthProxy Tools from Python."
+readme = "README.md"
+requires-python = ">=3.11"
+license = "MIT"
+license-files = ["LICENSE.md"]
+dependencies = ["httpx>=0.28,<1"]
+
+[project.urls]
+Repository = "https://github.com/rmorlok/authproxy"
+Documentation = "https://docs.authproxy.net/sdks/python/"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+authproxy_tools = ["py.typed"]
