@@ -320,7 +320,7 @@ with no matching grants returns an empty `items` array. Responses use
 | `query` | Optional case-insensitive words matched against Tool names, descriptions, keywords, and labels. Up to 512 bytes and 16 distinct words. |
 | `labelSelector` | Optional [label selector](/concepts/labels-and-annotations/#label-selectors) on Tool labels. Use `apxy/cxn/-/id=<connection-id>` to select a connection's Tools. |
 | `toolSetId` | Optional installed ToolSet ID. |
-| `schema` | Descriptor schema detail. One of `none` (default), `compact`, or `full`. |
+| `schema` | Descriptor schema detail. One of `none` (default), `compact`, or `full`. Full descriptors also include bounded usage guidance and examples when provided. |
 | `includeUnavailable` | Include permitted unavailable Tools when `true`. Defaults to `false`. |
 | `orderBy` | `id`, `created_at`, `updated_at`, or `relevance`, optionally followed by `asc` or `desc` (for example, `created_at desc`). Defaults to `id asc` without search words and `relevance desc` with search words. Relevance requires a nonblank query. |
 | `limit` | Page size from 1 to 100. Defaults to 5. |
@@ -353,8 +353,9 @@ may depend on annotation values retain their original content. Use `schema=none`
 to omit both schemas. The `schema` response field reports the detail returned.
 An unsupported value returns `400 Bad Request`.
 
-Full descriptions can also return `usage` and `examples`. Define them in the
-Tool's annotations, or in an explicit ToolSet's Tool template annotations.
+Full descriptors from search and describe can also return `usage` and
+`examples`. Define them in the Tool's annotations, or in an explicit ToolSet's
+Tool template annotations.
 
 ```yaml
 metadata:
@@ -365,7 +366,7 @@ metadata:
 
 Usage accepts up to 2 KiB of UTF-8 text. Examples accept up to 8 KiB of UTF-8
 JSON and must be an array of argument objects. An invalid or oversized value is
-omitted independently. Request a full description to load these fields.
+omitted independently. Request `schema=full` to load these fields.
 
 An authorized Tool with known unavailability still returns `200 OK`, with
 `readiness.state` set to `unavailable` and a reason. For example, its connection

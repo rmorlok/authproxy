@@ -153,19 +153,40 @@ func TestAgentDescribeTool(t *testing.T) {
 		}
 	})
 
-	t.Run("keeps authored guidance out of search with full schemas", func(t *testing.T) {
-		// Full search still includes executable schemas, while authored usage
-		// and argument examples are available through full describe.
-		page, w := readAgentToolSearch(t, s, url.Values{"schema": {"full"}}, token)
-		require.Len(t, page.Items, 1)
-		got := page.Items[0]
-		require.Equal(t, toolID, got.ToolID)
-		require.Equal(t, schemaapi.ToolSchemaDetailFull, got.Schema)
-		require.JSONEq(t, inputSchema, string(got.InputSchema))
-		require.Empty(t, got.Usage)
-		require.Empty(t, got.Examples)
-		require.NotContains(t, w.Body.String(), usage)
-		require.NotContains(t, w.Body.String(), examples)
+	t.Run("includes authored guidance in search with full schemas", func(t *testing.T) {
+		for _, detail := range []schemaapi.ToolSchemaDetail{
+			schemaapi.ToolSchemaDetailFull, schemaapi.ToolSchemaDetailCompact, schemaapi.ToolSchemaDetailNone,
+		} {
+			t.Run(string(detail), func(t *testing.T) {
+				// Full search returns the same schemas and guidance as describe,
+				// while compact and none omit optional display annotations.
+				page, w := readAgentToolSearch(t, s, url.Values{"schema": {string(detail)}}, token)
+				require.Len(t, page.Items, 1)
+				got := page.Items[0]
+				require.Equal(t, toolID, got.ToolID)
+				require.Equal(t, detail, got.Schema)
+				if detail == schemaapi.ToolSchemaDetailFull {
+					require.JSONEq(t, inputSchema, string(got.InputSchema))
+					require.Equal(t, usage, got.Usage)
+					require.JSONEq(t, examples, string(got.Examples))
+					require.Contains(t, string(got.Examples), "9007199254740993")
+				} else {
+					require.Empty(t, got.Usage)
+					require.Empty(t, got.Examples)
+					require.NotContains(t, w.Body.String(), usage)
+					require.NotContains(t, w.Body.String(), examples)
+				}
+
+				// Search uses the authorized Tool capture and omits private fields.
+				for _, private := range []string{
+					lookup, read, `"javascript"`, `"verbs"`, `"annotations"`, calendar.ConnectorId.String(),
+					"private executable source", "private management annotation", calendar.Namespace,
+					"private connection guidance", "private connection example", "private similarly named annotation",
+				} {
+					require.NotContains(t, w.Body.String(), private)
+				}
+			})
+		}
 	})
 
 	t.Run("rejects malformed schema details and a connection ID", func(t *testing.T) {
@@ -201,6 +222,11 @@ func TestAgentDescribeTool(t *testing.T) {
 				require.NotContains(t, denied.Body.String(), usage)
 				require.NotContains(t, denied.Body.String(), examples)
 			}
+			// Full search must also omit the Tool and its display annotations.
+			page, w := readAgentToolSearch(t, s, url.Values{"schema": {"full"}}, deniedToken)
+			require.Empty(t, page.Items)
+			require.NotContains(t, w.Body.String(), usage)
+			require.NotContains(t, w.Body.String(), examples)
 		}
 	})
 
@@ -247,6 +273,14 @@ func TestAgentDescribeTool(t *testing.T) {
 				} else {
 					require.JSONEq(t, test.wantExamples, string(got.Examples))
 				}
+
+				// Search projects the same bounded guidance and still returns the
+				// Tool if one or both optional display annotations are invalid.
+				page, w := readAgentToolSearch(t, s, url.Values{"schema": {"full"}}, token)
+				require.Len(t, page.Items, 1)
+				require.Equal(t, got, page.Items[0])
+				require.NotContains(t, w.Body.String(), "private connection guidance")
+				require.NotContains(t, w.Body.String(), "private connection example")
 			})
 		}
 	})

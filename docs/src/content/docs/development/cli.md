@@ -36,9 +36,10 @@ configured token file fails the command.
 
 List and search return one page. When a page has `metadata.continue`, use
 `--continue` with the same filters and limit. Search defaults to compact schemas.
-Describe defaults to full schemas and can include Tool-authored usage and
-argument examples. Both accept `--schema none|compact|full`. To search a single
-connection, use `--label-selector 'apxy/cxn/-/id=cxn_01example0000001'`.
+Describe defaults to full schemas. Both accept `--schema none|compact|full`,
+with Tool-authored usage and argument examples available in full descriptors.
+To search a single connection, use
+`--label-selector 'apxy/cxn/-/id=cxn_01example0000001'`.
 
 ### Agent discovery output
 

@@ -49,25 +49,7 @@ func (s *service) DescribeTool(
 	if err != nil {
 		return nil, err
 	}
-	descriptor, err := s.projectToolDescriptor(ctx, authorized, detail)
-	if err != nil || detail != api.ToolSchemaDetailFull {
-		return descriptor, err
-	}
-
-	// Optional display annotations must never prevent discovery of the Tool.
-	// Read only the fields captured with the authorized revision, and leave them
-	// out of the shared projection so search pages stay focused on finding Tools.
-	snapshot := authorized.snapshot
-	if usage := snapshot.ToolUsage; len(usage) <= toolschema.MaxUsageAnnotationBytes && utf8.ValidString(usage) {
-		descriptor.Usage = strings.TrimSpace(usage)
-	}
-	if text := snapshot.ToolExamples; len(text) != 0 && len(text) <= toolschema.MaxExamplesAnnotationBytes && utf8.ValidString(text) {
-		examples := common.RawJSON(text)
-		if api.ValidateToolDescriptorExamples(examples) == nil {
-			descriptor.Examples = examples
-		}
-	}
-	return descriptor, nil
+	return s.projectToolDescriptor(ctx, authorized, detail)
 }
 
 // projectToolDescriptor constructs usage metadata and evaluates readiness from
@@ -117,6 +99,19 @@ func (s *service) projectToolDescriptor(
 	case api.ToolSchemaDetailFull:
 		descriptor.InputSchema = slices.Clone(definition.InputSchema)
 		descriptor.OutputSchema = slices.Clone(definition.OutputSchema)
+
+		// Full descriptors include bounded display annotations from the same
+		// authorized capture. An invalid optional field cannot hide the Tool or
+		// prevent its other field from being returned.
+		if usage := snapshot.ToolUsage; len(usage) <= toolschema.MaxUsageAnnotationBytes && utf8.ValidString(usage) {
+			descriptor.Usage = strings.TrimSpace(usage)
+		}
+		if text := snapshot.ToolExamples; len(text) != 0 && len(text) <= toolschema.MaxExamplesAnnotationBytes && utf8.ValidString(text) {
+			examples := common.RawJSON(text)
+			if api.ValidateToolDescriptorExamples(examples) == nil {
+				descriptor.Examples = examples
+			}
+		}
 	case api.ToolSchemaDetailCompact:
 		descriptor.InputSchema, err = toolschema.CompactSchema(definition.InputSchema)
 		if err != nil {

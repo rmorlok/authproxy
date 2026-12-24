@@ -334,25 +334,39 @@ func TestSearchToolDescriptorBatchSchemaDetails(t *testing.T) {
 	entry := newToolSearchEntry(f, 1, "calendar", database.ConnectionStateConfigured)
 	entry.definition.InputSchema = common.RawJSON(toolDescriptorInputSchemaForTest)
 	entry.definition.OutputSchema = common.RawJSON(`false`)
-	for _, detail := range []api.ToolSchemaDetail{api.ToolSchemaDetailFull, api.ToolSchemaDetailCompact} {
+	entry.snapshot.ToolUsage = "\nChoose a calendar.\t"
+	entry.snapshot.ToolExamples = `[{"limit":9007199254740993}]`
+	for _, detail := range []api.ToolSchemaDetail{api.ToolSchemaDetailFull, api.ToolSchemaDetailCompact, api.ToolSchemaDetailNone} {
 		f.db.EXPECT().ListToolCandidates(ctx, toolScanQueryForTest("", verb)).Return(database.ToolCandidatePage{Items: []database.ToolCandidate{entry.candidate}}, nil)
 		expectToolSearchCapture(t, f, &entry, true)
 
 		// The search schema mode controls the same authorized projection as
-		// describe. Both modes retain constraints and the boolean output.
+		// describe. Full and compact retain constraints and the boolean output,
+		// while only full includes the bounded guidance from the same capture.
 		got, err := f.service.searchToolDescriptorBatch(ctx, auth, api.ToolSearchQuery{Schema: detail}, nil)
 		require.NoError(t, err)
 		require.Len(t, got.items, 1)
 		descriptor := got.items[0].descriptor
 		require.NoError(t, descriptor.Validate(nil))
 		require.Equal(t, entry.snapshot.Revision.Revision, descriptor.Revision)
-		require.Equal(t, entry.definition.OutputSchema, descriptor.OutputSchema)
 		require.Equal(t, detail, descriptor.Schema)
-		if detail == api.ToolSchemaDetailFull {
+		switch detail {
+		case api.ToolSchemaDetailFull:
 			require.Equal(t, entry.definition.InputSchema, descriptor.InputSchema)
-		} else {
+			require.Equal(t, entry.definition.OutputSchema, descriptor.OutputSchema)
+			require.Equal(t, "Choose a calendar.", descriptor.Usage)
+			require.Equal(t, entry.snapshot.ToolExamples, string(descriptor.Examples))
+		case api.ToolSchemaDetailCompact:
 			require.JSONEq(t, compactToolDescriptorInputSchemaForTest, string(descriptor.InputSchema))
 			require.Contains(t, string(descriptor.InputSchema), "9007199254740993")
+			require.Equal(t, entry.definition.OutputSchema, descriptor.OutputSchema)
+			require.Empty(t, descriptor.Usage)
+			require.Empty(t, descriptor.Examples)
+		case api.ToolSchemaDetailNone:
+			require.Empty(t, descriptor.InputSchema)
+			require.Empty(t, descriptor.OutputSchema)
+			require.Empty(t, descriptor.Usage)
+			require.Empty(t, descriptor.Examples)
 		}
 	}
 }

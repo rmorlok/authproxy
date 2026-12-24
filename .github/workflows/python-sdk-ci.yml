@@ -45,3 +45,11 @@ jobs:
 
       - name: Test installed SDK
         run: python -m unittest discover -s tests -v
+
+      - name: Install LangGraph integration extra
+        run: |
+          wheel=(dist/*.whl)
+          python -m pip install "${wheel[0]}[langchain]"
+
+      - name: Test installed SDK with LangGraph integration
+        run: python -m unittest discover -s tests -v
