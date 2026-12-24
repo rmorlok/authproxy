@@ -534,7 +534,7 @@ type DB interface {
 	 */
 
 	// ListResourceEvents returns published changes from the event stream in
-	// increasing sequence order, within q's window.
+	// increasing sequence order, within q's window and limited to q's grants.
 	ListResourceEvents(ctx context.Context, q ResourceEventQuery) ([]ResourceEvent, error)
 
 	// GetResourceEventBounds reports the stream's newest assigned sequence and

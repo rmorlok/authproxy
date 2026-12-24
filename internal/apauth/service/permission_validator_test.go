@@ -430,6 +430,46 @@ func TestGetEffectiveNamespaceMatchers(t *testing.T) {
 	}
 }
 
+func TestGetEffectiveResourceGrants(t *testing.T) {
+	validatorFor := func(ra *core.RequestAuth) *ResourcePermissionValidator {
+		return &ResourcePermissionValidator{
+			ra:  ra,
+			pvb: &PermissionValidatorBuilder{resource: "connections", verbs: []string{"list"}},
+		}
+	}
+	permission := func(ns string, ids ...string) aschema.Permission {
+		return aschema.Permission{Namespace: ns, Resources: []string{"connections"}, ResourceIds: ids, Verbs: []string{"list"}}
+	}
+
+	// The route's resource and verb select the grants, which keep their ids and
+	// are narrowed by the request's restrictions.
+	validator := validatorFor(core.NewAuthenticatedRequestAuthWithPermissions(
+		&core.Actor{Namespace: "root", Permissions: []aschema.Permission{
+			permission("root.prod.**"),
+			{Namespace: "root.**", Resources: []string{"connectors"}, Verbs: []string{"list"}},
+		}},
+		[]aschema.Permission{permission("root.**", "cxn_1")},
+	))
+	require.Equal(t,
+		[]core.ResourceGrant{{NamespaceMatcher: "root.prod.**", ResourceIds: []string{"cxn_1"}}},
+		validator.GetEffectiveResourceGrants(nil))
+
+	// The caller's namespace filter narrows them further, and a filter outside
+	// the grants leaves nothing.
+	require.Equal(t,
+		[]core.ResourceGrant{{NamespaceMatcher: "root.prod.east", ResourceIds: []string{"cxn_1"}}},
+		validator.GetEffectiveResourceGrants(strPtr("root.prod.east")))
+	require.Empty(t, validator.GetEffectiveResourceGrants(strPtr("root.staging")))
+
+	// Computing grants doesn't count as validating the response.
+	require.False(t, validator.hasBeenValidated)
+
+	// Unauthenticated requests have no grants, with or without a filter.
+	unauthenticated := validatorFor(core.NewUnauthenticatedRequestAuth())
+	require.Empty(t, unauthenticated.GetEffectiveResourceGrants(nil))
+	require.Empty(t, unauthenticated.GetEffectiveResourceGrants(strPtr("root.**")))
+}
+
 func strPtr(s string) *string {
 	return &s
 }

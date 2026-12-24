@@ -10,6 +10,7 @@ import (
 	"time"
 
 	sq "github.com/Masterminds/squirrel"
+	apauthcore "github.com/rmorlok/authproxy/internal/apauth/core"
 )
 
 // ResourceEventsTable is the retained, sequenced stream of published resource
@@ -119,6 +120,57 @@ type ResourceEventQuery struct {
 	// Limit is the most events returned, between 1 and
 	// MaxResourceEventListLimit.
 	Limit int
+
+	// Grants limits the events to resources at least one grant covers, by the
+	// namespace and resource id recorded on the event. Empty matches nothing,
+	// so a missing permission scope never exposes the stream.
+	Grants []apauthcore.ResourceGrant
+}
+
+// resourceGrantsCondition matches rows that at least one grant covers. The
+// columns must be trusted constants because they are interpolated into SQL.
+// With no grants it matches nothing. A row with an empty id, such as a
+// namespace's event, only matches grants that aren't limited to ids.
+//
+// Namespaces are compared as literal prefixes rather than with LIKE, whose
+// wildcards and case rules would let a grant on root.team_a reach root.teamXa.
+func resourceGrantsCondition(
+	namespaceColumn, resourceIdColumn string,
+	grants []apauthcore.ResourceGrant,
+) sq.Sqlizer {
+	if len(grants) == 0 {
+		return sq.Expr("1 = 0")
+	}
+
+	conditions := make([]sq.Sqlizer, 0, len(grants))
+	for _, grant := range grants {
+		condition := sq.And{
+			toolNamespaceScope(namespaceColumn, []string{grant.NamespaceMatcher}),
+		}
+		if len(grant.ResourceIds) > 0 {
+			condition = append(condition, sq.Eq{
+				resourceIdColumn: grant.ResourceIds,
+			})
+		}
+		conditions = append(conditions, condition)
+	}
+
+	return balancedOr(conditions)
+}
+
+// balancedOr combines conditions with OR as a balanced tree. SQLite parses a
+// flat "a OR b OR c" into a tree one level deeper per condition and rejects
+// expressions deeper than 1000, while a balanced tree grows only with the
+// logarithm of the number of conditions.
+func balancedOr(conditions []sq.Sqlizer) sq.Sqlizer {
+	if len(conditions) <= 2 {
+		return sq.Or(conditions)
+	}
+	middle := len(conditions) / 2
+	return sq.Or{
+		balancedOr(conditions[:middle]),
+		balancedOr(conditions[middle:]),
+	}
 }
 
 // publishResourceChangesTx marks the claim's rows published inside tx and
@@ -217,7 +269,8 @@ func (s *service) publishResourceChangesTx(
 }
 
 // ListResourceEvents returns events after q.After, up to q.Through when set,
-// in increasing sequence order and at most q.Limit of them. Sequences become
+// that q.Grants covers, in increasing sequence order and at most q.Limit of
+// them. Sequences become
 // visible in order, so a caller that resumes after the last sequence returned
 // never skips an event.
 func (s *service) ListResourceEvents(
@@ -235,6 +288,7 @@ func (s *service) ListResourceEvents(
 		Select(new(ResourceEvent).cols()...).
 		From(ResourceEventsTable).
 		Where(sq.Gt{"sequence": q.After}).
+		Where(resourceGrantsCondition("namespace", "resource_id", q.Grants)).
 		OrderBy("sequence").
 		Limit(uint64(q.Limit))
 	if q.Through > 0 {
