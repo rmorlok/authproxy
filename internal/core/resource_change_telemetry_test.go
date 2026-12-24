@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/hibiken/asynq"
 	"github.com/stretchr/testify/require"
@@ -223,6 +224,19 @@ func TestChangeRelayBacklogGauges(t *testing.T) {
 	age := fx.metric(t, metricResourceChangesOldestPendingAge)
 	require.NotNil(t, age)
 	require.GreaterOrEqual(t, age.Data.(metricdata.Gauge[float64]).DataPoints[0].Value, 0.0)
+
+	// Nothing is published yet, so the event stream head is still 0.
+	head := fx.metric(t, metricResourceEventsHead)
+	require.NotNil(t, head)
+	require.Equal(t, int64(0), head.Data.(metricdata.Gauge[int64]).DataPoints[0].Value)
+
+	// Publishing the two changes advances the head to 2.
+	claim, err := db.ClaimResourceChanges(context.Background(), 10, time.Minute)
+	require.NoError(t, err)
+	_, err = db.MarkResourceChangesPublished(context.Background(), claim)
+	require.NoError(t, err)
+	head = fx.metric(t, metricResourceEventsHead)
+	require.Equal(t, int64(2), head.Data.(metricdata.Gauge[int64]).DataPoints[0].Value)
 
 	// After the relay stops, this process stops reporting them.
 	stop()

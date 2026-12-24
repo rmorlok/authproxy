@@ -20,8 +20,8 @@ func TestMigrationStatusAndDirectionsSQLite(t *testing.T) {
 	}}
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 
-	// The bundled migrations include the OAuth2 token cleanup.
-	const latestVersion = uint(32)
+	// The bundled migrations include the resource event stream.
+	const latestVersion = uint(33)
 	missing := MigrationStatus(ctx, cfg)
 	require.Equal(t, migration.StateMissing, missing.State)
 	require.Equal(t, latestVersion, missing.AvailableVersion)

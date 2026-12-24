@@ -1177,6 +1177,21 @@ func (mr *MockDBMockRecorder) GetRecentProbeOutcomes(ctx, connectionId, probeId,
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetRecentProbeOutcomes", reflect.TypeOf((*MockDB)(nil).GetRecentProbeOutcomes), ctx, connectionId, probeId, limit)
 }
 
+// GetResourceEventBounds mocks base method.
+func (m *MockDB) GetResourceEventBounds(ctx context.Context) (*database.ResourceEventBounds, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "GetResourceEventBounds", ctx)
+	ret0, _ := ret[0].(*database.ResourceEventBounds)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// GetResourceEventBounds indicates an expected call of GetResourceEventBounds.
+func (mr *MockDBMockRecorder) GetResourceEventBounds(ctx interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetResourceEventBounds", reflect.TypeOf((*MockDB)(nil).GetResourceEventBounds), ctx)
+}
+
 // GetTaskCheckpoint mocks base method.
 func (m *MockDB) GetTaskCheckpoint(ctx context.Context, key database.TaskCheckpointKey) (*database.TaskCheckpoint, error) {
 	m.ctrl.T.Helper()
@@ -1650,6 +1665,21 @@ func (mr *MockDBMockRecorder) ListRateLimitsFromCursor(ctx, cursor interface{}) 
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListRateLimitsFromCursor", reflect.TypeOf((*MockDB)(nil).ListRateLimitsFromCursor), ctx, cursor)
 }
 
+// ListResourceEvents mocks base method.
+func (m *MockDB) ListResourceEvents(ctx context.Context, q database.ResourceEventQuery) ([]database.ResourceEvent, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "ListResourceEvents", ctx, q)
+	ret0, _ := ret[0].([]database.ResourceEvent)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// ListResourceEvents indicates an expected call of ListResourceEvents.
+func (mr *MockDBMockRecorder) ListResourceEvents(ctx, q interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListResourceEvents", reflect.TypeOf((*MockDB)(nil).ListResourceEvents), ctx, q)
+}
+
 // ListToolCandidates mocks base method.
 func (m *MockDB) ListToolCandidates(ctx context.Context, query database.ToolCandidateQuery) (database.ToolCandidatePage, error) {
 	m.ctrl.T.Helper()
@@ -1926,6 +1956,21 @@ func (m *MockDB) PurgePublishedResourceChanges(ctx context.Context, before time.
 func (mr *MockDBMockRecorder) PurgePublishedResourceChanges(ctx, before interface{}) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "PurgePublishedResourceChanges", reflect.TypeOf((*MockDB)(nil).PurgePublishedResourceChanges), ctx, before)
+}
+
+// PurgeResourceEvents mocks base method.
+func (m *MockDB) PurgeResourceEvents(ctx context.Context, before time.Time) (int64, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "PurgeResourceEvents", ctx, before)
+	ret0, _ := ret[0].(int64)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// PurgeResourceEvents indicates an expected call of PurgeResourceEvents.
+func (mr *MockDBMockRecorder) PurgeResourceEvents(ctx, before interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "PurgeResourceEvents", reflect.TypeOf((*MockDB)(nil).PurgeResourceEvents), ctx, before)
 }
 
 // PurgeSoftDeletedRecords mocks base method.

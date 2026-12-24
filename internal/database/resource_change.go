@@ -706,25 +706,26 @@ func (s *service) ClaimResourceChanges(
 // relay, so a count below len(claim.Changes) means part of the claim was lost.
 // Marking after the lease lapsed is still allowed when nobody reclaimed the
 // rows, because the dispatch they record has already happened.
+//
+// In the same transaction, each row it marks is copied into the resource
+// event stream with the next sequence, so a published row always has exactly
+// one event. See publishResourceChangesTx.
 func (s *service) MarkResourceChangesPublished(ctx context.Context, claim *ResourceChangeClaim) (int64, error) {
 	if claim == nil || len(claim.Changes) == 0 {
 		return 0, nil
 	}
-	ids := make([]int64, 0, len(claim.Changes))
-	for _, change := range claim.Changes {
-		ids = append(ids, change.Id)
-	}
 
-	result, err := s.sq.
-		Update(ResourceChangesTable).
-		Set("published_at", apctx.GetNowUtcMicrosecond(ctx)).
-		Where(sq.Eq{"id": ids, "claim_token": claim.Token, "published_at": nil}).
-		RunWith(s.db).
-		ExecContext(ctx)
+	publishedAt := apctx.GetNowUtcMicrosecond(ctx)
+	var marked int64
+	err := s.transaction(ctx, func(tx *sql.Tx) error {
+		var err error
+		marked, err = s.publishResourceChangesTx(ctx, tx, claim, publishedAt)
+		return err
+	})
 	if err != nil {
-		return 0, fmt.Errorf("failed to mark resource changes published: %w", err)
+		return 0, err
 	}
-	return result.RowsAffected()
+	return marked, nil
 }
 
 // PurgePublishedResourceChanges hard-deletes changes published before before

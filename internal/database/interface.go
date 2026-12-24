@@ -530,6 +530,22 @@ type DB interface {
 	CountPendingResourceChanges(ctx context.Context) (*ResourceChangeBacklog, error)
 
 	/*
+	 *  Resource events
+	 */
+
+	// ListResourceEvents returns published changes from the event stream in
+	// increasing sequence order, within q's window.
+	ListResourceEvents(ctx context.Context, q ResourceEventQuery) ([]ResourceEvent, error)
+
+	// GetResourceEventBounds reports the stream's newest assigned sequence and
+	// its oldest retained one.
+	GetResourceEventBounds(ctx context.Context) (*ResourceEventBounds, error)
+
+	// PurgeResourceEvents hard-deletes the stream's prefix up to the newest
+	// event published before before, and returns how many it removed.
+	PurgeResourceEvents(ctx context.Context, before time.Time) (int64, error)
+
+	/*
 	 *  Nonces
 	 */
 

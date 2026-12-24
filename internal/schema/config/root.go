@@ -26,8 +26,11 @@ type Root struct {
 	Connections     *Connections    `json:"connections,omitempty" yaml:"connections,omitempty"`
 	Tasks           *Tasks          `json:"tasks,omitempty" yaml:"tasks,omitempty"`
 	Tools           *Tools          `json:"tools,omitempty" yaml:"tools,omitempty"`
-	Telemetry       *Telemetry      `json:"telemetry,omitempty" yaml:"telemetry,omitempty"`
-	DevSettings     *DevSettings    `json:"devSettings,omitempty" yaml:"devSettings,omitempty"`
+	// ResourceEvents configures the resource event stream read by host
+	// applications.
+	ResourceEvents *ResourceEvents `json:"resourceEvents,omitempty" yaml:"resourceEvents,omitempty"`
+	Telemetry      *Telemetry      `json:"telemetry,omitempty" yaml:"telemetry,omitempty"`
+	DevSettings    *DevSettings    `json:"devSettings,omitempty" yaml:"devSettings,omitempty"`
 }
 
 func (r *Root) GetRootLogger() *slog.Logger {
@@ -58,6 +61,10 @@ func (r *Root) Validate() error {
 	}
 
 	if err := r.Tools.Validate(vc.PushField("tools")); err != nil {
+		result = multierror.Append(result, err)
+	}
+
+	if err := r.ResourceEvents.Validate(vc.PushField("resourceEvents")); err != nil {
 		result = multierror.Append(result, err)
 	}
 

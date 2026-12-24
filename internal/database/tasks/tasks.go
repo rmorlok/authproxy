@@ -41,6 +41,7 @@ func (th *taskHandler) RegisterTasks(mux *asynq.ServeMux) {
 	mux.HandleFunc(taskTypeReconcileCarryForwardLabels, th.reconcileCarryForwardLabels)
 	mux.HandleFunc(taskTypeCleanupExpiredTaskCheckpoints, th.cleanupExpiredTaskCheckpoints)
 	mux.HandleFunc(taskTypePurgePublishedResourceChanges, th.purgePublishedResourceChanges)
+	mux.HandleFunc(taskTypePurgeResourceEvents, th.purgeResourceEvents)
 }
 
 // GetCronTasks returns the cron task configurations for database maintenance.
@@ -78,6 +79,10 @@ func (th *taskHandler) GetCronTasks() []*asynq.PeriodicTaskConfig {
 		{
 			Cronspec: "@daily",
 			Task:     newPurgePublishedResourceChangesTask(),
+		},
+		{
+			Cronspec: "@daily",
+			Task:     newPurgeResourceEventsTask(),
 		},
 	}
 }
