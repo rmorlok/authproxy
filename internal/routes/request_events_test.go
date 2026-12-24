@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"testing"
 	"time"
 
@@ -279,6 +280,76 @@ func TestRequestEventsRoutes(t *testing.T) {
 			err = json.Unmarshal(w.Body.Bytes(), &resp)
 			require.NoError(t, err)
 			require.Len(t, resp.Items, 1)
+		})
+
+		t.Run("cursor follows JWT permissions", func(t *testing.T) {
+			// Put two private events after the allowed one. Filtering only the returned
+			// items would still reveal the existence of a third page.
+			store, retriever, _ := app_metrics.MustNewBlankRequestEventsStore(t)
+			tu.MockRetriever.EXPECT().NewListRequestsBuilder().DoAndReturn(retriever.NewListRequestsBuilder).Times(2)
+			tu.MockRetriever.EXPECT().ListRequestsFromCursor(gomock.Any(), gomock.Any()).
+				DoAndReturn(retriever.ListRequestsFromCursor).Times(2)
+			now := time.Date(2026, 5, 25, 12, 0, 0, 0, time.UTC)
+			events := []*app_metrics.LogRecord{
+				{RequestId: apid.New(apid.PrefixRequestEvents), Namespace: "root.allowed", Type: httpf.RequestTypeProxy, Timestamp: now},
+				{RequestId: apid.New(apid.PrefixRequestEvents), Namespace: "root.private", Type: httpf.RequestTypeProxy, Timestamp: now.Add(-time.Minute)},
+				{RequestId: apid.New(apid.PrefixRequestEvents), Namespace: "root.private", Type: httpf.RequestTypeProxy, Timestamp: now.Add(-2 * time.Minute)},
+			}
+			require.NoError(t, store.StoreRecords(t.Context(), events))
+
+			// Fetch each successful page with a newly issued JWT for the same actor.
+			const path = "/metrics/request-events?"
+			broad := aschema.PermissionsSingle("root.**", "request-events", "list")
+			narrow := aschema.PermissionsSingle("root.allowed", "request-events", "list")
+			list := func(query string, scope []aschema.Permission) sapi.ListRequestEventsResponseJson {
+				t.Helper()
+				w := getListWithScope(t, tu.Gin, tu.AuthUtil, path+query, scope)
+				require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+				var page sapi.ListRequestEventsResponseJson
+				require.NoError(t, json.Unmarshal(w.Body.Bytes(), &page))
+				return page
+			}
+
+			// A new token with the same restrictions can continue the original query.
+			first := list("limit=1", broad)
+			require.Len(t, first.Items, 1)
+			require.Equal(t, events[0].RequestId.String(), first.Items[0].Metadata.ID)
+			require.NotEmpty(t, first.Metadata.Continue)
+			next := "cursor=" + url.QueryEscape(first.Metadata.Continue)
+			second := list(next, broad)
+			require.Len(t, second.Items, 1)
+			require.Equal(t, events[1].RequestId.String(), second.Items[0].Metadata.ID)
+			require.NotEmpty(t, second.Metadata.Continue)
+
+			// A fresh query must intersect the requested namespace with the narrower JWT.
+			fresh := list("limit=1&namespace=root.**", narrow)
+			require.Len(t, fresh.Items, 1)
+			require.Equal(t, events[0].RequestId.String(), fresh.Items[0].Metadata.ID)
+			require.Empty(t, fresh.Metadata.Continue)
+
+			// A disjoint namespace returns an empty page without building another query.
+			disjoint := list("limit=1&namespace=root.private", narrow)
+			require.Empty(t, disjoint.Items)
+			require.Empty(t, disjoint.Metadata.Continue)
+			require.Nil(t, disjoint.Metadata.Total)
+
+			// A two-letter child has the same suffix length as ".**". Its exact
+			// grant must never select the two events in the parent namespace.
+			child := aschema.PermissionsSingle("root.private.ab", "request-events", "list")
+			parent := list("limit=1&namespace=root.private", child)
+			require.Empty(t, parent.Items)
+			require.Empty(t, parent.Metadata.Continue)
+
+			// Reject malformed matchers before treating them as a disjoint query.
+			invalid := getListWithScope(t, tu.Gin, tu.AuthUtil, path+"namespace=invalid", narrow)
+			require.Equal(t, http.StatusBadRequest, invalid.Code)
+
+			// The old cursor must be rejected before exposing any items or page metadata.
+			w := getListWithScope(t, tu.Gin, tu.AuthUtil, path+next, narrow)
+			require.Equal(t, http.StatusBadRequest, w.Code, w.Body.String())
+			require.NotContains(t, w.Body.String(), `"items"`)
+			require.NotContains(t, w.Body.String(), `"continue"`)
+			require.NotContains(t, w.Body.String(), `"total"`)
 		})
 
 		t.Run("bad cursor", func(t *testing.T) {

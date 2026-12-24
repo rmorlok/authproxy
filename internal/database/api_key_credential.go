@@ -208,9 +208,9 @@ func (s *service) GetActiveApiKeyCredential(
 	return &result, nil
 }
 
-// InsertApiKeyCredential stores a new credential blob for the connection, soft-
-// deleting any previously-active row in the same transaction so that exactly
-// one credential is active per connection at all times.
+// InsertApiKeyCredential stores a new credential blob for a live connection and
+// soft-deletes any previously active row in the same transaction. It returns
+// ErrNotFound if the connection is missing or deleted.
 //
 // encryptedCredentials is the opaque encrypted blob produced by the auth
 // layer; its plaintext substructure (e.g. api key + username for the basic
@@ -234,20 +234,13 @@ func (s *service) InsertApiKeyCredential(
 	var newCred *ApiKeyCredential
 
 	err := s.transaction(ctx, func(tx *sql.Tx) error {
-		dbResult, err := s.sq.Update(ConnectionCredentialsTable).
-			Set("deleted_at", now).
-			Where(sq.Eq{
-				"connection_id": connectionId,
-				"deleted_at":    nil,
-			}).
-			RunWith(tx).
-			Exec()
-		if err != nil {
-			return fmt.Errorf("failed to soft delete prior api key credentials: %w", err)
+		if err := s.lockLiveConnectionForCredentialWrite(ctx, tx, connectionId); err != nil {
+			return err
 		}
-		affected, err := dbResult.RowsAffected()
+
+		affected, err := s.softDeleteActiveConnectionCredentials(ctx, tx, connectionId, now)
 		if err != nil {
-			return fmt.Errorf("failed to soft delete prior api key credentials: %w", err)
+			return err
 		}
 		logger.Info("soft-deleted prior api key credentials for connection", "affected", affected)
 
@@ -274,7 +267,7 @@ func (s *service) InsertApiKeyCredential(
 			Columns(newCred.cols()...).
 			Values(newCred.values()...).
 			RunWith(tx).
-			Exec()
+			ExecContext(ctx)
 		if err != nil {
 			return fmt.Errorf("failed to create api key credential: %w", err)
 		}
@@ -325,8 +318,8 @@ func (s *service) UpdateApiKeyCredentialLastValidated(
 	return nil
 }
 
-// DeleteAllApiKeyCredentialsForConnection soft-deletes every api-key credential
-// row for the connection. Used when revoking a connection.
+// DeleteAllApiKeyCredentialsForConnection retires any active credentials for
+// the connection. Previously retired credentials keep their deletion timestamps.
 func (s *service) DeleteAllApiKeyCredentialsForConnection(
 	ctx context.Context,
 	connectionId apid.ID,
@@ -337,23 +330,34 @@ func (s *service) DeleteAllApiKeyCredentialsForConnection(
 		Build()
 	logger.Debug("deleting all api key credentials for connection")
 
-	now := apctx.GetClock(ctx).Now()
-	dbResult, err := s.sq.
-		Update(ConnectionCredentialsTable).
-		Set("deleted_at", now).
-		Where(sq.Eq{
-			"connection_id": connectionId,
-			"deleted_at":    nil,
-		}).
-		RunWith(s.db).
-		Exec()
+	affected, err := s.softDeleteActiveConnectionCredentials(ctx, s.db, connectionId, apctx.GetClock(ctx).Now())
 	if err != nil {
-		return fmt.Errorf("failed to soft delete api key credentials for connection: %w", err)
-	}
-	affected, err := dbResult.RowsAffected()
-	if err != nil {
-		return fmt.Errorf("failed to soft delete api key credentials for connection: %w", err)
+		return err
 	}
 	logger.Info("deleted api key credentials for connection", "affected", affected)
 	return nil
+}
+
+// softDeleteActiveConnectionCredentials stamps only active rows so rotated-out
+// credentials keep their original retention deadline. The runner can be a
+// transaction shared with a credential rotation or connection deletion.
+func (s *service) softDeleteActiveConnectionCredentials(
+	ctx context.Context,
+	runner sq.BaseRunner,
+	connectionId apid.ID,
+	deletedAt time.Time,
+) (int64, error) {
+	result, err := s.sq.Update(ConnectionCredentialsTable).
+		Set("deleted_at", deletedAt).
+		Where(sq.Eq{"connection_id": connectionId, "deleted_at": nil}).
+		RunWith(runner).
+		ExecContext(ctx)
+	if err != nil {
+		return 0, fmt.Errorf("failed to soft delete credentials for connection: %w", err)
+	}
+	affected, err := result.RowsAffected()
+	if err != nil {
+		return 0, fmt.Errorf("failed to count soft-deleted credentials for connection: %w", err)
+	}
+	return affected, nil
 }

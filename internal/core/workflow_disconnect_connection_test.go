@@ -20,6 +20,8 @@ import (
 	"github.com/rmorlok/authproxy/internal/core/mock"
 	"github.com/rmorlok/authproxy/internal/database"
 	mockDb "github.com/rmorlok/authproxy/internal/database/mock"
+	"github.com/rmorlok/authproxy/internal/encfield"
+	"github.com/rmorlok/authproxy/internal/encrypt"
 	mockEncrypt "github.com/rmorlok/authproxy/internal/encrypt/mock"
 	cschema "github.com/rmorlok/authproxy/internal/schema/resources/connectors"
 	"github.com/stretchr/testify/assert"
@@ -90,60 +92,6 @@ func TestWorkflowDisconnectConnection(t *testing.T) {
 		assert.True(t, apasynq.IsRetriable(err))
 	})
 
-	t.Run("retries revocation up to 3 times then proceeds with disconnect", func(t *testing.T) {
-		oauthConnector := &cschema.ConnectorDefinition{
-			DisplayName: "OAuth Connector",
-			Auth: &cschema.Auth{InnerVal: &cschema.AuthOAuth2{
-				Type: cschema.AuthTypeOAuth2,
-				Revocation: &cschema.AuthOauth2Revocation{
-					Endpoint: "https://example.com/revoke",
-				},
-			}},
-		}
-
-		svc, dbMock, e, ctrl := setupWithMocks(t)
-		defer ctrl.Finish()
-
-		// Swap the OAuth2 factory in the auth-method registry with a mock that
-		// returns a mock Authenticator. Disconnect drives revocation through
-		// the generic Authenticator surface (SupportsRevoke / Revoke), so the
-		// test mocks at that level rather than at the OAuth2-specific one.
-		o2Factory := mockOauth2.NewMockFactory(ctrl)
-		authMock := mockAuthMethods.NewMockAuthenticator(ctrl)
-		svc.authMethodFactories[cschema.AuthTypeOAuth2] = o2Factory
-
-		o2Factory.EXPECT().NewAuthenticator(gomock.Any()).Return(authMock).AnyTimes()
-		authMock.EXPECT().SupportsRevoke().Return(true).AnyTimes()
-		authMock.EXPECT().Revoke(gomock.Any()).Return(errors.New("3rd party 400")).Times(maxRevokeAttempts)
-
-		mock.MockConnectionRetrieval(context.Background(), dbMock, e, connectionId, oauthConnector)
-
-		// Use a fake clock so the inter-attempt backoff doesn't burn real
-		// time. The retry helper sleeps via clk.After + select, which is not
-		// auto-stepped by FakeClock (unlike clk.Sleep), so a stepper
-		// goroutine advances the clock whenever the helper subscribes.
-		fakeClk := tclock.NewFakeClock(time.Now())
-		retryCtx := apctx.WithClock(ctx, fakeClk)
-		stepperCtx, stopStepper := context.WithCancel(context.Background())
-		defer stopStepper()
-		go func() {
-			for {
-				select {
-				case <-stepperCtx.Done():
-					return
-				default:
-				}
-				if fakeClk.HasWaiters() {
-					fakeClk.Step(time.Second)
-				}
-				time.Sleep(time.Millisecond)
-			}
-		}()
-
-		err := svc.revokeDisconnectConnectionCredentialsV1(retryCtx, connectionId)
-		assert.NoError(t, err, "disconnect should succeed even when revocation fails")
-	})
-
 	t.Run("is retriable on database delete error", func(t *testing.T) {
 		svc, dbMock, e, ctrl := setupWithMocks(t)
 		defer ctrl.Finish()
@@ -164,6 +112,114 @@ func TestWorkflowDisconnectConnection(t *testing.T) {
 		assert.Error(t, err)
 		assert.True(t, apasynq.IsRetriable(err))
 	})
+}
+
+// disconnectRetryClock advances through each backoff as soon as the retry
+// schedules it, so provider errors can exhaust the real retry loop immediately.
+type disconnectRetryClock struct {
+	*tclock.FakeClock
+}
+
+// After advances to the requested deadline and returns its ready channel.
+func (c disconnectRetryClock) After(delay time.Duration) <-chan time.Time {
+	timer := c.FakeClock.After(delay)
+	c.Step(delay)
+	return timer
+}
+
+// TestDisconnectConnectionWorkflowV1RetiresOAuth2Tokens runs the disconnect
+// workflow with stored OAuth2 tokens and an unavailable provider revoke path.
+func TestDisconnectConnectionWorkflowV1RetiresOAuth2Tokens(t *testing.T) {
+	for _, tc := range []struct {
+		name           string
+		supportsRevoke bool
+	}{
+		{name: "provider rejects revocation", supportsRevoke: true},
+		{name: "connector has no revocation endpoint"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, db := database.MustApplyBlankTestDbConfig(t, nil)
+			ctx := t.Context()
+			logger, _ := mockLog.NewTestLogger(t)
+			e := encrypt.NewFakeEncryptService(false)
+
+			// Seed a live connection and a token that only local deletion can
+			// retire when provider revocation fails or is skipped.
+			oauth := &cschema.AuthOAuth2{Type: cschema.AuthTypeOAuth2}
+			if tc.supportsRevoke {
+				oauth.Revocation = &cschema.AuthOauth2Revocation{Endpoint: "https://example.com/revoke"}
+			}
+			definition := cschema.ConnectorDefinition{
+				DisplayName: "OAuth Connector",
+				Auth:        &cschema.Auth{InnerVal: oauth},
+			}
+			connector := migrationTestDBConnectorGeneration(t, e, apid.New(apid.PrefixConnector), 1,
+				database.ConnectorGenerationStatePrimary, definition)
+			require.NoError(t, db.UpsertConnectorGeneration(ctx, connector))
+			conn := &database.Connection{
+				Id:                  apid.New(apid.PrefixConnection),
+				Namespace:           connector.Namespace,
+				ConnectorId:         connector.Id,
+				ConnectorGeneration: connector.Generation,
+				State:               database.ConnectionStateDisconnecting,
+			}
+			require.NoError(t, db.CreateConnection(ctx, conn))
+			encryptedToken := encfield.EncryptedField{ID: "dek_test", Data: "token"}
+			token, err := db.InsertOAuth2Token(ctx, conn.Id, nil, encryptedToken, encryptedToken, nil,
+				database.OAuth2RefreshTokenExpiry{}, "", "", nil)
+			require.NoError(t, err)
+
+			ctrl := gomock.NewController(t)
+			factory := mockOauth2.NewMockFactory(ctrl)
+			auth := mockAuthMethods.NewMockAuthenticator(ctrl)
+			factory.EXPECT().NewAuthenticator(gomock.Any()).Return(auth)
+			auth.EXPECT().SupportsRevoke().Return(tc.supportsRevoke)
+			if tc.supportsRevoke {
+				// Each provider attempt must see the token while the
+				// connection is still live, including the final retry.
+				auth.EXPECT().Revoke(gomock.Any()).DoAndReturn(func(ctx context.Context) error {
+					stored, err := db.GetOAuth2Token(ctx, conn.Id)
+					if assert.NoError(t, err) {
+						assert.Equal(t, token.Id, stored.Id)
+					}
+					_, err = db.GetConnection(ctx, conn.Id)
+					assert.NoError(t, err)
+					return errors.New("provider denied token revocation")
+				}).Times(maxRevokeAttempts)
+			}
+			svc := &service{
+				db:      db,
+				encrypt: e,
+				logger:  logger,
+				authMethodFactories: map[cschema.AuthType]auth_methods.Factory{
+					cschema.AuthTypeOAuth2: factory,
+				},
+			}
+
+			// Execute the real activities so finalization reaches the
+			// shared database deletion path.
+			workflowTester := tester.NewWorkflowTester[any](disconnectConnectionWorkflowV1)
+			revoke := func(ctx context.Context, id apid.ID) error {
+				clock := disconnectRetryClock{tclock.NewFakeClock(apctx.GetClock(ctx).Now())}
+				return svc.revokeDisconnectConnectionCredentialsV1(apctx.WithClock(ctx, clock), id)
+			}
+			require.NoError(t, workflowTester.Registry().RegisterActivity(revoke,
+				registry.WithName(ActivityNameDisconnectConnectionRevokeCredentialsV1)))
+			require.NoError(t, workflowTester.Registry().RegisterActivity(svc.finalizeDisconnectConnectionV1,
+				registry.WithName(ActivityNameDisconnectConnectionFinalizeV1)))
+			workflowTester.Execute(ctx, disconnectConnectionWorkflowInputV1{ConnectionID: conn.Id, Timeout: time.Minute})
+
+			// Disconnect succeeds and retires the token even when the
+			// provider could not revoke it.
+			require.True(t, workflowTester.WorkflowFinished())
+			_, err = workflowTester.WorkflowResult()
+			require.NoError(t, err)
+			_, err = db.GetConnection(ctx, conn.Id)
+			require.ErrorIs(t, err, database.ErrNotFound)
+			_, err = db.GetOAuth2Token(ctx, conn.Id)
+			require.ErrorIs(t, err, database.ErrNotFound)
+		})
+	}
 }
 
 // This test asserts that the real workflow will invoke the activities that are part of it.

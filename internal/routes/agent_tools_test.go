@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
+	"strings"
 	"testing"
 
 	authservice "github.com/rmorlok/authproxy/internal/apauth/service"
@@ -11,6 +13,7 @@ import (
 	"github.com/rmorlok/authproxy/internal/database"
 	schemaapi "github.com/rmorlok/authproxy/internal/schema/api"
 	authschema "github.com/rmorlok/authproxy/internal/schema/auth"
+	toolschema "github.com/rmorlok/authproxy/internal/schema/resources/tools"
 	"github.com/stretchr/testify/require"
 )
 
@@ -50,16 +53,30 @@ func TestAgentDescribeTool(t *testing.T) {
 	const lookup, read = "tool:calendar.list", "tool:readonly"
 	const inputSchema = `{"type":"object","description":"input guidance","examples":[{"limit":1}],"properties":{"limit":{"type":"integer","maximum":9007199254740993,"description":"limit guidance","examples":[1]},"description":{"type":"string","default":"instance data","description":"field guidance"}}}`
 	const compactInputSchema = `{"type":"object","properties":{"limit":{"type":"integer","maximum":9007199254740993},"description":{"type":"string","default":"instance data"}}}`
+	const usage = "Choose a calendar before listing appointments."
+	const examples = `[{"limit":9007199254740993,"filter":{"calendar":null,"options":[null]}}]`
 	s, connections := newToolsTestSetup(t)
 	calendar := connections["calendar"]
 	installToolJavascriptConnector(t, s, calendar, calendar.ConnectorGeneration, "", database.ConnectorGenerationStatePrimary)
 
-	// Publish a Tool whose executable source and management metadata must stay private.
+	// Only guidance authored on the Tool can reach its full descriptor. The
+	// matching keys on its connection and unrelated Tool annotations stay private.
+	_, err := s.Db.UpdateConnectionAnnotations(t.Context(), calendar.Id, map[string]string{
+		toolschema.UsageAnnotation:    "private connection guidance",
+		toolschema.ExamplesAnnotation: `[{"calendar":"private connection example"}]`,
+	})
+	require.NoError(t, err)
+	// Publish the approved annotations together with private executable source.
 	body := javascriptToolBody(calendar, "calendar-lookup", `async function execute() { return "private executable source"; }`)
 	toolSpec := body["spec"].(map[string]any)
 	toolSpec["inputSchema"] = json.RawMessage(inputSchema)
 	toolSpec["outputSchema"] = false
-	body["metadata"].(map[string]any)["annotations"] = map[string]string{"note": "private management annotation"}
+	body["metadata"].(map[string]any)["annotations"] = map[string]string{
+		toolschema.UsageAnnotation:    " \n\t" + usage + "\r\n ",
+		toolschema.ExamplesAnnotation: examples,
+		"agent.authproxy.net/example": "private similarly named annotation",
+		"note":                        "private management annotation",
+	}
 	created := s.do(t, http.MethodPost, "/tools", body, authschema.AllPermissions())
 	require.Equal(t, http.StatusOK, created.Code, created.Body.String())
 	toolID := decodeTool(t, created).Metadata.ID
@@ -104,6 +121,11 @@ func TestAgentDescribeTool(t *testing.T) {
 				require.JSONEq(t, inputSchema, string(got.InputSchema))
 				require.Contains(t, string(got.InputSchema), "9007199254740993")
 				require.Equal(t, "false", string(got.OutputSchema))
+				// Capture top-level authored guidance, preserving nested nulls and
+				// the exact large integer across response JSON canonicalization.
+				require.Equal(t, usage, got.Usage)
+				require.JSONEq(t, examples, string(got.Examples))
+				require.Contains(t, string(got.Examples), "9007199254740993")
 			case schemaapi.ToolSchemaDetailCompact:
 				// Compact detail removes only schema annotations, retaining constraint values.
 				require.JSONEq(t, compactInputSchema, string(got.InputSchema))
@@ -113,14 +135,57 @@ func TestAgentDescribeTool(t *testing.T) {
 				require.NotContains(t, w.Body.String(), `"inputSchema"`)
 				require.NotContains(t, w.Body.String(), `"outputSchema"`)
 			}
+			if test.detail != schemaapi.ToolSchemaDetailFull {
+				require.Empty(t, got.Usage)
+				require.Empty(t, got.Examples)
+				require.NotContains(t, w.Body.String(), `"usage"`)
+				require.NotContains(t, w.Body.String(), `"examples"`)
+			}
 
 			// Authorized describe never returns execution aliases or management fields.
 			for _, private := range []string{
 				lookup, read, `"javascript"`, `"verbs"`, `"annotations"`, calendar.ConnectorId.String(),
 				"private executable source", "private management annotation", calendar.Namespace,
+				"private connection guidance", "private connection example", "private similarly named annotation",
 			} {
 				require.NotContains(t, w.Body.String(), private)
 			}
+		}
+	})
+
+	t.Run("includes authored guidance in search with full schemas", func(t *testing.T) {
+		for _, detail := range []schemaapi.ToolSchemaDetail{
+			schemaapi.ToolSchemaDetailFull, schemaapi.ToolSchemaDetailCompact, schemaapi.ToolSchemaDetailNone,
+		} {
+			t.Run(string(detail), func(t *testing.T) {
+				// Full search returns the same schemas and guidance as describe,
+				// while compact and none omit optional display annotations.
+				page, w := readAgentToolSearch(t, s, url.Values{"schema": {string(detail)}}, token)
+				require.Len(t, page.Items, 1)
+				got := page.Items[0]
+				require.Equal(t, toolID, got.ToolID)
+				require.Equal(t, detail, got.Schema)
+				if detail == schemaapi.ToolSchemaDetailFull {
+					require.JSONEq(t, inputSchema, string(got.InputSchema))
+					require.Equal(t, usage, got.Usage)
+					require.JSONEq(t, examples, string(got.Examples))
+					require.Contains(t, string(got.Examples), "9007199254740993")
+				} else {
+					require.Empty(t, got.Usage)
+					require.Empty(t, got.Examples)
+					require.NotContains(t, w.Body.String(), usage)
+					require.NotContains(t, w.Body.String(), examples)
+				}
+
+				// Search uses the authorized Tool capture and omits private fields.
+				for _, private := range []string{
+					lookup, read, `"javascript"`, `"verbs"`, `"annotations"`, calendar.ConnectorId.String(),
+					"private executable source", "private management annotation", calendar.Namespace,
+					"private connection guidance", "private connection example", "private similarly named annotation",
+				} {
+					require.NotContains(t, w.Body.String(), private)
+				}
+			})
 		}
 	})
 
@@ -154,7 +219,69 @@ func TestAgentDescribeTool(t *testing.T) {
 				require.Equal(t, http.StatusNotFound, denied.Code, denied.Body.String())
 				require.JSONEq(t, missing.Body.String(), denied.Body.String())
 				require.NotContains(t, denied.Body.String(), toolID)
+				require.NotContains(t, denied.Body.String(), usage)
+				require.NotContains(t, denied.Body.String(), examples)
 			}
+			// Full search must also omit the Tool and its display annotations.
+			page, w := readAgentToolSearch(t, s, url.Values{"schema": {"full"}}, deniedToken)
+			require.Empty(t, page.Items)
+			require.NotContains(t, w.Body.String(), usage)
+			require.NotContains(t, w.Body.String(), examples)
+		}
+	})
+
+	t.Run("omits invalid guidance fields independently", func(t *testing.T) {
+		oversizedUsage := strings.Repeat("é", toolschema.MaxUsageAnnotationBytes/2) + "x"
+		oversizedExamples := `[{"note":"` + strings.Repeat("é", toolschema.MaxExamplesAnnotationBytes/2) + `"}]`
+		for _, test := range []struct {
+			name         string
+			usage        string
+			examples     string
+			wantUsage    string
+			wantExamples string
+		}{
+			{"oversized usage bytes", oversizedUsage, examples, "", examples},
+			{"blank usage", " \t\n ", examples, "", examples},
+			{"oversized examples bytes", usage, oversizedExamples, usage, ""},
+			{"malformed examples", usage, `[{"limit":}]`, usage, ""},
+			{"non-object example", usage, `[{"limit":1},null]`, usage, ""},
+			{"missing Tool guidance", "", "", "", ""},
+		} {
+			t.Run(test.name, func(t *testing.T) {
+				// Publication can retain arbitrary annotation strings. The usage
+				// projection omits invalid values without falling back to the connection.
+				annotations := map[string]string{}
+				if test.usage != "" {
+					annotations[toolschema.UsageAnnotation] = test.usage
+				}
+				if test.examples != "" {
+					annotations[toolschema.ExamplesAnnotation] = test.examples
+				}
+				patch := patchBody(map[string]any{"annotations": annotations}, nil)
+				w := s.do(t, http.MethodPatch, "/tools/"+toolID, patch, authschema.AllPermissions())
+				require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+
+				// A valid sibling remains available in the full descriptor.
+				w = agentDescribeRequest(t, s, path+"?schema=full", token)
+				require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+				var got schemaapi.ToolDescriptor
+				require.NoError(t, json.Unmarshal(w.Body.Bytes(), &got))
+				require.NoError(t, got.Validate(nil))
+				require.Equal(t, test.wantUsage, got.Usage)
+				if test.wantExamples == "" {
+					require.Empty(t, got.Examples)
+				} else {
+					require.JSONEq(t, test.wantExamples, string(got.Examples))
+				}
+
+				// Search projects the same bounded guidance and still returns the
+				// Tool if one or both optional display annotations are invalid.
+				page, w := readAgentToolSearch(t, s, url.Values{"schema": {"full"}}, token)
+				require.Len(t, page.Items, 1)
+				require.Equal(t, got, page.Items[0])
+				require.NotContains(t, w.Body.String(), "private connection guidance")
+				require.NotContains(t, w.Body.String(), "private connection example")
+			})
 		}
 	})
 

@@ -33,6 +33,37 @@ func newToolDescribeFixture(t *testing.T, verbs ...string) *toolAuthorizationFix
 	return f
 }
 
+// TestDescribeToolOmitsInvalidUTF8Guidance verifies that corrupt text from a
+// stored annotation is omitted independently of the other display field.
+func TestDescribeToolOmitsInvalidUTF8Guidance(t *testing.T) {
+	const verb = "tool:contacts.lookup"
+	for _, test := range []struct {
+		name         string
+		usage        string
+		examples     string
+		wantUsage    string
+		wantExamples string
+	}{
+		{"invalid usage", "bad\xfftext", `[{"limit":1}]`, "", `[{"limit":1}]`},
+		{"invalid examples", "Look up a contact.", "[{\"name\":\"bad\xfftext\"}]", "Look up a contact.", ""},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			f := newToolDescribeFixture(t, verb)
+			f.snapshot.ToolUsage, f.snapshot.ToolExamples = test.usage, test.examples
+			auth := toolInvocationAuth(toolInvocationGrant(verb), nil)
+			expectHTTPToolDefinition(t, f)
+
+			// Description stays available even if the connection is disabled and
+			// one of its Tool's display annotations cannot be projected.
+			got, err := f.service.DescribeTool(t.Context(), auth, f.snapshot.Revision.ToolId, api.ToolSchemaDetailFull)
+			require.NoError(t, err)
+			require.NoError(t, got.Validate(nil))
+			require.Equal(t, test.wantUsage, got.Usage)
+			require.Equal(t, test.wantExamples, string(got.Examples))
+		})
+	}
+}
+
 // TestDescribeToolReturnsSafeGeneratedDescriptor checks the read-only
 // projection for a generated Tool from an exact Tool-only grant.
 func TestDescribeToolReturnsSafeGeneratedDescriptor(t *testing.T) {

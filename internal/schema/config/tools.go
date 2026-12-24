@@ -7,6 +7,10 @@ import (
 	"github.com/rmorlok/authproxy/internal/schema/common"
 )
 
+// DefaultToolInvocationMaxInputBytes is the server's argument JSON limit when
+// tools.invocation.maxInputBytes is omitted.
+const DefaultToolInvocationMaxInputBytes = 1 << 20
+
 // Tools contains operator policy for Tool execution. It does not define Tool
 // resources or grant permission to invoke them.
 type Tools struct {
@@ -78,9 +82,6 @@ type ToolInvocationLimits struct {
 	// MaxRenderSteps bounds visited values and template operations, including
 	// repeated section bodies, in each render operation.
 	MaxRenderSteps *int `json:"maxRenderSteps,omitempty" yaml:"maxRenderSteps,omitempty"`
-	// MaxNumberDigits bounds mantissa digits plus absolute decimal exponent for
-	// schema validation's number processing. It cannot exceed 4096.
-	MaxNumberDigits *int `json:"maxNumberDigits,omitempty" yaml:"maxNumberDigits,omitempty"`
 }
 
 // Validate checks the optional Tool policy without filling in runtime defaults.
@@ -145,15 +146,10 @@ func (l *ToolInvocationLimits) Validate(vc *common.ValidationContext) error {
 		{"maxDepth", l.MaxDepth},
 		{"maxValues", l.MaxValues},
 		{"maxRenderSteps", l.MaxRenderSteps},
-		{"maxNumberDigits", l.MaxNumberDigits},
 	} {
 		if field.value != nil && *field.value <= 0 {
 			result = multierror.Append(result, vc.NewErrorForField(field.name, "must be positive"))
 		}
-	}
-
-	if l.MaxNumberDigits != nil && *l.MaxNumberDigits > 4096 {
-		result = multierror.Append(result, vc.NewErrorForField("maxNumberDigits", "must not exceed 4096"))
 	}
 
 	return result.ErrorOrNil()

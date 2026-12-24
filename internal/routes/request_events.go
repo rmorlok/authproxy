@@ -57,13 +57,11 @@ type ListRequestEventsQuery struct {
 	RateLimitId              *apid.ID `form:"rateLimitId" swaggertype:"string"`
 }
 
+// ApplyToBuilder applies event filters other than namespace. The list handler
+// intersects the requested namespace with the caller's grants before paging.
 func (q *ListRequestEventsQuery) ApplyToBuilder(
 	b app_metrics.ListRequestBuilder,
 ) (_ app_metrics.ListRequestBuilder, err error) {
-	if q.Namespace != nil {
-		b = b.ForNamespaceMatcher(*q.Namespace)
-	}
-
 	if q.RequestType != nil {
 		b = b.ForRequestType(httpf.RequestType(*q.RequestType))
 	}
@@ -594,16 +592,30 @@ func (r *RequestEventsRoutes) list(gctx *gin.Context) {
 	var ex app_metrics.ListRequestExecutor
 
 	if req.Cursor != nil {
-		ex, err = r.rl.ListRequestsFromCursor(gctx, *req.Cursor)
+		ex, err = r.rl.ListRequestsFromCursor(ctx, *req.Cursor)
 		if err != nil {
 			apgin.WriteError(gctx, nil, httperr.BadRequest("failed to list requests from cursor", httperr.WithInternalErr(err)))
 			val.MarkErrorReturn()
 			return
 		}
 	} else {
-		b := r.rl.NewListRequestsBuilder()
+		if req.Namespace != nil {
+			if err := namespace.ValidateMatcher(*req.Namespace); err != nil {
+				apgin.WriteError(gctx, nil, httperr.BadRequest("invalid namespace", httperr.WithInternalErr(err)))
+				val.MarkErrorReturn()
+				return
+			}
+		}
 
-		b = b.ForNamespaceMatchers(val.GetEffectiveNamespaceMatchers(req.Namespace))
+		// An empty filter would select every namespace. A disjoint query has
+		// no rows and must not reveal a cursor for events outside the grants.
+		matchers := val.GetEffectiveNamespaceMatchers(req.Namespace)
+		if len(matchers) == 0 || matchers[0] == namespace.NoMatchSentinel {
+			val.MarkValidated()
+			apgin.APIJSON(gctx, http.StatusOK, sapi.NewListRequestEventsResponseJson(nil, "", nil))
+			return
+		}
+		b := r.rl.NewListRequestsBuilder().ForNamespaceMatchers(matchers)
 
 		b, err = req.ApplyToBuilder(b)
 		if err != nil {

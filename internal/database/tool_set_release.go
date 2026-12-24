@@ -25,7 +25,8 @@ import (
 type ToolSetReleaseWrite struct {
 	// Selector, when set, replaces the connection selector. The write fails
 	// with ErrToolSetSelectorRevisionConflict, changing nothing, unless the
-	// stored selector revision still equals ExpectedSelectorRevision.
+	// stored selector revision still equals ExpectedSelectorRevision. Even an
+	// identical replacement advances the revision to invalidate stale membership work.
 	Selector                 *toolsetschema.ConnectionSelector
 	ExpectedSelectorRevision uint64
 
@@ -114,8 +115,9 @@ func (s *service) WriteToolSetRelease(
 
 	result := &ToolSetReleaseResult{}
 	err := s.transactionWithResourceChanges(ctx, func(tx *sql.Tx, changes *resourceChangeRecorder) error {
-		// Lock the parent first, as every generation write does, so allocation,
-		// draft edits, publication and deletion serialize with this write.
+		// Lock the parent before reading even for selector-only writes. A
+		// concurrent SQLite writer can otherwise leave us with a stale snapshot
+		// that cannot be upgraded to a write transaction.
 		if _, err := s.lockToolSetForGenerationWrite(ctx, tx, id); err != nil {
 			return err
 		}
@@ -205,8 +207,8 @@ func validateToolSetSelectorRevision(revision uint64) error {
 
 // replaceToolSetSelectorTx replaces existing's connection selector within tx
 // when its selector revision still equals expectedRevision, advancing the
-// revision even for an identical policy. existing must be the live row read
-// within tx. It records nothing; the caller records the Spec change.
+// revision even for an identical policy. The caller must lock the ToolSet
+// before reading existing within tx and record the Spec change on success.
 func (s *service) replaceToolSetSelectorTx(
 	ctx context.Context,
 	tx *sql.Tx,
@@ -224,8 +226,7 @@ func (s *service) replaceToolSetSelectorTx(
 		return nil, fmt.Errorf("invalid toolset connection selector: %w", err)
 	}
 
-	// The conditional UPDATE is the concurrency guarantee when the caller has
-	// not locked the row.
+	// Enforce the expected revision on the write as well as the locked read.
 	var result ToolSet
 	err := s.sq.
 		Update(ToolSetsTable).

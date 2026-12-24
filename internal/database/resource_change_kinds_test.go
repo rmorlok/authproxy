@@ -292,12 +292,12 @@ func TestEveryResourceKindRecordsChanges(t *testing.T) {
 		require.NoError(t, f.s.SetConnectionSetupStep(f.ctx, f.conn, nil))
 		require.Equal(t, []ResourceChangeRecord{at(aState), at(aState)}, drain())
 
-		// Configuration is spec; aAnnotations record only when they change.
+		// Configuration records a spec change. Repeating the annotation update records no change.
 		require.NoError(t, f.s.SetConnectionEncryptedConfiguration(f.ctx, f.conn,
 			&encfield.EncryptedField{ID: apid.MustParse("dek_test000000000001"), Data: "c"}))
-		_, err := f.s.PutConnectionAnnotations(f.ctx, f.conn, map[string]string{"note": "x"})
+		_, err := f.s.UpdateConnectionAnnotations(f.ctx, f.conn, map[string]string{"note": "x"})
 		require.NoError(t, err)
-		_, err = f.s.PutConnectionAnnotations(f.ctx, f.conn, map[string]string{"note": "x"})
+		_, err = f.s.UpdateConnectionAnnotations(f.ctx, f.conn, map[string]string{"note": "x"})
 		require.NoError(t, err)
 		require.Equal(t, []ResourceChangeRecord{at(aSpec), at(aAnnotations)}, drain())
 
@@ -318,15 +318,21 @@ func TestEveryResourceKindRecordsChanges(t *testing.T) {
 		require.NoError(t, f.s.CreateToolSet(f.ctx, toolSet))
 		require.Equal(t, []ResourceChangeRecord{at(aCreated | aLabels)}, drain())
 
-		// A selector write is spec. A metadata write records what it changed,
-		// and repeating it records nothing.
-		_, err := f.s.UpdateToolSetConnectionSelector(f.ctx, toolSet.Id, toolSet.SelectorRevision, toolSet.ConnectionSelector)
+		// A selector-only release records one spec change without creating a generation.
+		selectorRelease, err := f.s.WriteToolSetRelease(f.ctx, toolSet.Id, ToolSetReleaseWrite{
+			Selector:                 &toolSet.ConnectionSelector,
+			ExpectedSelectorRevision: toolSet.SelectorRevision,
+		})
 		require.NoError(t, err)
+		require.Nil(t, selectorRelease.Generation)
+		require.Equal(t, []ResourceChangeRecord{at(aSpec)}, drain())
+
+		// A metadata write records what it changed, and repeating it records nothing.
 		_, err = f.s.UpdateToolSetMetadata(f.ctx, toolSet.Id, "renamed", nil, map[string]string{"note": "x"})
 		require.NoError(t, err)
 		_, err = f.s.UpdateToolSetMetadata(f.ctx, toolSet.Id, "renamed", nil, map[string]string{"note": "x"})
 		require.NoError(t, err)
-		require.Equal(t, []ResourceChangeRecord{at(aSpec), at(aSpec | aLabels | aAnnotations)}, drain())
+		require.Equal(t, []ResourceChangeRecord{at(aSpec | aLabels | aAnnotations)}, drain())
 
 		// Creating and editing a draft generation change the definition;
 		// publishing it changes which generation is primary.

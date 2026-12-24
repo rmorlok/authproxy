@@ -216,11 +216,15 @@ func (r *WorkflowMonitoringRoutes) listInstances(gctx *gin.Context) {
 		items = items[:count]
 		last := items[len(items)-1]
 		if last != nil && last.Instance != nil {
-			cursor, _ = pagination.MakeCursor(ctx, r.cursorEncryptor, &workflowListCursor{
+			cursor, err = pagination.MakeCursor(ctx, r.cursorEncryptor, &workflowListCursor{
 				AfterInstanceID:  last.Instance.InstanceID,
 				AfterExecutionID: last.Instance.ExecutionID,
 				Count:            count,
 			})
+			if err != nil {
+				apgin.WriteError(gctx, nil, httperr.InternalServerError(httperr.WithInternalErr(err)))
+				return
+			}
 		}
 	}
 

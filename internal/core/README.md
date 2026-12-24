@@ -44,10 +44,10 @@ Helper preparation has a five-second allowance; initialization then gets up to
 five seconds, with finite stack and native work/allocation budgets. Authored caps
 can lower initialization limits without shortening dependency loading. Preparation
 timeouts remain internal errors, while an initialization timeout rejects the Tool.
-`tools.invocation` controls the separate execution profile. Synchronous compilation
-is checked for cancellation after it returns; the schema compiler still needs a
-work bound. A validation failure writes no revision. A successful update becomes
-active immediately, while earlier revisions remain inspectable.
+`tools.invocation` controls the separate execution profile. Schema compilation
+uses fixed work and recursion limits and checks cancellation at native engine
+checkpoints. A validation failure writes no revision. A successful update
+becomes active immediately, while earlier revisions remain inspectable.
 
 Explicit ToolSet JavaScript templates have two validation stages. Publishing a
 generation compiles each template's source and schemas without initializing code:
@@ -155,9 +155,19 @@ The scan projects this one annotation when it contains at most 1024 bytes of
 valid UTF-8 text. For example, `appointments meetings scheduling` lets agents
 find the calendar Tool using those words.
 
+Full `DescribeTool` responses can include `usage` and `examples` from the
+authorized Tool's `agent.authproxy.net/usage` and `agent.authproxy.net/examples`
+annotations. The snapshot reads only those keys, with 2 KiB and 8 KiB limits.
+Examples are preserved as raw JSON argument objects. Invalid optional values
+are omitted independently. Search pages use the shared descriptor projection
+without this additional metadata.
+
 The ranker inspects up to 4 KiB of each description and accepts up to 512 bytes and
-16 distinct words per query. It keeps a bounded batch and uses Tool ID as the
-tie breaker. An empty query lists by Tool ID.
+16 distinct words per query. It keeps a bounded batch in the selected order.
+By default an empty query lists by Tool ID ascending and a text search ranks by
+relevance descending. `orderBy` supports ID, creation time, update time, and
+relevance. Timestamp ties use Tool ID in the same direction. Relevance ties
+use ascending Tool ID and relevance requires a nonblank query.
 
 The internal descriptor search retains up to the requested page limit plus one
 lookahead result. It ranks the authorized metadata first and projects a
@@ -170,3 +180,31 @@ states, while probe health remains a separate observation.
 If a Tool or its connector definition cannot be decrypted or decoded, the
 search logs the affected Tool and continues filling the batch. Context errors
 and unexpected database read errors stop the search.
+
+`SearchTools` returns one descriptor page and an encrypted continuation when
+there is a further eligible result. Repeat the original query with the
+continuation. Omitted schema, limit, and ordering values use their normalized
+defaults, so explicitly supplying those defaults can resume a cursor.
+
+The continuation binds the principal, actor grants and template metadata, JWT
+restrictions, query options, and matching catalog. The catalog fingerprint
+covers authorized matching candidates, including revisions, ranking metadata,
+installed ToolSet generations, and connection state and connector pins. A
+changed fingerprint requires a fresh search. Probe health and captured
+descriptor readiness are evaluated on each request.
+
+`ListAgentConnections` provides unique connection identities for callers with
+at least one permitted current Tool or an effective `connections:proxy` grant.
+For example, a caller who can invoke a calendar Tool but lacks proxy permission
+sees its connection with `canProxy: false`. Another connection with proxy
+permission but no published Tools appears with `canProxy: true`. Tool grants are
+checked against the captured executable definition, and proxy grants are
+checked against the connection's namespace and ID. Connection readiness does
+not affect visibility or the proxy permission flag.
+
+The service scans these two sources in bounded batches and retains only the
+next unique ID-ordered page plus one lookahead connection. Its encrypted
+continuations bind the page size, caller permissions and authorized evidence
+from both scans. A change to permitted evidence, such as a renamed connection
+or a removed granting Tool, requires a fresh listing. No connection config,
+credentials, or Tool source appears in the returned summaries.

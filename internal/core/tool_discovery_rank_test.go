@@ -3,11 +3,13 @@ package core
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/golang/mock/gomock"
 	"github.com/rmorlok/authproxy/internal/apid"
 	"github.com/rmorlok/authproxy/internal/database"
 	"github.com/rmorlok/authproxy/internal/schema/api"
+	"github.com/rmorlok/authproxy/internal/util"
 	"github.com/stretchr/testify/require"
 )
 
@@ -50,8 +52,8 @@ func TestRankToolCandidatesChecksAllAuthorizedBatches(t *testing.T) {
 	// Only the strongest authorized match occupies the one retained slot.
 	got, err := svc.rankToolCandidates(ctx, auth, api.ToolSearchQuery{Query: "calendar", LabelSelector: selector}, 1, nil, projectRankedToolForTest)
 	require.NoError(t, err)
-	require.Len(t, got, 1)
-	require.Equal(t, later.Id.String(), got[0].descriptor.ToolID)
+	require.Len(t, got.items, 1)
+	require.Equal(t, later.Id.String(), got.items[0].descriptor.ToolID)
 }
 
 // TestRankToolCandidatesMatchesSearchFields checks term normalization, field
@@ -103,13 +105,13 @@ func TestRankToolCandidatesMatchesSearchFields(t *testing.T) {
 	query := api.ToolSearchQuery{Query: " DAILY, CAFÉ/reports daILy! "}
 	got, err := svc.rankToolCandidates(ctx, auth, query, 9, nil, projectRankedToolForTest)
 	require.NoError(t, err)
-	require.Len(t, got, 6)
-	require.Equal(t, exact.Id.String(), got[0].descriptor.ToolID)
-	require.Equal(t, prefix.Id.String(), got[1].descriptor.ToolID)
-	require.Equal(t, description.Id.String(), got[2].descriptor.ToolID)
-	require.Equal(t, keywords.Id.String(), got[3].descriptor.ToolID)
-	require.Equal(t, keywordPrefix.Id.String(), got[4].descriptor.ToolID)
-	require.Equal(t, labels.Id.String(), got[5].descriptor.ToolID)
+	require.Len(t, got.items, 6)
+	require.Equal(t, exact.Id.String(), got.items[0].descriptor.ToolID)
+	require.Equal(t, prefix.Id.String(), got.items[1].descriptor.ToolID)
+	require.Equal(t, description.Id.String(), got.items[2].descriptor.ToolID)
+	require.Equal(t, keywords.Id.String(), got.items[3].descriptor.ToolID)
+	require.Equal(t, keywordPrefix.Id.String(), got.items[4].descriptor.ToolID)
+	require.Equal(t, labels.Id.String(), got.items[5].descriptor.ToolID)
 }
 
 // TestRankToolCandidatesToolSetFilterRequiresGrant checks ToolSet and label
@@ -138,8 +140,8 @@ func TestRankToolCandidatesToolSetFilterRequiresGrant(t *testing.T) {
 	query := api.ToolSearchQuery{ToolSetID: toolSetID.String(), LabelSelector: selector}
 	got, err := svc.rankToolCandidates(ctx, auth, query, 2, nil, projectRankedToolForTest)
 	require.NoError(t, err)
-	require.Len(t, got, 1)
-	require.Equal(t, allowed.Id.String(), got[0].descriptor.ToolID)
+	require.Len(t, got.items, 1)
+	require.Equal(t, allowed.Id.String(), got.items[0].descriptor.ToolID)
 }
 
 // TestRankToolCandidatesResumesAfterRankPosition checks that score ties break
@@ -167,19 +169,80 @@ func TestRankToolCandidatesResumesAfterRankPosition(t *testing.T) {
 	query := api.ToolSearchQuery{Query: "calendar"}
 	got, err := svc.rankToolCandidates(ctx, auth, query, 2, nil, projectRankedToolForTest)
 	require.NoError(t, err)
-	require.Len(t, got, 2)
-	require.Equal(t, best.Id.String(), got[0].descriptor.ToolID)
-	require.Equal(t, first.Id.String(), got[1].descriptor.ToolID)
-	require.Equal(t, first.Id, got[1].position.id)
-	next, err := svc.rankToolCandidates(ctx, auth, query, 2, &got[1].position, projectRankedToolForTest)
+	require.Len(t, got.items, 2)
+	require.Equal(t, best.Id.String(), got.items[0].descriptor.ToolID)
+	require.Equal(t, first.Id.String(), got.items[1].descriptor.ToolID)
+	require.Equal(t, first.Id, got.items[1].position.id)
+	next, err := svc.rankToolCandidates(ctx, auth, query, 2, &got.items[1].position, projectRankedToolForTest)
 	require.NoError(t, err)
-	require.Len(t, next, 1)
-	require.Equal(t, second.Id.String(), next[0].descriptor.ToolID)
+	require.Len(t, next.items, 1)
+	require.Equal(t, second.Id.String(), next.items[0].descriptor.ToolID)
 	listed, err := svc.rankToolCandidates(ctx, auth, api.ToolSearchQuery{Query: " \t"}, 2, nil, projectRankedToolForTest)
 	require.NoError(t, err)
-	require.Len(t, listed, 2)
-	require.Equal(t, first.Id.String(), listed[0].descriptor.ToolID)
-	require.Equal(t, second.Id.String(), listed[1].descriptor.ToolID)
+	require.Len(t, listed.items, 2)
+	require.Equal(t, first.Id.String(), listed.items[0].descriptor.ToolID)
+	require.Equal(t, second.Id.String(), listed.items[1].descriptor.ToolID)
+}
+
+// TestRankToolCandidatesOrdersPages verifies ordering independently of the
+// database scan order, including ties and continuation in both directions.
+func TestRankToolCandidatesOrdersPages(t *testing.T) {
+	const verb = "tool:calendar.lookup"
+	for _, tc := range []struct {
+		order string
+		want  []int
+	}{
+		{"id asc", []int{0, 1, 2}},
+		{"id desc", []int{2, 1, 0}},
+		{"created_at asc", []int{1, 2, 0}},
+		{"created_at desc", []int{0, 2, 1}},
+		{"updated_at asc", []int{0, 2, 1}},
+		{"updated_at desc", []int{1, 2, 0}},
+		{"relevance asc", []int{0, 1, 2}},
+		{"relevance desc", []int{2, 0, 1}},
+	} {
+		t.Run(tc.order, func(t *testing.T) {
+			ctx := t.Context()
+			svc, db, _, _, _, _ := FullMockService(t, gomock.NewController(t))
+			connectionID := apid.New(apid.PrefixConnection)
+			auth := toolInvocationAuth(toolInvocationGrant(verb), nil)
+			base := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+			older, newer := base, base.Add(time.Hour)
+
+			// Date ties straddle the page boundary in at least one direction.
+			// Relevance also ties for the first two IDs, but not the last.
+			first := newToolScanCandidate("root.product.owner", connectionID, verb)
+			first.Id, first.Name = "tol_00000000000000Z", "events"
+			first.CreatedAt, first.UpdatedAt = newer, newer
+			second := newToolScanCandidate("root.product.owner", connectionID, verb)
+			second.Id, second.Name = "tol_00000000000000a", "events"
+			second.CreatedAt, second.UpdatedAt = older, newer.Add(time.Hour)
+			third := newToolScanCandidate("root.product.owner", connectionID, verb)
+			third.Id, third.Name = "tol_00000000000000z", "calendar"
+			third.CreatedAt, third.UpdatedAt = older, newer
+			nonmatch := newToolScanCandidate("root.product.owner", connectionID, verb)
+			nonmatch.Id, nonmatch.Description = "tol_00000000000000A", "Read an unrelated item."
+			nonmatch.CreatedAt, nonmatch.UpdatedAt = older, newer
+			matches := []database.ToolCandidate{first, second, third}
+			page := database.ToolCandidatePage{Items: []database.ToolCandidate{second, nonmatch, first, third}}
+			db.EXPECT().ListToolCandidates(ctx, toolScanQueryForTest("", verb)).Return(page, nil).Times(2)
+
+			// Search always filters nonmatches, even when ordering by metadata.
+			query := api.ToolSearchQuery{Query: "calendar", OrderBy: util.ToPtr(tc.order)}
+			got, err := svc.rankToolCandidates(ctx, auth, query, 2, nil, projectRankedToolForTest)
+			require.NoError(t, err)
+			require.Len(t, got.items, 2)
+			require.Equal(t, matches[tc.want[0]].Id.String(), got.items[0].descriptor.ToolID)
+			require.Equal(t, matches[tc.want[1]].Id.String(), got.items[1].descriptor.ToolID)
+
+			// Continue from the complete sort key of the second item without
+			// repeating a tied item or skipping the remaining candidate.
+			next, err := svc.rankToolCandidates(ctx, auth, query, 2, &got.items[1].position, projectRankedToolForTest)
+			require.NoError(t, err)
+			require.Len(t, next.items, 1)
+			require.Equal(t, matches[tc.want[2]].Id.String(), next.items[0].descriptor.ToolID)
+		})
+	}
 }
 
 // TestRankToolCandidatesValidatesBounds checks that invalid queries fail before
@@ -211,7 +274,7 @@ func TestRankToolCandidatesValidatesBounds(t *testing.T) {
 	// A punctuation-only query produces no result without reading candidates.
 	got, err := svc.rankToolCandidates(ctx, auth, api.ToolSearchQuery{Query: "!,?"}, api.MaxToolSearchLimit+1, nil, projectRankedToolForTest)
 	require.NoError(t, err)
-	require.Empty(t, got)
+	require.Empty(t, got.items)
 	_, err = svc.rankToolCandidates(ctx, auth, api.ToolSearchQuery{Query: "!,?", LabelSelector: "provider in ("}, 1, nil, projectRankedToolForTest)
 	require.Error(t, err)
 	_, err = svc.rankToolCandidates(ctx, auth, api.ToolSearchQuery{Query: "!,?", ToolSetID: apid.New(apid.PrefixTool).String()}, 1, nil, projectRankedToolForTest)

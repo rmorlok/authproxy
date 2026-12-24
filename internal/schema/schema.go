@@ -8,7 +8,7 @@ import (
 	"io/fs"
 	"sync"
 
-	jsonschemav5 "github.com/santhosh-tekuri/jsonschema/v5"
+	"github.com/rmorlok/authproxy/internal/thirdparty/jsonschema"
 )
 
 //go:embed **/schema*.json api/*/schema*.json resources/*/schema*.json
@@ -19,14 +19,14 @@ type schemaIdStruct struct {
 }
 
 var schemaOnce sync.Once
-var schemaCompiler *jsonschemav5.Compiler
+var schemaCompiler *jsonschema.Compiler
 var schemaErr error
-var schemaCache = make(map[string]*jsonschemav5.Schema)
+var schemaCache = make(map[string]*jsonschema.Schema)
 var compileMutex sync.RWMutex
 
 func loadSchemasOnce() error {
 	schemaOnce.Do(func() {
-		schemaCompiler = jsonschemav5.NewCompiler()
+		schemaCompiler = jsonschema.NewCompiler()
 
 		err := fs.WalkDir(schemaFs, ".", func(path string, d fs.DirEntry, err error) error {
 			if err != nil {
@@ -58,15 +58,15 @@ func loadSchemasOnce() error {
 	return schemaErr
 }
 
-// CompileSchema compiles schema bytes with jsonschema/v5. It loads all the
-// referenced schema files that are referenced from the primary file. Concurrent
-// callers share cached schemas; compilation on the shared compiler is serialized.
-func CompileSchema(schemaId string) (*jsonschemav5.Schema, error) {
+// CompileSchema loads the named embedded schema and resolves its references.
+// Concurrent callers share cached schemas, and the shared compiler serializes
+// compilation on cache misses.
+func CompileSchema(schemaId string) (*jsonschema.Schema, error) {
 	if err := loadSchemasOnce(); err != nil {
 		return nil, err
 	}
 
-	var s *jsonschemav5.Schema
+	var s *jsonschema.Schema
 	var ok bool
 	compileMutex.RLock()
 	s, ok = schemaCache[schemaId]

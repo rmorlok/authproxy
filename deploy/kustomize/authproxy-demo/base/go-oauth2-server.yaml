@@ -19,7 +19,7 @@ spec:
     spec:
       containers:
         - name: go-oauth2-server
-          image: ghcr.io/rmorlok/go-oauth2-server@sha256:7b5e621fe57ed4b882a014b613b9d0c5dd58aefb52eab881556da40a61b4a5fa
+          image: ghcr.io/rmorlok/go-oauth2-server@sha256:a372453d6b707085ea54a3ad72181dbea3ddb6968fab65e22d99ba6dd45edea2
           imagePullPolicy: IfNotPresent
           command:
             - go-oauth2-server

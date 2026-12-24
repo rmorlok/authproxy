@@ -173,7 +173,11 @@ func TestToolSetBindingValidationFailureFences(t *testing.T) {
 			attempt.ExpectedEpoch++
 		}, ErrToolSetBindingEpochConflict},
 		{"selector", func(t *testing.T, f *toolSetInventoryFixture, _ *ToolSetBindingValidationAttempt) {
-			_, err := f.db.UpdateToolSetConnectionSelector(f.ctx, f.toolSet.Id, f.toolSet.SelectorRevision, f.toolSet.ConnectionSelector)
+			// Advance the revision without changing membership so the validation attempt is stale.
+			_, err := f.db.WriteToolSetRelease(f.ctx, f.toolSet.Id, ToolSetReleaseWrite{
+				Selector:                 &f.toolSet.ConnectionSelector,
+				ExpectedSelectorRevision: f.toolSet.SelectorRevision,
+			})
 			require.NoError(t, err)
 		}, ErrToolSetSelectorRevisionConflict},
 		{"membership", func(t *testing.T, f *toolSetInventoryFixture, _ *ToolSetBindingValidationAttempt) {

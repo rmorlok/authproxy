@@ -6,7 +6,7 @@ import (
 	"os"
 	"testing"
 
-	jsonschemav5 "github.com/santhosh-tekuri/jsonschema/v5"
+	"github.com/rmorlok/authproxy/internal/thirdparty/jsonschema"
 	"github.com/stretchr/testify/require"
 )
 
@@ -20,14 +20,14 @@ func TestSchema(t *testing.T) {
 	require.NoError(t, json.Unmarshal(schemaBytes, &schemaId))
 	require.Equal(t, SchemaIdUISchema, schemaId.Id)
 
-	c := jsonschemav5.NewCompiler()
+	c := jsonschema.NewCompiler()
 	require.NoError(t, c.AddResource(schemaId.Id, bytes.NewReader(schemaBytes)))
 	_, err = c.Compile(schemaId.Id)
 	require.NoError(t, err)
 }
 
 func TestMarshaledSchemaMatchesContract(t *testing.T) {
-	c := jsonschemav5.NewCompiler()
+	c := jsonschema.NewCompiler()
 	schemaBytes, err := os.ReadFile("./schema.json")
 	require.NoError(t, err)
 	require.NoError(t, c.AddResource(SchemaIdUISchema, bytes.NewReader(schemaBytes)))

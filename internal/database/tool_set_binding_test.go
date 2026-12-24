@@ -151,9 +151,13 @@ func TestToolSetBindingMembership(t *testing.T) {
 				Namespace:   test.scope,
 				MatchLabels: test.labels,
 			}
-			updated, err := db.UpdateToolSetConnectionSelector(ctx, toolSet.Id, 1, selector)
+			// Check membership against the selector revision committed by this release.
+			release, err := db.WriteToolSetRelease(ctx, toolSet.Id, ToolSetReleaseWrite{
+				Selector:                 &selector,
+				ExpectedSelectorRevision: toolSet.SelectorRevision,
+			})
 			require.NoError(t, err)
-			_, err = db.CreateToolSetBinding(ctx, toolSet.Id, candidate.Id, updated.SelectorRevision)
+			_, err = db.CreateToolSetBinding(ctx, toolSet.Id, candidate.Id, release.ToolSet.SelectorRevision)
 			if test.match {
 				require.NoError(t, err)
 			} else {
@@ -167,29 +171,43 @@ func TestToolSetBindingMembership(t *testing.T) {
 // well as the selector revision before creating or retiring an assignment.
 func TestToolSetBindingCurrentPolicyFences(t *testing.T) {
 	ctx, db, toolSet, connection := toolSetBindingParentsForTest(t)
-	updated, err := db.UpdateToolSetConnectionSelector(ctx, toolSet.Id, 1, toolSet.ConnectionSelector)
+
+	// Replacing the selector invalidates the original revision even if the policy is identical.
+	release, err := db.WriteToolSetRelease(ctx, toolSet.Id, ToolSetReleaseWrite{
+		Selector:                 &toolSet.ConnectionSelector,
+		ExpectedSelectorRevision: toolSet.SelectorRevision,
+	})
 	require.NoError(t, err)
-	_, err = db.CreateToolSetBinding(ctx, toolSet.Id, connection.Id, 1)
+	_, err = db.CreateToolSetBinding(ctx, toolSet.Id, connection.Id, toolSet.SelectorRevision)
 	require.ErrorIs(t, err, ErrToolSetSelectorRevisionConflict)
+
+	// The current revision allows creation only when the connection matches.
+	revision := release.ToolSet.SelectorRevision
 	_, err = db.UpdateConnectionLabels(ctx, connection.Id, map[string]string{"env": "dev"})
 	require.NoError(t, err)
-	_, err = db.CreateToolSetBinding(ctx, toolSet.Id, connection.Id, updated.SelectorRevision)
+	_, err = db.CreateToolSetBinding(ctx, toolSet.Id, connection.Id, revision)
 	require.ErrorIs(t, err, ErrToolSetBindingMembershipConflict)
 	_, err = db.UpdateConnectionLabels(ctx, connection.Id, map[string]string{"env": "prod"})
 	require.NoError(t, err)
-	binding, err := db.CreateToolSetBinding(ctx, toolSet.Id, connection.Id, updated.SelectorRevision)
+	binding, err := db.CreateToolSetBinding(ctx, toolSet.Id, connection.Id, revision)
 	require.NoError(t, err)
 
-	selector := toolsetschema.ConnectionSelector{MatchLabels: map[string]string{"env": "dev"}}
-	updated, err = db.UpdateToolSetConnectionSelector(ctx, toolSet.Id, updated.SelectorRevision, selector)
+	// Change policy again and verify that stale removal work is rejected.
+	release, err = db.WriteToolSetRelease(ctx, toolSet.Id, ToolSetReleaseWrite{
+		Selector:                 &toolsetschema.ConnectionSelector{MatchLabels: map[string]string{"env": "dev"}},
+		ExpectedSelectorRevision: revision,
+	})
 	require.NoError(t, err)
-	require.ErrorIs(t, db.DeleteToolSetBinding(ctx, binding.Id, 1, 2), ErrToolSetSelectorRevisionConflict)
+	require.ErrorIs(t, db.DeleteToolSetBinding(ctx, binding.Id, 1, revision), ErrToolSetSelectorRevisionConflict)
+
+	// Removal with the new revision succeeds only once the connection stops matching.
+	revision = release.ToolSet.SelectorRevision
 	_, err = db.UpdateConnectionLabels(ctx, connection.Id, map[string]string{"env": "dev"})
 	require.NoError(t, err)
-	require.ErrorIs(t, db.DeleteToolSetBinding(ctx, binding.Id, 1, updated.SelectorRevision), ErrToolSetBindingMembershipConflict)
+	require.ErrorIs(t, db.DeleteToolSetBinding(ctx, binding.Id, 1, revision), ErrToolSetBindingMembershipConflict)
 	_, err = db.UpdateConnectionLabels(ctx, connection.Id, map[string]string{"env": "prod"})
 	require.NoError(t, err)
-	require.NoError(t, db.DeleteToolSetBinding(ctx, binding.Id, 1, updated.SelectorRevision))
+	require.NoError(t, db.DeleteToolSetBinding(ctx, binding.Id, 1, revision))
 }
 
 // TestToolSetBindingRemovalAndRecreation retains old identity tombstones and

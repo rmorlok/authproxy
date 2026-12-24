@@ -12,6 +12,7 @@ import (
 	"github.com/rmorlok/authproxy/internal/apserde"
 	"github.com/rmorlok/authproxy/internal/httperr"
 	"github.com/rmorlok/authproxy/internal/schema/resources/namespace"
+	"github.com/rmorlok/authproxy/internal/util/pagination"
 )
 
 // GetAuthFromGinContext returns auth info from a request. This auth info can be authenticated or unauthenticated.
@@ -52,6 +53,12 @@ func applyValidatorToGinContext(c *gin.Context, rpv *ResourcePermissionValidator
 
 	ctx := c.Request.Context()
 	ctx = rpv.ContextWith(ctx)
+
+	// List queries save permission-derived filters in their cursors. Bind them
+	// here so every resource route, including nested lists, checks the current
+	// grants and path before a storage provider can restore those filters.
+	ctx = pagination.WithCursorScope(ctx, c.Request.URL.Path, rpv.ra.PermissionFingerprint)
+
 	c.Request = c.Request.WithContext(ctx)
 }
 

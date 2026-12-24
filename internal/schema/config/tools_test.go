@@ -8,8 +8,8 @@ import (
 	"time"
 
 	"github.com/rmorlok/authproxy/internal/schema/common"
+	"github.com/rmorlok/authproxy/internal/thirdparty/jsonschema"
 	"github.com/rmorlok/authproxy/internal/util"
-	jsonschemav5 "github.com/santhosh-tekuri/jsonschema/v5"
 	"github.com/stretchr/testify/require"
 	"gopkg.in/yaml.v3"
 )
@@ -38,7 +38,6 @@ func TestToolInvocationLimitsSerialization(t *testing.T) {
     maxDepth: 32
     maxValues: 50000
     maxRenderSteps: 90000
-    maxNumberDigits: 512
 `
 	// Both native decoders produce the same complete configuration contract.
 	var fromYAML, fromJSON Root
@@ -56,7 +55,6 @@ func TestToolInvocationLimitsSerialization(t *testing.T) {
 	require.Equal(t, 32, *l.MaxDepth)
 	require.Equal(t, 50000, *l.MaxValues)
 	require.Equal(t, 90000, *l.MaxRenderSteps)
-	require.Equal(t, 512, *l.MaxNumberDigits)
 	for _, field := range []struct {
 		value *HumanByteSize
 		bytes uint64
@@ -91,7 +89,7 @@ func TestToolInvocationLimitsSerialization(t *testing.T) {
 }
 
 // TestToolInvocationLimitsValidate checks optionality and every configured
-// ceiling, including machine-sized byte conversion and rational number bounds.
+// ceiling, including machine-sized byte conversion.
 func TestToolInvocationLimitsValidate(t *testing.T) {
 	// Absence selects runtime defaults without modifying the schema object.
 	require.NoError(t, (*Tools)(nil).Validate(nil))
@@ -102,7 +100,7 @@ func TestToolInvocationLimitsValidate(t *testing.T) {
 	require.NoError(t, err)
 	require.JSONEq(t, `{"invocation":{}}`, string(encoded))
 
-	counts := []string{"maxRequests", "maxPendingOperations", "maxStackDepth", "maxDepth", "maxValues", "maxRenderSteps", "maxNumberDigits"}
+	counts := []string{"maxRequests", "maxPendingOperations", "maxStackDepth", "maxDepth", "maxValues", "maxRenderSteps"}
 	bytes := []string{"maxRequestBytes", "maxInputBytes", "maxResponseBytes", "maxOutputBytes", "maxEncodedResultBytes", "maxJavascriptSourceBytes", "maxJavascriptInputBytes", "maxRenderBytes", "maxTransformInputBytes", "maxResponseStreamBytes", "maxResponseHeaderBytes", "maxResponseSourceBytes"}
 	for _, field := range counts {
 		for _, value := range []int{-1, 0, 1} {
@@ -147,9 +145,6 @@ func TestToolInvocationLimitsValidate(t *testing.T) {
 			require.ErrorContains(t, limits.Validate(nil), "$.timeout")
 		}
 	}
-	require.NoError(t, (&ToolInvocationLimits{MaxNumberDigits: util.ToPtr(4096)}).Validate(nil))
-	require.ErrorContains(t, (&ToolInvocationLimits{MaxNumberDigits: util.ToPtr(4097)}).Validate(nil), "$.maxNumberDigits")
-
 	// Root validation includes Tool errors alongside other required configuration.
 	root := &Root{Tools: &Tools{Invocation: &ToolInvocationLimits{MaxRequests: util.ToPtr(0)}}}
 	require.ErrorContains(t, root.Validate(), "$.tools.invocation.maxRequests")
@@ -162,6 +157,7 @@ func TestToolsRejectUnknownFields(t *testing.T) {
 		`{"tools":{"unknown":true}}`,
 		`{"tools":{"invocation":{"unknown":true}}}`,
 		`{"tools":{"invocation":{"max_requests":3}}}`,
+		`{"tools":{"invocation":{"maxNumberDigits":512}}}`,
 	} {
 		// The standard strict utilities cover JSON and JSON-compatible YAML input.
 		var root Root
@@ -173,7 +169,7 @@ func TestToolsRejectUnknownFields(t *testing.T) {
 // TestToolsSchema verifies the published configuration shape using the actual
 // root schema and its dependencies rather than a standalone test projection.
 func TestToolsSchema(t *testing.T) {
-	c := jsonschemav5.NewCompiler()
+	c := jsonschema.NewCompiler()
 	for _, path := range []string{
 		"../resources/namespace/schema.json", "../resources/meta/schema.json", "../auth/schema.json",
 		"../common/schema.json", "../resources/connectors/schema-oauth.json", "../resources/connectors/schema.json",
@@ -187,7 +183,7 @@ func TestToolsSchema(t *testing.T) {
 	// Optional blocks and positive overrides use the same camelCase contract.
 	for _, source := range []string{
 		`{}`, `{"tools":{}}`, `{"tools":{"invocation":{}}}`,
-		`{"tools":{"invocation":{"timeout":"3s","maxRequests":3,"maxInputBytes":"1mib","maxResponseBytes":"8mib","maxOutputBytes":"8mib","maxEncodedResultBytes":"16mib","maxStackDepth":256,"maxRenderBytes":"8mib","maxTransformInputBytes":"16mib","maxResponseStreamBytes":"8mib","maxResponseHeaderBytes":"64kib","maxResponseSourceBytes":"256kib","maxDepth":64,"maxValues":1000000,"maxRenderSteps":1000000,"maxNumberDigits":4096}}}`,
+		`{"tools":{"invocation":{"timeout":"3s","maxRequests":3,"maxInputBytes":"1mib","maxResponseBytes":"8mib","maxOutputBytes":"8mib","maxEncodedResultBytes":"16mib","maxStackDepth":256,"maxRenderBytes":"8mib","maxTransformInputBytes":"16mib","maxResponseStreamBytes":"8mib","maxResponseHeaderBytes":"64kib","maxResponseSourceBytes":"256kib","maxDepth":64,"maxValues":1000000,"maxRenderSteps":1000000}}}`,
 		`{"tools":{"invocation":{"maxJavascriptSourceBytes":"256kib","maxJavascriptInputBytes":"16mib","maxRequestBytes":"1mib","maxPendingOperations":8}}}`,
 		`{"tools":{"invocation":{"maxJavascriptSourceBytes":"1b","maxJavascriptInputBytes":"1b","maxRequestBytes":"1b","maxPendingOperations":1}}}`,
 	} {
@@ -201,7 +197,7 @@ func TestToolsSchema(t *testing.T) {
 		`{"tools":{"unknown":true}}`,
 		`{"tools":{"invocation":{"unknown":true}}}`,
 		`{"tools":{"invocation":{"maxRequests":0}}}`,
-		`{"tools":{"invocation":{"maxNumberDigits":4097}}}`,
+		`{"tools":{"invocation":{"maxNumberDigits":512}}}`,
 		`{"tools":{"invocation":{"maxInputBytes":1024}}}`,
 		`{"tools":{"invocation":{"timeout":60}}}`,
 		`{"tools":{"invocation":{"maxStackDepth":"256"}}}`,

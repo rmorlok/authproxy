@@ -6,8 +6,9 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
-	"strings"
 	"unicode/utf8"
+
+	"github.com/rmorlok/authproxy/internal/schema/common"
 )
 
 // jsonReader constructs a private JSON tree with limits checked before each
@@ -15,7 +16,7 @@ import (
 type jsonReader struct {
 	decoder *json.Decoder   // Token decoder preserves number spelling with UseNumber.
 	ctx     context.Context // Cancellation is checked between tokens.
-	limits  Limits          // Depth, value count, and numeric expansion bounds.
+	limits  Limits          // Depth and value count bounds.
 	values  int             // Values already charged, including open containers.
 }
 
@@ -109,38 +110,9 @@ func (r *jsonReader) read(depth int) (any, error) {
 			return nil, errors.New("unexpected JSON delimiter")
 		}
 	case json.Number:
-		if !numberWithinLimit(string(value), r.limits.MaxNumberDigits) {
+		if !common.JSONNumberWithinLimit(value) {
 			return nil, ErrLimit
 		}
 	}
 	return token, nil
-}
-
-// numberWithinLimit bounds rational expansion without converting the number.
-// A short token such as 1e999999999 must not reach the library's big.Rat parser.
-// The decoder has already checked JSON number syntax, including exponent signs.
-func numberWithinLimit(number string, limit int) bool {
-	mantissa, exponent := number, ""
-	if index := strings.IndexAny(number, "eE"); index >= 0 {
-		mantissa, exponent = number[:index], number[index+1:]
-	}
-	for _, c := range mantissa {
-		if c >= '0' && c <= '9' {
-			if limit == 0 {
-				return false
-			}
-			limit--
-		}
-	}
-	exponent = strings.TrimLeft(exponent, "+-")
-	// Check before multiplying so arbitrary-length exponents cannot overflow.
-	magnitude := 0
-	for _, c := range exponent {
-		digit := int(c - '0')
-		if magnitude > limit/10 || (magnitude == limit/10 && digit > limit%10) {
-			return false
-		}
-		magnitude = magnitude*10 + digit
-	}
-	return true
 }

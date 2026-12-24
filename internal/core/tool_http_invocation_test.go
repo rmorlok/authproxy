@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"strings"
@@ -215,6 +216,43 @@ func TestInvokeHTTPToolPreSendFailures(t *testing.T) {
 				require.NoError(t, err)
 				requireHTTPToolFailure(t, f, result, code, api.ToolExecutionStateNotStarted)
 			}
+		})
+	}
+}
+
+// TestInvokeToolSchemaCompilationLimit keeps native compiler failures safe for
+// a stored revision that exceeds the current schema allowance.
+func TestInvokeToolSchemaCompilationLimit(t *testing.T) {
+	// Sibling definitions keep the JSON shallow while the reference chain
+	// exceeds the native compiler's recursion limit.
+	definitions := map[string]any{"end": true}
+	next := "end"
+	for i := range 520 {
+		name := fmt.Sprintf("private-link%d", i)
+		definitions[name] = map[string]string{"$ref": "#/$defs/" + next}
+		next = name
+	}
+	schema, err := json.Marshal(map[string]any{"type": "object", "$ref": "#/$defs/" + next, "$defs": definitions})
+	require.NoError(t, err)
+
+	for _, executor := range []string{"HTTP", "JavaScript"} {
+		t.Run(executor, func(t *testing.T) {
+			f, _ := toolPreparationFixture(t)
+			if executor == "JavaScript" {
+				f.definition.ProxyHTTP = nil
+				f.definition.Javascript = util.ToPtr(`async function execute() { return true; }`)
+			}
+			f.definition.InputSchema = schema
+			expectHTTPToolDefinition(t, f)
+			expectHTTPToolPreparation(f)
+
+			// Compilation must fail before the transport can be used. The
+			// result contains only the fixed failure and captured identities.
+			auth := toolInvocationAuth(toolInvocationGrant("tool:read"), nil)
+			result, err := f.service.invokeTool(t.Context(), auth, f.snapshot.Revision.ToolId, nil, common.RawJSON(`{}`))
+			require.NoError(t, err)
+			requireHTTPToolFailure(t, f, result, "EXECUTION_LIMIT_EXCEEDED", api.ToolExecutionStateNotStarted)
+			require.False(t, result.Error.Retryable)
 		})
 	}
 }

@@ -99,7 +99,6 @@ type DB interface {
 	DeleteActor(ctx context.Context, id apid.ID) error
 	PutActorLabels(ctx context.Context, id apid.ID, labels map[string]string) (*Actor, error)
 	DeleteActorLabels(ctx context.Context, id apid.ID, keys []string) (*Actor, error)
-	UpdateActorAnnotations(ctx context.Context, id apid.ID, annotations map[string]string) (*Actor, error)
 	PutActorAnnotations(ctx context.Context, id apid.ID, annotations map[string]string) (*Actor, error)
 	DeleteActorAnnotations(ctx context.Context, id apid.ID, keys []string) (*Actor, error)
 	ListActorsBuilder() ListActorsBuilder
@@ -113,7 +112,6 @@ type DB interface {
 	GetConnectorGenerations(ctx context.Context, requested []ConnectorGenerationId) (map[ConnectorGenerationId]*ConnectorWithDefinition, error)
 	GetConnectorGenerationForState(ctx context.Context, id apid.ID, state ConnectorGenerationState) (*ConnectorWithDefinition, error)
 	NewestConnectorGenerationForId(ctx context.Context, id apid.ID) (*ConnectorWithDefinition, error)
-	NewestPublishedConnectorGenerationForId(ctx context.Context, id apid.ID) (*ConnectorWithDefinition, error)
 	UpsertConnectorGeneration(ctx context.Context, cv *ConnectorWithDefinition) error
 	SetConnectorGenerationState(ctx context.Context, id apid.ID, generation uint64, state ConnectorGenerationState) error
 	UpdateConnectorName(ctx context.Context, id apid.ID, name scommon.ResourceName) error
@@ -140,7 +138,6 @@ type DB interface {
 	CreateToolSet(ctx context.Context, toolSet *ToolSet) error
 	GetToolSet(ctx context.Context, id apid.ID) (*ToolSet, error)
 	GetToolSetByName(ctx context.Context, namespace string, name scommon.ResourceName) (*ToolSet, error)
-	UpdateToolSetConnectionSelector(ctx context.Context, id apid.ID, expectedRevision uint64, selector toolsetschema.ConnectionSelector) (*ToolSet, error)
 	DeleteToolSet(ctx context.Context, id apid.ID) error
 
 	// UpdateToolSetMetadata replaces the logical name, user labels, and
@@ -279,10 +276,7 @@ type DB interface {
 	SetConnectionEncryptedConfiguration(ctx context.Context, id apid.ID, encryptedConfig *encfield.EncryptedField) error
 	UpdateConnectionLabels(ctx context.Context, id apid.ID, labels map[string]string) (*Connection, error)
 	PutConnectionLabels(ctx context.Context, id apid.ID, labels map[string]string) (*Connection, error)
-	DeleteConnectionLabels(ctx context.Context, id apid.ID, keys []string) (*Connection, error)
 	UpdateConnectionAnnotations(ctx context.Context, id apid.ID, annotations map[string]string) (*Connection, error)
-	PutConnectionAnnotations(ctx context.Context, id apid.ID, annotations map[string]string) (*Connection, error)
-	DeleteConnectionAnnotations(ctx context.Context, id apid.ID, keys []string) (*Connection, error)
 	UpdateConnectionForGenerationMigration(ctx context.Context, update ConnectionGenerationMigrationUpdate) (*Connection, error)
 	ListConnectionsBuilder() ListConnectionsBuilder
 	ListConnectionsFromCursor(ctx context.Context, cursor string) (ListConnectionsExecutor, error)
@@ -391,11 +385,8 @@ type DB interface {
 	 */
 
 	CreateDataEncryptionKey(ctx context.Context, dek *DataEncryptionKey) error
-	GetDataEncryptionKey(ctx context.Context, id apid.ID) (*DataEncryptionKey, error)
 	GetCurrentDataEncryptionKeyForKey(ctx context.Context, keyId apid.ID) (*DataEncryptionKey, error)
 	UpdateDataEncryptionKeyWrapping(ctx context.Context, dek *DataEncryptionKey) error
-	ClearCurrentDataEncryptionKeyFlagForKey(ctx context.Context, keyId apid.ID) error
-	SetDataEncryptionKeyCurrentFlag(ctx context.Context, id apid.ID, isCurrent bool) error
 	ListDataEncryptionKeysForKey(ctx context.Context, keyId apid.ID) ([]*DataEncryptionKey, error)
 	EnumerateDataEncryptionKeysForKey(
 		ctx context.Context,

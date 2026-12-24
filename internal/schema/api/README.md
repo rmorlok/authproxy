@@ -136,25 +136,29 @@ and construct safe projections. Raw schemas and examples preserve nested nulls
 and number precision through JSON/YAML. A boolean output schema is supported.
 
 `ToolSearchQuery` selects one page using `query`, `labelSelector`, optional
-`toolSetId`, `schema`, `includeUnavailable`, `limit`, and `continue`.
+`toolSetId`, `schema`, `includeUnavailable`, `orderBy`, `limit`, and `continue`.
 `WithDefaults()` selects `schema=none` and a limit of five; explicit limits must
 be between 1 and 100. `includeUnavailable` defaults to false and can include
 permitted tools with unavailable or unknown readiness. Connection selection uses
 `labelSelector=apxy/cxn/-/id=cxn_01example0000001`; there is no separate connection
 list option. Selectors narrow permissions and are applied before pagination.
+`orderBy` accepts `id`, `created_at`, `updated_at`, and `relevance`, optionally
+followed by `asc` or `desc`. The default is ID ascending for lists and relevance
+descending for text searches. Explicit relevance requires a nonblank query.
 
-`ToolDescriptorList` uses the shared v1alpha1 list envelope and an opaque
-`metadata.continue` token. Single describe responses use `ToolDescriptor` itself.
-`AgentConnectionList` similarly returns minimal `AgentConnection` summaries with
-`id`, `name`, and server-computed `canProxy`. Visibility through a tool grant does
-not imply proxy access.
+`GET /agent/tools` returns a `ToolDescriptorList` using the shared v1alpha1
+list envelope and an opaque `metadata.continue` token. Repeat the search options
+with the token to continue. `GET /agent/tools/{id}` uses `ToolDescriptor` itself.
+`GET /agent/connections` returns `AgentConnectionList` with minimal
+`AgentConnection` summaries containing `id`, `name`, and server-computed
+`canProxy`. Visibility through a tool grant does
+not imply proxy access. `AgentConnectionListQuery` accepts `limit` (1–100,
+default 5) and the opaque `continue` token from a previous page.
 
-These are contracts for the future discovery service. The service must parse
-the existing label-selector syntax, authorize before ranking/counting/pagination,
-derive connection labels, bind cursors to caller/query/catalog context, and
-evaluate `canProxy` using the actor/JWT intersection. DTO validation performs
-none of those runtime decisions. It also does not sanitize provider descriptions;
-clients must treat descriptions, schemas, examples, and guidance as data.
+Tool discovery parses the existing label-selector syntax, authorizes before
+ranking and pagination, and binds cursors to caller, query, and catalog context.
+DTO validation checks response shape. Clients must treat provider descriptions,
+schemas, examples, and guidance as data.
 
 ## Connection ToolSet bindings
 
@@ -314,7 +318,8 @@ atomic activation.
 `ToolInvokeRequest` targets a Tool by its immutable ID. Its `spec.arguments`
 must be a JSON object; use `{}` when there are no inputs. Values stay intact,
 including nested nulls and large numbers. The contract validator checks this
-shape; the future admission path will validate against the tool's input schema.
+shape. The invocation path validates them against the captured Tool's input
+schema.
 
 ```yaml
 apiVersion: authproxy.net/v1alpha1
@@ -366,10 +371,11 @@ response status and its result are required. These types follow existing action
 decoding: explicit null for `expectedRevision` or request `status` is treated as
 omission. Constructors wrap supplied values without copying or validating them.
 
-This slice defines contracts only. Routes, permission checks, URL-target
-agreement, execution snapshots, and revision comparison follow in the invocation
-implementation. Producers remain responsible for keeping connection credentials
-and resolved configuration out of result content and diagnostics.
+`POST /tools/{id}/_invoke` uses these contracts and checks URL-target agreement.
+Core captures a Tool revision, checks its connection permissions and revision
+precondition, and executes that revision. Producers remain responsible for
+keeping connection credentials and resolved configuration out of result content
+and diagnostics.
 
 ## Tool results
 
@@ -377,7 +383,7 @@ and resolved configuration out of result content and diagnostics.
 `status.result`. It is an endpoint contract, not a stored resource or background
 task. The surrounding `v1alpha1` API versions the result and its content union;
 there is no separate per-block version field. This package defines validation,
-serialization, and cloning; invocation routes and execution follow later.
+serialization, and cloning for the invocation route and executors.
 
 ```json
 {

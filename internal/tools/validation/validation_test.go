@@ -5,10 +5,12 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/rmorlok/authproxy/internal/schema/common"
+	"github.com/rmorlok/authproxy/internal/thirdparty/jsonschema"
 	"github.com/rmorlok/authproxy/internal/tools/validation"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -17,11 +19,10 @@ import (
 // testLimits gives ordinary fixtures room while keeping every allowance finite.
 func testLimits() validation.Limits {
 	return validation.Limits{
-		MaxInputBytes:   4096,
-		MaxOutputBytes:  4096,
-		MaxDepth:        16,
-		MaxValues:       128,
-		MaxNumberDigits: 64,
+		MaxInputBytes:  4096,
+		MaxOutputBytes: 4096,
+		MaxDepth:       16,
+		MaxValues:      128,
 	}
 }
 
@@ -59,11 +60,10 @@ func TestCompileRejectsInvalidContracts(t *testing.T) {
 // from accidentally enabling unbounded instance-data preparation.
 func TestCompileRequiresPositiveLimits(t *testing.T) {
 	for name, change := range map[string]func(*validation.Limits, int){
-		"input bytes":   func(l *validation.Limits, n int) { l.MaxInputBytes = n },
-		"output bytes":  func(l *validation.Limits, n int) { l.MaxOutputBytes = n },
-		"depth":         func(l *validation.Limits, n int) { l.MaxDepth = n },
-		"values":        func(l *validation.Limits, n int) { l.MaxValues = n },
-		"number digits": func(l *validation.Limits, n int) { l.MaxNumberDigits = n },
+		"input bytes":  func(l *validation.Limits, n int) { l.MaxInputBytes = n },
+		"output bytes": func(l *validation.Limits, n int) { l.MaxOutputBytes = n },
+		"depth":        func(l *validation.Limits, n int) { l.MaxDepth = n },
+		"values":       func(l *validation.Limits, n int) { l.MaxValues = n },
 	} {
 		for _, value := range []int{0, -1} {
 			t.Run(fmt.Sprintf("%s/%d", name, value), func(t *testing.T) {
@@ -78,29 +78,110 @@ func TestCompileRequiresPositiveLimits(t *testing.T) {
 	}
 }
 
-// TestCompileBoundsNumberAllowance keeps caller policy below the unsupported
-// rational exponents that would otherwise panic inside schema validation.
-func TestCompileBoundsNumberAllowance(t *testing.T) {
-	inputSchema := common.RawJSON(`{"type":"object","properties":{"n":{"type":"integer"}}}`)
+// TestCompileWithContextHonorsCancellation verifies that compilation stops for
+// a canceled caller or an expired preparation deadline.
+func TestCompileWithContextHonorsCancellation(t *testing.T) {
+	canceled, cancel := context.WithCancel(t.Context())
+	cancel()
+	expired, expire := context.WithDeadline(t.Context(), time.Unix(0, 0))
+	defer expire()
+	for _, tc := range []struct {
+		name string
+		ctx  context.Context
+		want error
+	}{
+		{"canceled", canceled, context.Canceled},
+		{"expired", expired, context.DeadlineExceeded},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			// Both schemas are valid, so the failure comes from the context.
+			program, err := validation.CompileWithContext(tc.ctx,
+				common.RawJSON(`{"type":"object"}`), common.RawJSON(`true`), testLimits())
+			require.ErrorIs(t, err, tc.want)
+			require.Nil(t, program)
+		})
+	}
+}
+
+// TestCompileRejectsIncompleteEvaluationWork ensures a supplied work allowance
+// configures both bounds. Each zero or negative field is invalid on its own.
+func TestCompileRejectsIncompleteEvaluationWork(t *testing.T) {
+	for _, work := range []jsonschema.WorkLimits{
+		{MaxSteps: 100},
+		{MaxDepth: 16},
+		{MaxSteps: -1, MaxDepth: 16},
+		{MaxSteps: 100, MaxDepth: -1},
+	} {
+		t.Run(fmt.Sprintf("steps-%d-depth-%d", work.MaxSteps, work.MaxDepth), func(t *testing.T) {
+			limits := testLimits()
+			limits.EvaluationWork = work
+			program, err := validation.CompileWithContext(t.Context(), common.RawJSON(`{"type":"object"}`), nil, limits)
+			require.Error(t, err)
+			require.Nil(t, program)
+		})
+	}
+}
+
+// TestValidateEvaluationWorkLimits distinguishes native work exhaustion from
+// JSON data limits and ordinary schema mismatches on each validation path.
+func TestValidateEvaluationWorkLimits(t *testing.T) {
+	schema := common.RawJSON(`{
+		"type":"object",
+		"properties":{"private-field":{"$ref":"#/$defs/label"}},
+		"$defs":{"label":{"type":"string"}}
+	}`)
+	instance := common.RawJSON(`{"private-field":"private-value"}`)
+	for _, tc := range []struct {
+		name string
+		work jsonschema.WorkLimits
+		want error
+	}{
+		{"defaults", jsonschema.WorkLimits{}, nil},
+		{"explicit", jsonschema.WorkLimits{MaxSteps: 1000, MaxDepth: 16}, nil},
+		{"steps", jsonschema.WorkLimits{MaxSteps: 1, MaxDepth: 16}, validation.ErrWorkLimit},
+		{"depth", jsonschema.WorkLimits{MaxSteps: 1000, MaxDepth: 2}, validation.ErrWorkLimit},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			limits := testLimits()
+			limits.EvaluationWork = tc.work
+			program, err := validation.CompileWithContext(t.Context(), schema, schema, limits)
+			require.NoError(t, err, "evaluation overrides must not constrain compilation")
+
+			// Both paths use the same schema and valid instance with separate
+			// work allowances. Neither may expose the private field or value.
+			params, inputErr := program.ValidateInput(t.Context(), instance)
+			outputErr := program.ValidateOutput(t.Context(), instance)
+			if tc.want != nil {
+				require.Nil(t, params)
+				for _, err := range []error{inputErr, outputErr} {
+					require.ErrorIs(t, err, tc.want)
+					require.NotErrorIs(t, err, validation.ErrLimit)
+					require.EqualError(t, err, tc.want.Error())
+				}
+			} else {
+				require.NoError(t, inputErr)
+				require.NoError(t, outputErr)
+				require.Equal(t, map[string]any{"private-field": "private-value"}, params)
+			}
+		})
+	}
+}
+
+// TestDefaultEvaluationWorkAllowsDeepJSON checks that a valid instance at the
+// usual decoded-data depth ceiling can follow recursive local references.
+func TestDefaultEvaluationWorkAllowsDeepJSON(t *testing.T) {
+	const depth = 64
 	limits := testLimits()
-
-	// A permissive caller cannot enable exponents rejected by math/big.
-	limits.MaxNumberDigits = 1_000_002
-	program, err := validation.Compile(inputSchema, nil, limits)
-	require.ErrorContains(t, err, "must not exceed 4096")
-	assert.Nil(t, program)
-
-	// The maximum supported allowance still permits exact integer comparisons.
-	limits.MaxNumberDigits = 4096
-	program, err = validation.Compile(inputSchema, nil, limits)
-	require.NoError(t, err)
-	_, err = program.ValidateInput(context.Background(), common.RawJSON(`{"n":1e4095}`))
+	limits.MaxDepth = depth
+	schema := common.RawJSON(`{"type":"object","properties":{"next":{"$ref":"#"}}}`)
+	program, err := validation.CompileWithContext(t.Context(), schema, schema, limits)
 	require.NoError(t, err)
 
-	// Unsupported expansion is rejected before the library sees the number.
-	params, err := program.ValidateInput(context.Background(), common.RawJSON(`{"n":1e1000001}`))
-	require.ErrorIs(t, err, validation.ErrLimit)
-	assert.Nil(t, params)
+	// Each layer is a JSON object and follows an additional native reference.
+	instance := common.RawJSON(strings.Repeat(`{"next":`, depth-1) + `{}` + strings.Repeat(`}`, depth-1))
+	_, err = program.ValidateInput(t.Context(), instance)
+	require.NoError(t, err)
+	require.NoError(t, program.ValidateOutput(t.Context(), instance))
 }
 
 // TestValidateInputPreservesValues checks exact numbers, allowed extra fields,

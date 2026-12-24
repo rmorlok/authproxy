@@ -152,10 +152,17 @@ Each endpoint's Swagger description lists the fields it accepts. Rows with
 equal values are ordered by ID (or by generation number for generation lists),
 so the order is stable from page to page.
 
-When a response includes a `cursor`, pass it back unchanged to fetch the next
-page. The cursor carries the original filters and order; filter and `orderBy`
-parameters sent with a cursor are ignored. IDs are random rather than
-time-ordered, so request `orderBy=created_at` when you need creation order.
+To fetch the next page, pass `metadata.continue` as the URL-encoded `cursor`
+query parameter on the same collection path. The cursor carries the original
+filters and order. The server ignores new filters and `orderBy` values sent
+with a cursor. IDs are random, so request `orderBy=created_at` on the first
+page when you need creation order.
+
+You can refresh the JWT between pages if it identifies the same actor and
+keeps the same permissions. Changes to the actor's grants, namespace, labels,
+annotations, external ID, or JWT restrictions invalidate the cursor. If you
+still have list access, a stale cursor returns `400 Bad Request`. Restart
+the list with your original filters.
 
 ## Connection resource shape
 
@@ -267,6 +274,69 @@ request events, task history, or other operational projections as if they were
 durable resources. See [connector migration notifications](/operations/connector-generation-migrations/#notifications)
 for the separate actor-specific notification projection and its view actions.
 
+## Agent connection discovery
+
+Use `GET /api/v1/agent/connections?limit=5` on the application or Admin API to
+list connections visible through a permitted current Tool or an effective
+`connections:proxy` grant. A permitted Tool can confer visibility even when
+its connection is unavailable. The `canProxy` flag reports permission to
+send raw proxy requests through the connection.
+
+```json
+{
+  "apiVersion": "authproxy.net/v1alpha1",
+  "kind": "AgentConnectionList",
+  "metadata": {},
+  "items": [
+    {
+      "apiVersion": "authproxy.net/v1alpha1",
+      "kind": "AgentConnection",
+      "id": "cxn_01example0000001",
+      "name": "google-calendar",
+      "canProxy": false
+    }
+  ]
+}
+```
+
+Results are unique by connection ID and ordered by ID ascending. Set `limit`
+between 1 and 100 to control page size (default 5). If `metadata.continue`
+is present, repeat the limit and provide the URL-encoded token in `continue`.
+Changes to caller permissions or the visible catalog require restarting the
+list. Requests without matching grants return an empty `items` array.
+Responses use `Cache-Control: private, no-store`.
+
+## Agent Tool discovery
+
+Use `GET /api/v1/agent/tools` on the application or Admin API to list or search
+Tools permitted by the authenticated request. Search defaults to ready Tools
+and returns an `authproxy.net/v1alpha1` `ToolDescriptorList`. Results default to
+relevance order with search words or Tool ID order without them. An authenticated request
+with no matching grants returns an empty `items` array. Responses use
+`Cache-Control: private, no-store`.
+
+| Query parameter | Meaning |
+| --- | --- |
+| `query` | Optional case-insensitive words matched against Tool names, descriptions, keywords, and labels. Up to 512 bytes and 16 distinct words. |
+| `labelSelector` | Optional [label selector](/concepts/labels-and-annotations/#label-selectors) on Tool labels. Use `apxy/cxn/-/id=<connection-id>` to select a connection's Tools. |
+| `toolSetId` | Optional installed ToolSet ID. |
+| `schema` | Descriptor schema detail. One of `none` (default), `compact`, or `full`. Full descriptors also include bounded usage guidance and examples when provided. |
+| `includeUnavailable` | Include permitted unavailable Tools when `true`. Defaults to `false`. |
+| `orderBy` | `id`, `created_at`, `updated_at`, or `relevance`, optionally followed by `asc` or `desc` (for example, `created_at desc`). Defaults to `id asc` without search words and `relevance desc` with search words. Relevance requires a nonblank query. |
+| `limit` | Page size from 1 to 100. Defaults to 5. |
+| `continue` | Opaque continuation token from a previous search page. |
+
+For example, `GET /api/v1/agent/tools?query=calendar&limit=5` lists up to five
+permitted calendar Tools. When `metadata.continue` is present, repeat the same
+search options with the URL-encoded token to get the next page. A changed
+authorization scope, query, or matching catalog invalidates the token and
+returns `400 Bad Request`. Restart the search to obtain a fresh page.
+
+`GET /api/v1/agent/tools?orderBy=created_at%20desc` lists the most recently
+created permitted Tools first. An explicit ID or timestamp order defaults to
+ascending. Relevance defaults to descending. Timestamp ties use Tool ID in
+the same direction, and relevance ties use ascending Tool ID.
+
 ## Agent Tool descriptor
 
 Use `GET /api/v1/agent/tools/{id}` on the application or Admin API to describe
@@ -283,6 +353,21 @@ may depend on annotation values retain their original content. Use `schema=none`
 to omit both schemas. The `schema` response field reports the detail returned.
 An unsupported value returns `400 Bad Request`.
 
+Full descriptors from search and describe can also return `usage` and
+`examples`. Define them in the Tool's annotations, or in an explicit ToolSet's
+Tool template annotations.
+
+```yaml
+metadata:
+  annotations:
+    agent.authproxy.net/usage: Use the team's calendar slug and set a small limit.
+    agent.authproxy.net/examples: '[{"calendar":"engineering","limit":5}]'
+```
+
+Usage accepts up to 2 KiB of UTF-8 text. Examples accept up to 8 KiB of UTF-8
+JSON and must be an array of argument objects. An invalid or oversized value is
+omitted independently. Request `schema=full` to load these fields.
+
 An authorized Tool with known unavailability still returns `200 OK`, with
 `readiness.state` set to `unavailable` and a reason. For example, its connection
 may need setup. `connectionHealth`, when present, describes probe or credential
@@ -291,6 +376,88 @@ health separately. The descriptor is read-only, and responses use
 
 A missing Tool and a Tool the authenticated caller cannot describe both return
 `404 Not Found`. See the [Tool permission rules](/security/permission-resources-and-verbs/#tool-permissions).
+
+## Tool invocation
+
+Use `POST /api/v1/tools/{id}/_invoke` on the application or Admin API to run an
+authorized Tool. Supply a `ToolInvoke` action with the same Tool ID in the URL
+and `metadata.target.id`. Pass the arguments as an object, including `{}` for
+a Tool without inputs.
+
+```json
+{
+  "apiVersion": "authproxy.net/v1alpha1",
+  "kind": "ToolInvoke",
+  "metadata": {
+    "target": {
+      "apiVersion": "authproxy.net/v1alpha1",
+      "kind": "Tool",
+      "id": "tol_01example0000001"
+    }
+  },
+  "spec": {
+    "expectedRevision": 7,
+    "arguments": { "calendar": "engineering", "limit": 5 }
+  }
+}
+```
+
+The optional positive `expectedRevision` compares the descriptor's revision to the
+current revision at admission. Omit it to use the current revision. Invocation
+always uses the exact revision that passed authorization. The
+[Tool permission rules](/security/permission-resources-and-verbs/#tool-permissions)
+apply to the Tool's bound connection.
+
+A formed result returns `200 OK`, including when the Tool reports an error.
+The response has an empty `spec` and carries the complete result in
+`status.result`.
+
+```json
+{
+  "apiVersion": "authproxy.net/v1alpha1",
+  "kind": "ToolInvoke",
+  "metadata": {
+    "target": {
+      "apiVersion": "authproxy.net/v1alpha1",
+      "kind": "Tool",
+      "id": "tol_01example0000001"
+    }
+  },
+  "spec": {},
+  "status": {
+    "result": {
+      "toolId": "tol_01example0000001",
+      "revision": 7,
+      "invocationId": "tiv_01example0000001",
+      "isError": false,
+      "structuredContent": { "events": [] },
+      "content": [{ "type": "text", "text": "No upcoming events found." }],
+      "metadata": { "connectionId": "cxn_01example0000001" }
+    }
+  }
+}
+```
+
+`structuredContent` can be any JSON value. `content` preserves ordered text,
+images, audio, resource links, and embedded resources. When `isError` is true,
+`error` supplies a public code, message, retry advice, and `executionState`
+of `notStarted`, `mayHaveExecuted`, or `completed`. Treat `mayHaveExecuted`
+as uncertainty about upstream side effects before deciding whether to retry.
+
+HTTP-level failures before a result can be formed use the standard error
+envelope.
+
+| Status | Meaning |
+| --- | --- |
+| `400 Bad Request` | Invalid action, including a mismatch between the URL ID and target ID. Invalid action bodies receive the fixed message `invalid Tool invocation action`. |
+| `401 Unauthorized` | Authentication is missing or invalid. |
+| `404 Not Found` | The Tool is missing or its invocation grants deny the authenticated caller. |
+| `409 Conflict` | The caller is authorized but `expectedRevision` differs. The error is `TOOL_REVISION_CHANGED`. |
+| `413 Content Too Large` | The action exceeds the server's argument byte limit plus 64 KiB of envelope overhead. |
+| `500 Internal Server Error` | AuthProxy could not form a result. |
+
+Invocation uses [`tools.invocation` limits](/reference/configuration/#tool-invocation-limits),
+and responses use `Cache-Control: private, no-store`.
 
 ## ToolSet binding installation status
 

@@ -17,17 +17,22 @@ dimension. Prefer the explicit values below for least-privilege grants.
 |---|---|---|
 | `actors` | `create`, `delete`, `get`, `list`, `update` | Actor records, permissions, labels, annotations, and signing keys |
 | `app-metrics` | `query`, `schema` | Aggregate application-metric queries and metric-schema discovery |
-| `connections` | `create`, `disconnect`, `force_state`, `get`, `list`, `proxy`, `update`, and Tool-defined verbs | Connection setup, configuration, lifecycle, ToolSet binding migration, authenticated proxy requests, agent Tool descriptors, and internal Tool candidate and invocation authorization |
+| `connections` | `create`, `disconnect`, `force_state`, `get`, `list`, `proxy`, `update`, and Tool-defined verbs | Connection setup, configuration, lifecycle, ToolSet binding migration, authenticated proxy requests, agent connection and Tool discovery, and Tool invocation (`POST /tools/{id}/_invoke`) |
 | `connectors` | `archive`, `create`, `disconnect_all`, `force_state`, `get`, `list`, `list/generations`, `update` | Connector definitions, generations, metadata, and lifecycle operations |
 | `keys` | `create`, `delete`, `get`, `list`, `update` | Reusable signing and encryption-key resources; `delete` also gates `DELETE /keys/{id}/unused`, which rejects namespace references and encryption history |
 | `namespaces` | `create`, `get`, `list`, `update` | Namespace records, metadata, and namespace key assignments |
 | `rate_limits` | `create`, `delete`, `get`, `list`, `update` | Rate-limit rules, overrides, and related evaluation endpoints |
-| `request-events` | `get`, `list` | Individual and listed proxy request events |
+| `request-events` | `get`, `list` | Individual and listed proxy request events. Lists intersect the requested namespace with the caller's grants before pagination |
 | `secrets` | `replay` | Unredacted replay of secret-tagged fields in an otherwise authorized API response |
 | `tools` | `create`, `delete`, `get`, `list`, `update` | Management of standalone Tool definitions under `/tools`. Generated Tools are readable here and updated through their ToolSet |
 | `toolsets` | `create`, `delete`, `get`, `list`, `list/generations`, `update` | ToolSet definitions and generations under `/toolsets`. `create` also gates new draft generations. `update` gates logical metadata and selector changes, draft edits, and publication. `get` limits which ToolSets `GET /connections/{id}/toolsets` returns. `list/generations` also gates the target of a binding migration |
 | `task_monitoring` | `get`, `list`, `manage` | Asynq queue, server, scheduler, and task inspection or mutation |
 | `workflow_monitoring` | `get`, `list`, `manage` | Workflow instance inspection, cancellation, and removal |
+
+For [paginated lists](/reference/api/#list-order-and-pagination), the cursor
+is valid only for the same collection path, actor, and authorization context.
+Changing JWT restrictions invalidates the cursor even if the new token still
+allows the route.
 
 ## Specialized Verbs
 
@@ -59,22 +64,36 @@ Tool's namespace. The bound connection must be in that same namespace. Granting
 `tools:update` lets an actor change what an executable Tool does, so treat it
 as trusted administration.
 
-`GET /agent/tools/{id}` checks the verbs declared by the captured Tool revision
-on the `connections` resource, using the bound connection's namespace and ID.
-At least one of those exact verbs must be allowed by both the actor and any JWT
-restrictions. A missing Tool and a Tool the authenticated caller cannot describe
-both return `404 Not Found`.
+`GET /agent/tools/{id}` and `POST /tools/{id}/_invoke` check the verbs declared
+by the captured Tool revision on the `connections` resource, using the bound
+connection's namespace and ID. At least one of those exact verbs must be
+allowed by both the actor and any JWT restrictions. A missing Tool and a Tool
+the authenticated caller cannot describe or invoke both return `404 Not Found`.
+An authorized invocation with a stale `spec.expectedRevision` returns `409 Conflict`.
+
+`GET /agent/tools` applies the same alias check to each matching Tool before
+ranking and pagination. Search returns only permitted Tools. A request without
+matching grants receives an empty page. Label and ToolSet selectors narrow
+the authorized result set. Continuations bind the caller's permissions and
+search options to the matching catalog.
+
+`GET /agent/connections` returns the minimal identity for each connection
+with a current permitted Tool or an effective `connections:proxy` grant.
+`canProxy` reports the effective proxy grant. Connection management reads and
+lists require their separate `connections:get` and `connections:list` grants.
 
 For example, if a Tool declares `tool:read` and `tool:inspect`, granting the
 actor only `tool:read` and the JWT only `tool:inspect` does not authorize it.
 Granting both the same verb does. A broad administrator grant is still narrowed
 by JWT restrictions.
 
-A Tool alias alone can authorize its descriptor. Tool management uses separate
-`tools` grants, and connection proxy requests require a separate
-`connections:proxy` grant. In verb matching, `tool:*` is a literal string and
-`*` is the wildcard. Internal Tool candidate scans and invocation use the same
-alias check.
+A matching Tool alias is sufficient for its descriptor and invocation. Tool
+management uses separate `tools` grants, and raw connection proxy requests
+require a separate `connections:proxy` grant. In verb matching, `tool:*` is a
+literal string and `*` is the wildcard.
+
+See [Tool invocation](/reference/api/#tool-invocation) for the request and result
+contract.
 
 ## ToolSet permissions
 

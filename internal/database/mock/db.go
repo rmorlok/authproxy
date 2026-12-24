@@ -319,20 +319,6 @@ func (mr *MockDBMockRecorder) ClaimResourceChanges(ctx, limit, lease interface{}
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ClaimResourceChanges", reflect.TypeOf((*MockDB)(nil).ClaimResourceChanges), ctx, limit, lease)
 }
 
-// ClearCurrentDataEncryptionKeyFlagForKey mocks base method.
-func (m *MockDB) ClearCurrentDataEncryptionKeyFlagForKey(ctx context.Context, keyId apid.ID) error {
-	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "ClearCurrentDataEncryptionKeyFlagForKey", ctx, keyId)
-	ret0, _ := ret[0].(error)
-	return ret0
-}
-
-// ClearCurrentDataEncryptionKeyFlagForKey indicates an expected call of ClearCurrentDataEncryptionKeyFlagForKey.
-func (mr *MockDBMockRecorder) ClearCurrentDataEncryptionKeyFlagForKey(ctx, keyId interface{}) *gomock.Call {
-	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ClearCurrentDataEncryptionKeyFlagForKey", reflect.TypeOf((*MockDB)(nil).ClearCurrentDataEncryptionKeyFlagForKey), ctx, keyId)
-}
-
 // CountPendingResourceChanges mocks base method.
 func (m *MockDB) CountPendingResourceChanges(ctx context.Context) (*database.ResourceChangeBacklog, error) {
 	m.ctrl.T.Helper()
@@ -590,36 +576,6 @@ func (m *MockDB) DeleteConnection(ctx context.Context, id apid.ID) error {
 func (mr *MockDBMockRecorder) DeleteConnection(ctx, id interface{}) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "DeleteConnection", reflect.TypeOf((*MockDB)(nil).DeleteConnection), ctx, id)
-}
-
-// DeleteConnectionAnnotations mocks base method.
-func (m *MockDB) DeleteConnectionAnnotations(ctx context.Context, id apid.ID, keys []string) (*database.Connection, error) {
-	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "DeleteConnectionAnnotations", ctx, id, keys)
-	ret0, _ := ret[0].(*database.Connection)
-	ret1, _ := ret[1].(error)
-	return ret0, ret1
-}
-
-// DeleteConnectionAnnotations indicates an expected call of DeleteConnectionAnnotations.
-func (mr *MockDBMockRecorder) DeleteConnectionAnnotations(ctx, id, keys interface{}) *gomock.Call {
-	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "DeleteConnectionAnnotations", reflect.TypeOf((*MockDB)(nil).DeleteConnectionAnnotations), ctx, id, keys)
-}
-
-// DeleteConnectionLabels mocks base method.
-func (m *MockDB) DeleteConnectionLabels(ctx context.Context, id apid.ID, keys []string) (*database.Connection, error) {
-	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "DeleteConnectionLabels", ctx, id, keys)
-	ret0, _ := ret[0].(*database.Connection)
-	ret1, _ := ret[1].(error)
-	return ret0, ret1
-}
-
-// DeleteConnectionLabels indicates an expected call of DeleteConnectionLabels.
-func (mr *MockDBMockRecorder) DeleteConnectionLabels(ctx, id, keys interface{}) *gomock.Call {
-	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "DeleteConnectionLabels", reflect.TypeOf((*MockDB)(nil).DeleteConnectionLabels), ctx, id, keys)
 }
 
 // DeleteConnector mocks base method.
@@ -1129,21 +1085,6 @@ func (m *MockDB) GetCurrentToolRevision(ctx context.Context, id apid.ID) (*datab
 func (mr *MockDBMockRecorder) GetCurrentToolRevision(ctx, id interface{}) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetCurrentToolRevision", reflect.TypeOf((*MockDB)(nil).GetCurrentToolRevision), ctx, id)
-}
-
-// GetDataEncryptionKey mocks base method.
-func (m *MockDB) GetDataEncryptionKey(ctx context.Context, id apid.ID) (*database.DataEncryptionKey, error) {
-	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "GetDataEncryptionKey", ctx, id)
-	ret0, _ := ret[0].(*database.DataEncryptionKey)
-	ret1, _ := ret[1].(error)
-	return ret0, ret1
-}
-
-// GetDataEncryptionKey indicates an expected call of GetDataEncryptionKey.
-func (mr *MockDBMockRecorder) GetDataEncryptionKey(ctx, id interface{}) *gomock.Call {
-	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetDataEncryptionKey", reflect.TypeOf((*MockDB)(nil).GetDataEncryptionKey), ctx, id)
 }
 
 // GetKey mocks base method.
@@ -1958,21 +1899,6 @@ func (mr *MockDBMockRecorder) NewestConnectorGenerationForId(ctx, id interface{}
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "NewestConnectorGenerationForId", reflect.TypeOf((*MockDB)(nil).NewestConnectorGenerationForId), ctx, id)
 }
 
-// NewestPublishedConnectorGenerationForId mocks base method.
-func (m *MockDB) NewestPublishedConnectorGenerationForId(ctx context.Context, id apid.ID) (*database.ConnectorWithDefinition, error) {
-	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "NewestPublishedConnectorGenerationForId", ctx, id)
-	ret0, _ := ret[0].(*database.ConnectorWithDefinition)
-	ret1, _ := ret[1].(error)
-	return ret0, ret1
-}
-
-// NewestPublishedConnectorGenerationForId indicates an expected call of NewestPublishedConnectorGenerationForId.
-func (mr *MockDBMockRecorder) NewestPublishedConnectorGenerationForId(ctx, id interface{}) *gomock.Call {
-	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "NewestPublishedConnectorGenerationForId", reflect.TypeOf((*MockDB)(nil).NewestPublishedConnectorGenerationForId), ctx, id)
-}
-
 // NotificationViewedMap mocks base method.
 func (m *MockDB) NotificationViewedMap(ctx context.Context, actorID apid.ID, ids []apid.ID) (map[apid.ID]time.Time, error) {
 	m.ctrl.T.Helper()
@@ -2090,21 +2016,6 @@ func (m *MockDB) PutActorLabels(ctx context.Context, id apid.ID, labels map[stri
 func (mr *MockDBMockRecorder) PutActorLabels(ctx, id, labels interface{}) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "PutActorLabels", reflect.TypeOf((*MockDB)(nil).PutActorLabels), ctx, id, labels)
-}
-
-// PutConnectionAnnotations mocks base method.
-func (m *MockDB) PutConnectionAnnotations(ctx context.Context, id apid.ID, annotations map[string]string) (*database.Connection, error) {
-	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "PutConnectionAnnotations", ctx, id, annotations)
-	ret0, _ := ret[0].(*database.Connection)
-	ret1, _ := ret[1].(error)
-	return ret0, ret1
-}
-
-// PutConnectionAnnotations indicates an expected call of PutConnectionAnnotations.
-func (mr *MockDBMockRecorder) PutConnectionAnnotations(ctx, id, annotations interface{}) *gomock.Call {
-	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "PutConnectionAnnotations", reflect.TypeOf((*MockDB)(nil).PutConnectionAnnotations), ctx, id, annotations)
 }
 
 // PutConnectionLabels mocks base method.
@@ -2528,20 +2439,6 @@ func (mr *MockDBMockRecorder) SetCursorEncryptor(e interface{}) *gomock.Call {
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "SetCursorEncryptor", reflect.TypeOf((*MockDB)(nil).SetCursorEncryptor), e)
 }
 
-// SetDataEncryptionKeyCurrentFlag mocks base method.
-func (m *MockDB) SetDataEncryptionKeyCurrentFlag(ctx context.Context, id apid.ID, isCurrent bool) error {
-	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "SetDataEncryptionKeyCurrentFlag", ctx, id, isCurrent)
-	ret0, _ := ret[0].(error)
-	return ret0
-}
-
-// SetDataEncryptionKeyCurrentFlag indicates an expected call of SetDataEncryptionKeyCurrentFlag.
-func (mr *MockDBMockRecorder) SetDataEncryptionKeyCurrentFlag(ctx, id, isCurrent interface{}) *gomock.Call {
-	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "SetDataEncryptionKeyCurrentFlag", reflect.TypeOf((*MockDB)(nil).SetDataEncryptionKeyCurrentFlag), ctx, id, isCurrent)
-}
-
 // SetKeyState mocks base method.
 func (m *MockDB) SetKeyState(ctx context.Context, id apid.ID, state database.KeyState) error {
 	m.ctrl.T.Helper()
@@ -2595,21 +2492,6 @@ func (m *MockDB) SetResourceChangesCommittedHook(hook func()) {
 func (mr *MockDBMockRecorder) SetResourceChangesCommittedHook(hook interface{}) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "SetResourceChangesCommittedHook", reflect.TypeOf((*MockDB)(nil).SetResourceChangesCommittedHook), hook)
-}
-
-// UpdateActorAnnotations mocks base method.
-func (m *MockDB) UpdateActorAnnotations(ctx context.Context, id apid.ID, annotations map[string]string) (*database.Actor, error) {
-	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "UpdateActorAnnotations", ctx, id, annotations)
-	ret0, _ := ret[0].(*database.Actor)
-	ret1, _ := ret[1].(error)
-	return ret0, ret1
-}
-
-// UpdateActorAnnotations indicates an expected call of UpdateActorAnnotations.
-func (mr *MockDBMockRecorder) UpdateActorAnnotations(ctx, id, annotations interface{}) *gomock.Call {
-	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "UpdateActorAnnotations", reflect.TypeOf((*MockDB)(nil).UpdateActorAnnotations), ctx, id, annotations)
 }
 
 // UpdateActorName mocks base method.
@@ -2922,21 +2804,6 @@ func (m *MockDB) UpdateStandaloneTool(ctx context.Context, tool *database.Tool, 
 func (mr *MockDBMockRecorder) UpdateStandaloneTool(ctx, tool, expectedRevision, definition, digest interface{}) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "UpdateStandaloneTool", reflect.TypeOf((*MockDB)(nil).UpdateStandaloneTool), ctx, tool, expectedRevision, definition, digest)
-}
-
-// UpdateToolSetConnectionSelector mocks base method.
-func (m *MockDB) UpdateToolSetConnectionSelector(ctx context.Context, id apid.ID, expectedRevision uint64, selector toolsets.ConnectionSelector) (*database.ToolSet, error) {
-	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "UpdateToolSetConnectionSelector", ctx, id, expectedRevision, selector)
-	ret0, _ := ret[0].(*database.ToolSet)
-	ret1, _ := ret[1].(error)
-	return ret0, ret1
-}
-
-// UpdateToolSetConnectionSelector indicates an expected call of UpdateToolSetConnectionSelector.
-func (mr *MockDBMockRecorder) UpdateToolSetConnectionSelector(ctx, id, expectedRevision, selector interface{}) *gomock.Call {
-	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "UpdateToolSetConnectionSelector", reflect.TypeOf((*MockDB)(nil).UpdateToolSetConnectionSelector), ctx, id, expectedRevision, selector)
 }
 
 // UpdateToolSetGenerationDraft mocks base method.

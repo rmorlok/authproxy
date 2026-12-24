@@ -605,32 +605,6 @@ func (s *service) NewestConnectorGenerationForId(ctx context.Context, id apid.ID
 	return &result, nil
 }
 
-func (s *service) NewestPublishedConnectorGenerationForId(ctx context.Context, id apid.ID) (*ConnectorWithDefinition, error) {
-	var result ConnectorWithDefinition
-	err := s.selectConnectorGenerations().
-		Where(sq.Eq{
-			"dv.connector_id": id,
-			"dv.state":        []ConnectorGenerationState{ConnectorGenerationStatePrimary, ConnectorGenerationStateActive},
-			"dv.deleted_at":   nil,
-			"c.deleted_at":    nil,
-		}).
-		OrderBy("dv.generation DESC").
-		Limit(1).
-		RunWith(s.db).
-		QueryRow().
-		Scan(result.fields()...)
-
-	if err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return nil, ErrNotFound
-		}
-
-		return nil, err
-	}
-
-	return &result, nil
-}
-
 type ConnectorGenerationOrderByField string
 
 const (

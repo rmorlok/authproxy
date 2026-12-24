@@ -7,8 +7,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cschleiden/go-workflows/backend/sqlite"
+	"github.com/cschleiden/go-workflows/client"
 	"github.com/cschleiden/go-workflows/registry"
 	"github.com/cschleiden/go-workflows/tester"
+	wfworker "github.com/cschleiden/go-workflows/worker"
 	wflib "github.com/cschleiden/go-workflows/workflow"
 	"github.com/rmorlok/authproxy/internal/apid"
 	"github.com/rmorlok/authproxy/internal/core/iface"
@@ -29,8 +32,7 @@ func TestMigrateConnectionGenerationWorkflowReconcilesToolSets(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			connectionID := apid.New(apid.PrefixConnection)
-			workflowTester := tester.NewWorkflowTester[any](migrateConnectionGenerationWorkflowV1)
-			activity := func(context.Context, apid.ID, uint64) error { return nil }
+			var activities testifymock.Mock
 
 			// Existing apply retries finish before the independently retried
 			// enqueue activity starts. A successful apply runs exactly once.
@@ -38,34 +40,73 @@ func TestMigrateConnectionGenerationWorkflowReconcilesToolSets(t *testing.T) {
 			if tc.applyErr != nil {
 				applyAttempts = wflib.DefaultActivityOptions.RetryOptions.MaxAttempts
 			}
-			applyCall := workflowTester.OnActivityByName(
-				ActivityNameMigrateConnectionGenerationApplyV1, activity,
-				testifymock.Anything, connectionID, uint64(2),
+			applyCall := activities.On(
+				ActivityNameMigrateConnectionGenerationApplyV1, connectionID, uint64(2),
 			).Return(tc.applyErr).Times(applyAttempts)
-			failedEnqueue := workflowTester.OnActivityByName(
-				ActivityNameMigrateConnectionGenerationReconcileToolSetsV1, activity,
-				testifymock.Anything, connectionID, uint64(2),
+			failedEnqueue := activities.On(
+				ActivityNameMigrateConnectionGenerationReconcileToolSetsV1, connectionID, uint64(2),
 			).Return(errors.New("queue unavailable")).Once().NotBefore(applyCall)
-			workflowTester.OnActivityByName(
-				ActivityNameMigrateConnectionGenerationReconcileToolSetsV1, activity,
-				testifymock.Anything, connectionID, uint64(2),
+			activities.On(
+				ActivityNameMigrateConnectionGenerationReconcileToolSetsV1, connectionID, uint64(2),
 			).Return(nil).Once().NotBefore(failedEnqueue)
 
-			// Recovery still runs after an apply error, while the workflow
-			// preserves that error rather than reporting a successful migration.
-			workflowTester.Execute(context.Background(), migrateConnectionGenerationWorkflowInputV1{
+			// Recovery still runs after an apply error and preserves that error.
+			err := runMigrationWithMockActivities(t, &activities, migrateConnectionGenerationWorkflowInputV1{
 				ConnectionID: connectionID, TargetGeneration: 2, Timeout: time.Minute,
 			})
-			require.True(t, workflowTester.WorkflowFinished())
-			_, err := workflowTester.WorkflowResult()
 			if tc.applyErr != nil {
 				require.ErrorContains(t, err, tc.applyErr.Error())
 			} else {
 				require.NoError(t, err)
 			}
-			workflowTester.AssertExpectations(t)
+			activities.AssertExpectations(t)
 		})
 	}
+}
+
+// runMigrationWithMockActivities runs one migration on an isolated worker and
+// returns its result. The virtual-clock tester can stall when an immediate
+// retry and the migration deadline are pending together. A worker processes
+// both timers from the workflow history without switching clock modes.
+func runMigrationWithMockActivities(
+	t *testing.T,
+	activities *testifymock.Mock,
+	input migrateConnectionGenerationWorkflowInputV1,
+) error {
+	t.Helper()
+	backend := sqlite.NewInMemoryBackend()
+	defer backend.Close()
+	options := wfworker.DefaultOptions
+	options.WorkflowPollers, options.ActivityPollers = 1, 1
+	options.WorkflowPollingInterval, options.ActivityPollingInterval = 10*time.Millisecond, 10*time.Millisecond
+	worker := wfworker.New(backend, &options)
+	require.NoError(t, worker.RegisterWorkflow(migrateConnectionGenerationWorkflowV1))
+
+	// Route both durable activity names through the same ordered expectations.
+	for _, name := range []string{
+		ActivityNameMigrateConnectionGenerationApplyV1,
+		ActivityNameMigrateConnectionGenerationReconcileToolSetsV1,
+	} {
+		activity := func(_ context.Context, id apid.ID, generation uint64) error {
+			return activities.MethodCalled(name, id, generation).Error(0)
+		}
+		require.NoError(t, worker.RegisterActivity(activity, registry.WithName(name)))
+	}
+
+	// Stop and drain the worker before closing its in-memory workflow store.
+	ctx, cancel := context.WithCancel(t.Context())
+	defer func() {
+		cancel()
+		require.NoError(t, worker.WaitForCompletion())
+	}()
+	require.NoError(t, worker.Start(ctx))
+	c := client.New(backend)
+	instance, err := c.CreateWorkflowInstance(ctx, client.WorkflowInstanceOptions{
+		InstanceID: migrateConnectionGenerationWorkflowInstanceID(input.ConnectionID),
+	}, migrateConnectionGenerationWorkflowV1, input)
+	require.NoError(t, err)
+	_, err = client.GetWorkflowResult[any](ctx, c, instance, 10*time.Second)
+	return err
 }
 
 // TestMigrateConnectionGenerationWorkflowToolSetReconciliationTimeout checks that

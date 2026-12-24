@@ -61,7 +61,7 @@
     "eslint-plugin-jsx-a11y": "^6.10.2",
     "eslint-plugin-react": "^7.37.5",
     "eslint-plugin-react-hooks": "^7.0.1",
-    "jsdom": "^24.0.0",
+    "jsdom": "^27.4.0",
     "storybook": "^8.6.19",
     "typescript": "latest",
     "vite": "^6.4.4",

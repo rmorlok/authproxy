@@ -578,6 +578,181 @@ const docTemplateadmin_api = `{
                 ]
             }
         },
+        "/agent/connections": {
+            "get": {
+                "description": "Return minimal connection identities visible through permitted Tools or raw proxy grants, ordered by ID. canProxy reports effective raw proxy permission. Repeat the limit with the opaque continuation to obtain the next page.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "agent"
+                ],
+                "summary": "List permitted agent connections",
+                "parameters": [
+                    {
+                        "maximum": 100,
+                        "minimum": 1,
+                        "type": "integer",
+                        "default": 5,
+                        "description": "Page size",
+                        "name": "limit",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Opaque continuation from the preceding page",
+                        "name": "continue",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/openapi.ListAgentConnectionsResponseJson"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/routes.ErrorResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/routes.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/routes.ErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/routes.ErrorResponse"
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ]
+            }
+        },
+        "/agent/tools": {
+            "get": {
+                "description": "List or search permitted Tool usage descriptors. Only ready Tools are included by default. Repeat the search options with the opaque continuation to obtain the next page.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "agent"
+                ],
+                "summary": "Search permitted Tools",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Search words across Tool names, descriptions, keywords, and labels",
+                        "name": "query",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Tool label selector",
+                        "name": "labelSelector",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Installed ToolSet ID",
+                        "name": "toolSetId",
+                        "in": "query"
+                    },
+                    {
+                        "enum": [
+                            "none",
+                            "compact",
+                            "full"
+                        ],
+                        "type": "string",
+                        "default": "none",
+                        "description": "Schema detail",
+                        "name": "schema",
+                        "in": "query"
+                    },
+                    {
+                        "type": "boolean",
+                        "default": false,
+                        "description": "Include permitted unavailable Tools",
+                        "name": "includeUnavailable",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Order by id, created_at, updated_at, or relevance, optionally followed by asc or desc. Defaults to id asc without query or relevance desc with query. Relevance requires query.",
+                        "name": "orderBy",
+                        "in": "query"
+                    },
+                    {
+                        "maximum": 100,
+                        "minimum": 1,
+                        "type": "integer",
+                        "default": 5,
+                        "description": "Page size",
+                        "name": "limit",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Opaque continuation from the preceding page",
+                        "name": "continue",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/openapi.ListToolDescriptorsResponseJson"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/routes.ErrorResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/routes.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/routes.ErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/routes.ErrorResponse"
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ]
+            }
+        },
         "/agent/tools/{id}": {
             "get": {
                 "description": "Return one Tool's authorized usage descriptor. Denied and missing Tools both return 404.",
@@ -6041,6 +6216,94 @@ const docTemplateadmin_api = `{
                 ]
             }
         },
+        "/tools/{id}/_invoke": {
+            "post": {
+                "description": "Invoke through a matching Tool verb on the bound connection. Denied and missing Tools both return 404. An authorized stale expectedRevision returns 409. A formed Tool result, including a Tool error, returns 200.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "tools"
+                ],
+                "summary": "Invoke a Tool",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Tool ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "Tool invocation action",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/openapi.ToolInvokeRequestJson"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/openapi.ToolInvokeResponseJson"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/routes.ErrorResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/routes.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/routes.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/routes.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict",
+                        "schema": {
+                            "$ref": "#/definitions/routes.ErrorResponse"
+                        }
+                    },
+                    "413": {
+                        "description": "Request Entity Too Large",
+                        "schema": {
+                            "$ref": "#/definitions/routes.ErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/routes.ErrorResponse"
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ]
+            }
+        },
         "/toolsets": {
             "get": {
                 "description": "List ToolSets visible to the caller, each in its default projection",
@@ -6730,6 +6993,26 @@ const docTemplateadmin_api = `{
                 }
             }
         },
+        "api.AgentConnectionSummary": {
+            "type": "object",
+            "properties": {
+                "apiVersion": {
+                    "$ref": "#/definitions/meta.APIVersion"
+                },
+                "canProxy": {
+                    "type": "boolean"
+                },
+                "id": {
+                    "type": "string"
+                },
+                "kind": {
+                    "type": "string"
+                },
+                "name": {
+                    "type": "string"
+                }
+            }
+        },
         "api.ConnectionInitiateSpec": {
             "type": "object",
             "properties": {
@@ -6891,6 +7174,60 @@ const docTemplateadmin_api = `{
                 }
             }
         },
+        "api.ToolContentAnnotations": {
+            "type": "object",
+            "properties": {
+                "audience": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "lastModified": {
+                    "type": "string"
+                },
+                "priority": {
+                    "type": "number"
+                }
+            }
+        },
+        "api.ToolContentIcon": {
+            "type": "object",
+            "properties": {
+                "mimeType": {
+                    "type": "string"
+                },
+                "sizes": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "src": {
+                    "type": "string"
+                },
+                "theme": {
+                    "type": "string"
+                }
+            }
+        },
+        "api.ToolContentType": {
+            "type": "string",
+            "enum": [
+                "text",
+                "image",
+                "audio",
+                "resource_link",
+                "resource"
+            ],
+            "x-enum-varnames": [
+                "ToolContentTypeText",
+                "ToolContentTypeImage",
+                "ToolContentTypeAudio",
+                "ToolContentTypeResourceLink",
+                "ToolContentTypeResource"
+            ]
+        },
         "api.ToolDescriptorHints": {
             "type": "object",
             "properties": {
@@ -6904,6 +7241,19 @@ const docTemplateadmin_api = `{
                     "$ref": "#/definitions/api.ToolHint"
                 }
             }
+        },
+        "api.ToolExecutionState": {
+            "type": "string",
+            "enum": [
+                "notStarted",
+                "mayHaveExecuted",
+                "completed"
+            ],
+            "x-enum-varnames": [
+                "ToolExecutionStateNotStarted",
+                "ToolExecutionStateMayHaveExecuted",
+                "ToolExecutionStateCompleted"
+            ]
         },
         "api.ToolHint": {
             "type": "object",
@@ -6953,6 +7303,20 @@ const docTemplateadmin_api = `{
                 "ToolReadinessStateUnavailable",
                 "ToolReadinessStateUnknown"
             ]
+        },
+        "api.ToolResultMetadata": {
+            "type": "object",
+            "properties": {
+                "catalogRevision": {
+                    "type": "integer"
+                },
+                "connectionId": {
+                    "type": "string"
+                },
+                "toolSetGeneration": {
+                    "type": "integer"
+                }
+            }
         },
         "api.ToolSchemaDetail": {
             "type": "string",
@@ -8055,6 +8419,36 @@ const docTemplateadmin_api = `{
                 }
             }
         },
+        "openapi.ListAgentConnectionsResponseJson": {
+            "type": "object",
+            "required": [
+                "apiVersion",
+                "items",
+                "kind",
+                "metadata"
+            ],
+            "properties": {
+                "apiVersion": {
+                    "type": "string",
+                    "enum": [
+                        "authproxy.net/v1alpha1"
+                    ],
+                    "example": "authproxy.net/v1alpha1"
+                },
+                "items": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/api.AgentConnectionSummary"
+                    }
+                },
+                "kind": {
+                    "type": "string"
+                },
+                "metadata": {
+                    "$ref": "#/definitions/v1alpha1.ListMeta"
+                }
+            }
+        },
         "openapi.ListKeysResponseJson": {
             "description": "Paginated list of keys",
             "type": "object",
@@ -8139,6 +8533,36 @@ const docTemplateadmin_api = `{
                     "type": "array",
                     "items": {
                         "$ref": "#/definitions/openapi.RateLimitJson"
+                    }
+                },
+                "kind": {
+                    "type": "string"
+                },
+                "metadata": {
+                    "$ref": "#/definitions/v1alpha1.ListMeta"
+                }
+            }
+        },
+        "openapi.ListToolDescriptorsResponseJson": {
+            "type": "object",
+            "required": [
+                "apiVersion",
+                "items",
+                "kind",
+                "metadata"
+            ],
+            "properties": {
+                "apiVersion": {
+                    "type": "string",
+                    "enum": [
+                        "authproxy.net/v1alpha1"
+                    ],
+                    "example": "authproxy.net/v1alpha1"
+                },
+                "items": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/openapi.ToolDescriptorJson"
                     }
                 },
                 "kind": {
@@ -9391,6 +9815,69 @@ const docTemplateadmin_api = `{
                 }
             }
         },
+        "openapi.ToolContentBlockJson": {
+            "type": "object",
+            "required": [
+                "type"
+            ],
+            "properties": {
+                "annotations": {
+                    "$ref": "#/definitions/api.ToolContentAnnotations"
+                },
+                "data": {
+                    "type": "string",
+                    "format": "byte"
+                },
+                "description": {
+                    "type": "string"
+                },
+                "icons": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/api.ToolContentIcon"
+                    }
+                },
+                "mimeType": {
+                    "type": "string"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "provider": {
+                    "type": "object",
+                    "additionalProperties": true
+                },
+                "resource": {
+                    "$ref": "#/definitions/openapi.ToolResourceContentJson"
+                },
+                "size": {
+                    "type": "integer"
+                },
+                "text": {
+                    "type": "string"
+                },
+                "title": {
+                    "type": "string"
+                },
+                "type": {
+                    "enum": [
+                        "text",
+                        "image",
+                        "audio",
+                        "resource_link",
+                        "resource"
+                    ],
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/api.ToolContentType"
+                        }
+                    ]
+                },
+                "uri": {
+                    "type": "string"
+                }
+            }
+        },
         "openapi.ToolDescriptorJson": {
             "type": "object",
             "properties": {
@@ -9427,7 +9914,7 @@ const docTemplateadmin_api = `{
                     "$ref": "#/definitions/api.ToolDescriptorHints"
                 },
                 "inputSchema": {
-                    "description": "InputSchema is a JSON Schema 2020-12 object. Its root declares type object\nfor the Tool's arguments when schema detail is full.",
+                    "description": "InputSchema is a JSON Schema 2020-12 object. Its root declares type object\nfor the Tool's arguments when schema detail is compact or full.",
                     "type": "object",
                     "additionalProperties": true
                 },
@@ -9438,7 +9925,7 @@ const docTemplateadmin_api = `{
                     "type": "string"
                 },
                 "outputSchema": {
-                    "description": "OutputSchema is a JSON Schema 2020-12 object or boolean, included with full\ndetail when defined. Swagger 2 cannot express this union,\nso its documentation type is unconstrained."
+                    "description": "OutputSchema is a JSON Schema 2020-12 object or boolean, included with\ncompact or full detail when defined. Swagger 2 cannot express this union,\nso its documentation type is unconstrained."
                 },
                 "readiness": {
                     "$ref": "#/definitions/api.ToolReadiness"
@@ -9458,6 +9945,140 @@ const docTemplateadmin_api = `{
                 "usage": {
                     "description": "Full detail may include bounded guidance and an array of argument objects.\nExamples remain opaque JSON so nested nulls and large numbers survive.",
                     "type": "string"
+                }
+            }
+        },
+        "openapi.ToolInvokeMetadataJson": {
+            "type": "object",
+            "required": [
+                "target"
+            ],
+            "properties": {
+                "target": {
+                    "$ref": "#/definitions/openapi.ToolInvokeTargetJson"
+                }
+            }
+        },
+        "openapi.ToolInvokeRequestJson": {
+            "type": "object",
+            "required": [
+                "apiVersion",
+                "kind",
+                "metadata",
+                "spec"
+            ],
+            "properties": {
+                "apiVersion": {
+                    "type": "string",
+                    "enum": [
+                        "authproxy.net/v1alpha1"
+                    ],
+                    "example": "authproxy.net/v1alpha1"
+                },
+                "kind": {
+                    "type": "string",
+                    "enum": [
+                        "ToolInvoke"
+                    ],
+                    "example": "ToolInvoke"
+                },
+                "metadata": {
+                    "$ref": "#/definitions/openapi.ToolInvokeMetadataJson"
+                },
+                "spec": {
+                    "$ref": "#/definitions/openapi.ToolInvokeSpecJson"
+                }
+            }
+        },
+        "openapi.ToolInvokeResponseJson": {
+            "type": "object",
+            "required": [
+                "apiVersion",
+                "kind",
+                "metadata",
+                "spec",
+                "status"
+            ],
+            "properties": {
+                "apiVersion": {
+                    "type": "string",
+                    "enum": [
+                        "authproxy.net/v1alpha1"
+                    ],
+                    "example": "authproxy.net/v1alpha1"
+                },
+                "kind": {
+                    "type": "string",
+                    "enum": [
+                        "ToolInvoke"
+                    ],
+                    "example": "ToolInvoke"
+                },
+                "metadata": {
+                    "$ref": "#/definitions/openapi.ToolInvokeMetadataJson"
+                },
+                "spec": {
+                    "type": "object"
+                },
+                "status": {
+                    "$ref": "#/definitions/openapi.ToolInvokeStatusJson"
+                }
+            }
+        },
+        "openapi.ToolInvokeSpecJson": {
+            "type": "object",
+            "required": [
+                "arguments"
+            ],
+            "properties": {
+                "arguments": {
+                    "type": "object",
+                    "additionalProperties": true
+                },
+                "expectedRevision": {
+                    "description": "ExpectedRevision is an optional positive precondition for admission.",
+                    "type": "integer",
+                    "minimum": 1,
+                    "example": 7
+                }
+            }
+        },
+        "openapi.ToolInvokeStatusJson": {
+            "type": "object",
+            "required": [
+                "result"
+            ],
+            "properties": {
+                "result": {
+                    "$ref": "#/definitions/openapi.ToolResultJson"
+                }
+            }
+        },
+        "openapi.ToolInvokeTargetJson": {
+            "type": "object",
+            "required": [
+                "apiVersion",
+                "id",
+                "kind"
+            ],
+            "properties": {
+                "apiVersion": {
+                    "type": "string",
+                    "enum": [
+                        "authproxy.net/v1alpha1"
+                    ],
+                    "example": "authproxy.net/v1alpha1"
+                },
+                "id": {
+                    "type": "string",
+                    "example": "tol_01example0000001"
+                },
+                "kind": {
+                    "type": "string",
+                    "enum": [
+                        "Tool"
+                    ],
+                    "example": "Tool"
                 }
             }
         },
@@ -9524,6 +10145,107 @@ const docTemplateadmin_api = `{
                 },
                 "spec": {
                     "$ref": "#/definitions/openapi.ToolSpecPatchJson"
+                }
+            }
+        },
+        "openapi.ToolResourceContentJson": {
+            "type": "object",
+            "required": [
+                "uri"
+            ],
+            "properties": {
+                "blob": {
+                    "type": "string",
+                    "format": "byte"
+                },
+                "mimeType": {
+                    "type": "string"
+                },
+                "provider": {
+                    "type": "object",
+                    "additionalProperties": true
+                },
+                "text": {
+                    "type": "string"
+                },
+                "uri": {
+                    "type": "string"
+                }
+            }
+        },
+        "openapi.ToolResultErrorJson": {
+            "type": "object",
+            "required": [
+                "code",
+                "executionState",
+                "message",
+                "retryable"
+            ],
+            "properties": {
+                "code": {
+                    "type": "string"
+                },
+                "details": {},
+                "executionState": {
+                    "enum": [
+                        "notStarted",
+                        "mayHaveExecuted",
+                        "completed"
+                    ],
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/api.ToolExecutionState"
+                        }
+                    ]
+                },
+                "message": {
+                    "type": "string"
+                },
+                "retryable": {
+                    "type": "boolean"
+                }
+            }
+        },
+        "openapi.ToolResultJson": {
+            "type": "object",
+            "required": [
+                "content",
+                "invocationId",
+                "isError",
+                "metadata",
+                "revision",
+                "toolId"
+            ],
+            "properties": {
+                "content": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/openapi.ToolContentBlockJson"
+                    }
+                },
+                "error": {
+                    "$ref": "#/definitions/openapi.ToolResultErrorJson"
+                },
+                "invocationId": {
+                    "type": "string"
+                },
+                "isError": {
+                    "type": "boolean"
+                },
+                "metadata": {
+                    "$ref": "#/definitions/api.ToolResultMetadata"
+                },
+                "provider": {
+                    "type": "object",
+                    "additionalProperties": true
+                },
+                "revision": {
+                    "type": "integer",
+                    "minimum": 1
+                },
+                "structuredContent": {},
+                "toolId": {
+                    "type": "string"
                 }
             }
         },

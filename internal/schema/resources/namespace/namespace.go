@@ -195,42 +195,17 @@ func IsSameOrChild(parentPath, childPath string) bool {
 	return parentPath == childPath || IsChild(parentPath, childPath)
 }
 
-// ConstrainMatcher returns a constrained namespace matcher to the most constrained intersection of the
-// two namespace matchers, including consideration for wildcard matching. The return value is the constrained matcher
-// and a boolean indicating if the operation was successful.
+// ConstrainMatcher returns the intersection of two namespace matchers, or
+// false when they are disjoint. Overlapping matchers are always nested, so
+// the one contained by the other is the entire intersection.
 func ConstrainMatcher(ns1, ns2 string) (constrained string, ok bool) {
-	if ns1 == "" || ns2 == "" {
-		return "", false
+	// Compare the actual wildcard and segment boundaries. A short child
+	// such as "root.ab" can be the same length as "root.**".
+	if Matches(ns1, ns2) {
+		return ns2, true
 	}
-
-	if ns1 == ns2 {
+	if Matches(ns2, ns1) {
 		return ns1, true
-	}
-
-	shorter := ns1
-	longer := ns2
-
-	if len(ns1) > len(ns2) {
-		shorter = ns2
-		longer = ns1
-	}
-
-	if shorter == longer[:len(longer)-len(WildcardSuffix)] {
-		// This covers case (root.child, root.child.**) -> root.child
-		return shorter, true
-	}
-
-	shorterHasWildcard := strings.HasSuffix(shorter, WildcardSuffix)
-
-	if !shorterHasWildcard {
-		// The shorter namespace doesn't have a wildcard, so it can't be a parent of the longer namespace
-		return "", false
-	}
-
-	if strings.HasPrefix(longer, shorter[:len(shorter)-len(Wildcard)]) {
-		// The shorter namespace is a parent of the longer namespace
-		// and it has wildcards, so return the longer namespace
-		return longer, true
 	}
 
 	return "", false

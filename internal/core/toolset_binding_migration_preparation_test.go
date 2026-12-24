@@ -70,9 +70,12 @@ func (d *selectorChangeBeforeToolSetMigrationDB) ReplaceExplicitToolSetInventory
 	install database.ToolSetInventoryInstall,
 	expectedGeneration uint64,
 ) (*database.ToolSetBinding, error) {
-	_, err := d.DB.UpdateToolSetConnectionSelector(ctx, d.toolSetID, install.ExpectedSelectorRevision, toolsetschema.ConnectionSelector{
-		Namespace:   "root.team_a",
-		MatchLabels: map[string]string{"provider": "calendar"},
+	_, err := d.DB.WriteToolSetRelease(ctx, d.toolSetID, database.ToolSetReleaseWrite{
+		Selector: &toolsetschema.ConnectionSelector{
+			Namespace:   "root.team_a",
+			MatchLabels: map[string]string{"provider": "calendar"},
+		},
+		ExpectedSelectorRevision: install.ExpectedSelectorRevision,
 	})
 	if err != nil {
 		return nil, err

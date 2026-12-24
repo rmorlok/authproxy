@@ -704,6 +704,21 @@ type C interface {
 	// ErrNotFound. An empty detail selects the full captured schemas.
 	DescribeTool(ctx context.Context, ra *authcore.RequestAuth, id apid.ID, detail schemaapi.ToolSchemaDetail) (*schemaapi.ToolDescriptor, error)
 
+	// InvokeTool authorizes and executes one captured Tool revision on its
+	// connection. An expected revision pins the invocation to the caller's
+	// discovery result. Known execution failures return a ToolResult with send
+	// evidence.
+	InvokeTool(ctx context.Context, ra *authcore.RequestAuth, id apid.ID, expectedRevision *uint64, arguments scommon.RawJSON) (*schemaapi.ToolResult, error)
+
+	// SearchTools returns one page of permitted usage descriptors. Continuations
+	// are scoped to the caller, query, and matching catalog.
+	SearchTools(ctx context.Context, ra *authcore.RequestAuth, query schemaapi.ToolSearchQuery) (*schemaapi.ToolDescriptorList, error)
+
+	// ListAgentConnections returns unique minimal connection identities visible
+	// through current Tool grants or independent proxy permission. Continuations
+	// are bound to the request's effective authorization and visible catalog.
+	ListAgentConnections(ctx context.Context, ra *authcore.RequestAuth, query schemaapi.AgentConnectionListQuery) (*schemaapi.AgentConnectionList, error)
+
 	// CreateTool resolves the connection, compiles the definition, and publishes
 	// revision 1 of a new standalone Tool. Generated ownership cannot be created.
 	CreateTool(ctx context.Context, resource *toolschema.Tool) (Tool, error)

@@ -7,11 +7,11 @@ import (
 	"strings"
 	"testing"
 
-	jsonschemav5 "github.com/santhosh-tekuri/jsonschema/v5"
+	"github.com/rmorlok/authproxy/internal/thirdparty/jsonschema"
 	"github.com/stretchr/testify/require"
 )
 
-func addSchema(t *testing.T, compiler *jsonschemav5.Compiler, path string) string {
+func addSchema(t *testing.T, compiler *jsonschema.Compiler, path string) string {
 	t.Helper()
 	data, err := os.ReadFile(path)
 	require.NoError(t, err)
@@ -23,9 +23,9 @@ func addSchema(t *testing.T, compiler *jsonschemav5.Compiler, path string) strin
 	return header.ID
 }
 
-func compileDefinition(t *testing.T, definition string) *jsonschemav5.Schema {
+func compileDefinition(t *testing.T, definition string) *jsonschema.Schema {
 	t.Helper()
-	compiler := jsonschemav5.NewCompiler()
+	compiler := jsonschema.NewCompiler()
 	addSchema(t, compiler, "../../common/schema.json")
 	id := addSchema(t, compiler, "schema.json")
 	require.Equal(t, SchemaID, id)
@@ -34,7 +34,7 @@ func compileDefinition(t *testing.T, definition string) *jsonschemav5.Schema {
 	return schema
 }
 
-func validateJSON(t *testing.T, schema *jsonschemav5.Schema, value string) error {
+func validateJSON(t *testing.T, schema *jsonschema.Schema, value string) error {
 	t.Helper()
 	var decoded any
 	require.NoError(t, json.Unmarshal([]byte(value), &decoded))
@@ -69,7 +69,7 @@ func TestObjectReferenceSchemaSupportsNamespacedName(t *testing.T) {
 }
 
 func TestResourceSchemaComposesWithoutRepeatingTypeMeta(t *testing.T) {
-	compiler := jsonschemav5.NewCompiler()
+	compiler := jsonschema.NewCompiler()
 	addSchema(t, compiler, "../../common/schema.json")
 	addSchema(t, compiler, "schema.json")
 	const concreteID = "https://raw.githubusercontent.com/rmorlok/authproxy/refs/heads/main/schema/resources/meta/test-widget.json"

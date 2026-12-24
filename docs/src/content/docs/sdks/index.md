@@ -3,13 +3,14 @@ title: SDKs and API Clients
 description: Choose an SDK or proxy request pattern for calling third-party APIs through AuthProxy.
 ---
 
-AuthProxy is HTTP-first. Any application that can make an HTTP request can manage resources and send requests through a connection. The repository also includes a JavaScript/TypeScript client and an `ap` command-line client.
+AuthProxy is HTTP-first. Any application that can make an HTTP request can manage resources and send requests through a connection. The repository also includes JavaScript/TypeScript and Python SDKs and a command-line client.
 
 ## Choose an interface
 
 | Need | Use |
 |---|---|
 | Manage AuthProxy resources from JavaScript or TypeScript | [`@authproxy/api`](/sdks/javascript/) |
+| Discover and invoke permitted Tools from Python | [`authproxy-tools`](/sdks/python/) |
 | Send a normal JSON or other buffered request through a connection | The [wrapped proxy endpoint](/sdks/proxying/#wrapped-proxy) from any HTTP client, or the shared client exported by `@authproxy/api` |
 | Stream uploads, downloads, or server-sent events | The [raw proxy endpoint](/sdks/proxying/#streaming-raw-proxy), normally through `ap proxy` |
 | Explore or script an environment from a terminal | The [`ap` CLI](/development/cli/) |

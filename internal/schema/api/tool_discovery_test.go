@@ -216,3 +216,82 @@ func TestToolDiscoveryLists(t *testing.T) {
 	require.Error(t, (*ToolDescriptorList)(nil).Validate())
 	require.Error(t, (*AgentConnectionList)(nil).Validate())
 }
+
+// TestAgentConnectionListQueryValidation exercises omitted and explicit page
+// limits, including the distinction between zero and omission.
+func TestAgentConnectionListQueryValidation(t *testing.T) {
+	require.Error(t, (*AgentConnectionListQuery)(nil).Validate())
+	for _, test := range []struct {
+		name  string
+		limit *int
+		valid bool
+	}{
+		{"omitted", nil, true},
+		{"minimum", util.ToPtr(1), true},
+		{"maximum", util.ToPtr(MaxAgentConnectionListLimit), true},
+		{"zero", util.ToPtr(0), false},
+		{"negative", util.ToPtr(-1), false},
+		{"above maximum", util.ToPtr(MaxAgentConnectionListLimit + 1), false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			query := AgentConnectionListQuery{Limit: test.limit}
+			if test.valid {
+				require.NoError(t, query.Validate())
+			} else {
+				require.ErrorContains(t, query.Validate(), "$.limit")
+			}
+		})
+	}
+}
+
+// TestAgentConnectionListQueryDefaults verifies that pagination defaults detach
+// pointer storage and preserve exact cursor text and invalid explicit limits.
+func TestAgentConnectionListQueryDefaults(t *testing.T) {
+	original := AgentConnectionListQuery{Continue: " opaque+/= "}
+	defaults := original.WithDefaults()
+	require.Equal(t, DefaultAgentConnectionListLimit, *defaults.Limit)
+	require.Equal(t, original.Continue, defaults.Continue)
+	require.Nil(t, original.Limit)
+	require.NoError(t, defaults.Validate())
+
+	for _, limit := range []int{1, 19, MaxAgentConnectionListLimit, 0, -1} {
+		// Explicit page size is preserved, including invalid input that the
+		// service must reject during validation.
+		original.Limit = util.ToPtr(limit)
+		copy := original.WithDefaults()
+		require.Equal(t, original, copy)
+		require.NotSame(t, original.Limit, copy.Limit)
+		if limit < 1 {
+			require.Error(t, copy.Validate())
+		}
+		*copy.Limit = 2
+		require.Equal(t, limit, *original.Limit)
+	}
+}
+
+// TestAgentConnectionListQueryRoundTrip verifies that either transport retains
+// the optional limit and opaque cursor without inserting defaults.
+func TestAgentConnectionListQueryRoundTrip(t *testing.T) {
+	for _, format := range []struct {
+		name   string
+		encode func(any) ([]byte, error)
+		decode func([]byte, any) error
+	}{
+		{"JSON", json.Marshal, util.DecodeJSONStrict},
+		{"YAML", yaml.Marshal, util.DecodeYAMLStrict},
+	} {
+		t.Run(format.name, func(t *testing.T) {
+			for _, original := range []AgentConnectionListQuery{
+				{},
+				{Limit: util.ToPtr(37), Continue: " opaque+/= "},
+			} {
+				data, err := format.encode(original)
+				require.NoError(t, err)
+				var decoded AgentConnectionListQuery
+				require.NoError(t, format.decode(data, &decoded))
+				require.Equal(t, original, decoded)
+				require.NoError(t, decoded.Validate())
+			}
+		})
+	}
+}

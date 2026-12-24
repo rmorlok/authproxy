@@ -57,7 +57,7 @@ func TestApiKeyCredentials_RoundTrip(t *testing.T) {
 	now := time.Date(2024, time.March, 15, 10, 0, 0, 0, time.UTC)
 	ctx := apctx.NewBuilderBackground().WithClock(clock.NewFakeClock(now)).Build()
 
-	connectionId := apid.New(apid.PrefixConnection)
+	connectionId := standaloneToolConnectionForTest(t, ctx, db, "root").Id
 	actorId := apid.New(apid.PrefixActor)
 	placement := &cschema.ApiKeyPlacement{
 		Type:       cschema.ApiKeyPlacementHeader,
@@ -108,7 +108,7 @@ func TestApiKeyCredentials_InsertSoftDeletesPrior(t *testing.T) {
 	now := time.Date(2024, time.March, 15, 10, 0, 0, 0, time.UTC)
 	ctx := apctx.NewBuilderBackground().WithClock(clock.NewFakeClock(now)).Build()
 
-	connectionId := apid.New(apid.PrefixConnection)
+	connectionId := standaloneToolConnectionForTest(t, ctx, db, "root").Id
 	placement := &cschema.ApiKeyPlacement{Type: cschema.ApiKeyPlacementBearer}
 
 	first, err := db.InsertApiKeyCredential(
@@ -145,8 +145,8 @@ func TestApiKeyCredentials_InsertIsolatedAcrossConnections(t *testing.T) {
 	now := time.Date(2024, time.March, 15, 10, 0, 0, 0, time.UTC)
 	ctx := apctx.NewBuilderBackground().WithClock(clock.NewFakeClock(now)).Build()
 
-	connectionA := apid.New(apid.PrefixConnection)
-	connectionB := apid.New(apid.PrefixConnection)
+	connectionA := standaloneToolConnectionForTest(t, ctx, db, "root").Id
+	connectionB := standaloneToolConnectionForTest(t, ctx, db, "root").Id
 	placement := &cschema.ApiKeyPlacement{Type: cschema.ApiKeyPlacementBearer}
 
 	credA, err := db.InsertApiKeyCredential(
@@ -178,7 +178,7 @@ func TestApiKeyCredentials_UpdateLastValidated(t *testing.T) {
 	now := time.Date(2024, time.March, 15, 10, 0, 0, 0, time.UTC)
 	ctx := apctx.NewBuilderBackground().WithClock(clock.NewFakeClock(now)).Build()
 
-	connectionId := apid.New(apid.PrefixConnection)
+	connectionId := standaloneToolConnectionForTest(t, ctx, db, "root").Id
 	cred, err := db.InsertApiKeyCredential(
 		ctx, connectionId,
 		encfield.EncryptedField{ID: "dek_test", Data: "blob"},
@@ -209,8 +209,8 @@ func TestApiKeyCredentials_DeleteAllForConnection(t *testing.T) {
 	now := time.Date(2024, time.March, 15, 10, 0, 0, 0, time.UTC)
 	ctx := apctx.NewBuilderBackground().WithClock(clock.NewFakeClock(now)).Build()
 
-	connectionId := apid.New(apid.PrefixConnection)
-	otherId := apid.New(apid.PrefixConnection)
+	connectionId := standaloneToolConnectionForTest(t, ctx, db, "root").Id
+	otherId := standaloneToolConnectionForTest(t, ctx, db, "root").Id
 	placement := &cschema.ApiKeyPlacement{Type: cschema.ApiKeyPlacementBearer}
 
 	// Two consecutive inserts on one connection (the second soft-deletes the first),
@@ -274,7 +274,7 @@ func TestApiKeyCredentials_PlacementSnapshotRoundtripsEachVariant(t *testing.T) 
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			connectionId := apid.New(apid.PrefixConnection)
+			connectionId := standaloneToolConnectionForTest(t, ctx, db, "root").Id
 			p := tc.p
 			_, err := db.InsertApiKeyCredential(ctx, connectionId,
 				encfield.EncryptedField{ID: "dek_test", Data: "blob"}, &p, nil)

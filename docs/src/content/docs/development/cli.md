@@ -14,7 +14,228 @@ go run ./cmd/cli <command>           # from a checkout
 go install ./cmd/cli && ap <command> # installed as $GOBIN/ap
 ```
 
-The rest of this doc uses `ap <command>` for brevity.
+## Agent discovery
+
+Use `ap-agent` to discover connections and Tools with a scoped JWT supplied by
+your host application. Build it from a checkout with `go install ./cmd/ap-agent`
+or run it with `go run ./cmd/ap-agent`.
+
+```bash
+export AUTHPROXY_URL=https://authproxy.example.test
+export AUTHPROXY_TOKEN_FILE=/run/secrets/authproxy-jwt
+
+ap-agent connections list
+ap-agent tools search 'calendar events' --limit 5
+ap-agent tools describe tol_01example0000001
+```
+
+Set `AUTHPROXY_URL` to the service base URL. The client appends `/api/v1`. It
+reads `AUTHPROXY_TOKEN_FILE` on every API command when set, and otherwise uses
+`AUTHPROXY_TOKEN`. Each token source accepts up to 64 KiB. A failure reading the
+configured token file fails the command.
+
+List and search return one page. When a page has `metadata.continue`, use
+`--continue` with the same filters and limit. Search defaults to compact schemas.
+Describe defaults to full schemas. Both accept `--schema none|compact|full`,
+with Tool-authored usage and argument examples available in full descriptors.
+To search a single connection, use
+`--label-selector 'apxy/cxn/-/id=cxn_01example0000001'`.
+
+### Agent discovery output
+
+All three commands default to JSON. Use `-o` or `--output` to select `yaml`,
+`go-template`, `go-template-file`, `jsonpath`, `jsonpath-file`, or
+`jsonpath-as-json`.
+
+```bash
+ap-agent connections list -o 'jsonpath={.metadata.continue}'
+ap-agent tools search 'calendar events' -o jsonpath-as-json --template '{.items[*].toolId}'
+ap-agent tools describe tol_01example0000001 -o 'go-template={{.connection.name}}{{"\n"}}'
+```
+
+Pass the expression with `--template` or inline as `-o 'FORMAT=EXPRESSION'`.
+The `-file` formats take a file path in either form. With `jsonpath-as-json`,
+use a single selection to get one JSON array. Set `--allow-missing-template-keys=false`
+to fail when a template or JSONPath field is missing. The default is `true`.
+
+Projections use the full validated response and preserve numeric precision.
+Use unquoted integers for filters like `?(@.revision==7)`. Decimals, exponent
+notation, and integers outside native integer ranges retain their exact text
+for quoted comparisons.
+
+Results go to stdout. Failures write a JSON diagnostic to stderr and exit with
+`2` for a local error or `3` for a discovery request or response error. HTTP
+failures include `httpStatus`, including `401` when the JWT has expired.
+
+## Agent command schema
+
+Use `ap-agent schema` to discover the commands and flags supported by the
+installed binary. It writes JSON to stdout without requiring credentials or
+connecting to AuthProxy.
+
+```bash
+ap-agent schema
+ap-agent schema | jq '.commands[] | select(.path == ["tools", "invoke"])'
+```
+
+The manifest contains `schemaVersion` (currently `1`), `name` (`ap-agent`),
+and a `commands` array covering executable AuthProxy commands. Each command
+entry has the following fields.
+
+- `path`, the command words to append after `ap-agent`, with a `summary`
+  and `usage` string.
+- `arguments`, ordered positional argument definitions with `name`,
+  `description`, `required`, `variadic`, and optional `choices`.
+- `flags`, definitions with `name`, optional `shorthand`, `type`,
+  `description`, `defaultValue`, `required`, and optional `implicitValue`.
+  The default and implicit values are CLI argument strings. The default is
+  the registered value when the flag is omitted. Some flags have additional
+  validation when supplied, such as a positive `--expected-revision`.
+  An implicit value is used when a flag is supplied without an explicit value.
+- `flagsBeforeArguments`, whether flags must precede positional arguments,
+  and `requiresCredentials`, whether the command requires API credentials.
+- `output`, which is `projectable` for discovery and invocation, `raw` for
+  proxying, or `json` for the schema command.
+
+Commands without arguments or flags use empty arrays. The manifest omits
+Cobra's help command and help flags. The proxy entry
+describes the optional `curl` or `wget` program and its variadic arguments.
+Place all proxy flags before the program name. AuthProxy still evaluates the
+caller's permissions when a credentialed command runs.
+
+## Agent invocation
+
+Use a Tool ID and the same scoped JWT configuration to invoke a Tool. The
+caller needs a matching [Tool verb](/security/permission-resources-and-verbs/#tool-permissions)
+on the bound connection.
+
+```bash
+ap-agent tools describe tol_01example0000001
+ap-agent tools invoke tol_01example0000001 --input '{"calendar":"engineering"}'
+ap-agent tools invoke tol_01example0000001 --input @arguments.json --expected-revision 7
+cat arguments.json | ap-agent tools invoke tol_01example0000001 --input -
+```
+
+`--input` accepts a JSON object, `@path` for a JSON file, or `-` (also `@-`)
+for stdin. Without `--input`, the command sends `{}`. The server validates
+the arguments against the Tool's schema. Use the positive revision number
+returned by `describe` with `--expected-revision` to require that revision at
+admission. Omit the flag to use the current revision.
+
+The command prints the unwrapped [Tool result](/reference/api/#tool-invocation)
+as JSON by default. It supports the same output formats and projection flags
+as discovery. For example, extract structured content or read the invocation ID.
+
+```bash
+ap-agent tools invoke tol_01example0000001 --input @arguments.json \
+  -o 'jsonpath={.structuredContent.id}'
+ap-agent tools invoke tol_01example0000001 -o 'go-template={{.invocationId}}{{"\n"}}'
+```
+
+`--request-timeout` defaults to 90 seconds. Set a longer duration for Tools
+whose server execution limit is higher. A timeout of `0` disables the client
+deadline. The CLI limits incoming API response bodies to 16 MiB, including the
+invocation action envelope.
+
+### Save a result to a file
+
+Use `--result-file` to keep large results out of the agent's stdout stream.
+The command writes the complete unwrapped JSON result, including rich content
+and any Tool error, to a file with permissions `0600`.
+
+```bash
+ap-agent tools invoke tol_01example0000001 --input @arguments.json \
+  --result-file result.json
+```
+
+The command reserves the destination before invoking the Tool. Existing files
+require `--overwrite`. Symbolic links and nonregular files are rejected even
+with overwrite enabled. An existing result is preserved if the CLI cannot
+obtain a valid Tool result or write its replacement.
+
+Result-file mode uses JSON output without a projection. Standard output
+contains a compact manifest with `path`, `bytes`, `toolId`, `revision`,
+`invocationId`, `isError`, and `contentTypes`. Use `path` to locate the saved
+result and `contentTypes` to identify the kinds of rich content it contains.
+
+### Invocation exit codes and diagnostics
+
+Tool results go to stdout, or to the result file with its manifest on stdout.
+Failures emit a JSON diagnostic to stderr.
+
+| Exit code | Meaning |
+|---|---|
+| `0` | Successful invocation and output. |
+| `1` | The Tool returned an error. The result is still printed or saved. |
+| `2` | Local usage, input, projection, or output failure. |
+| `3` | API, transport, or invalid response failure. |
+
+Invocation diagnostics include `code`, `message`, and `mayHaveExecuted`, with
+`httpStatus` for HTTP errors and `executionState` when a formed result supplies
+it. For example, an authorized caller with a stale revision receives a diagnostic
+with code `TOOL_REVISION_CHANGED`, HTTP status `409`, and `mayHaveExecuted: false`.
+Missing and denied Tools both return HTTP `404`.
+
+An output failure or a lost response can occur after upstream side effects.
+When `mayHaveExecuted` is `true`, inspect the execution state and any saved
+result before deciding whether to invoke again. The CLI never retries an
+invocation automatically.
+
+## Agent raw proxy
+
+Use `ap-agent proxy` with the same host-supplied JWT configuration to send raw
+HTTP requests through a connection. The actor and any JWT restrictions must
+allow [`connections:proxy`](/security/permission-resources-and-verbs/#tool-permissions)
+on that connection. `ap-agent connections list` reports the effective grant in
+`canProxy`. AuthProxy checks permission on every forwarded request.
+
+Start a streaming listener and use any HTTP client to call it.
+
+```bash
+ap-agent proxy --connection cxn_01example0000001 \
+  --upstream-base https://api.example.com
+
+curl http://127.0.0.1:9999/v1/events
+```
+
+The listener defaults to `127.0.0.1:9999`. Use `--ip` and `--port` to choose a
+different address. The listener applies the configured JWT to its requests to
+AuthProxy, so restrict access to the listening address to the intended callers.
+When bound to loopback, it rejects non-loopback Host headers, foreign Origin
+headers, and cross-site browser requests identified by Fetch Metadata headers.
+If `AUTHPROXY_TOKEN_FILE` is configured, the listener reads it for every request
+so the host can rotate credentials without restarting the command. A missing
+or locally invalid token fails the request with HTTP `503` before forwarding.
+Subsequent requests can resume when the token file is restored.
+Without `--upstream-base`, supply `X-AuthProxy-Upstream-URL` on each request.
+The listener streams uploads and responses, including SSE, until interrupted.
+
+One-shot mode starts an ephemeral loopback listener for curl or wget and rewrites
+the first HTTP(S) URL to reach it. Without `--upstream-base`, the original URL
+supplies the upstream scheme and host. Put all `ap-agent` flags before the tool
+name.
+
+```bash
+ap-agent proxy --connection cxn_01example0000001 \
+  curl --fail https://api.example.com/v1/events
+ap-agent proxy --connection cxn_01example0000001 \
+  wget https://api.example.com/files/report.csv -O report.csv
+```
+
+One-shot requests without `Sec-Fetch-Site` can supply custom `Origin` and
+`Host` headers. For example, pass `-H 'Origin: https://app.example.com'` to
+curl to test an upstream's CORS behavior. The relay forwards `Origin` and
+derives the upstream host from the upstream URL. Requests with browser Fetch
+Metadata must pass the loopback Host and Origin checks described above.
+
+The relay holds the JWT. The child process does not receive the
+`AUTHPROXY_TOKEN` or `AUTHPROXY_TOKEN_FILE` environment variables. One-shot
+mode includes loopback in the child's `NO_PROXY` and `no_proxy` exemptions,
+preserving any existing exemptions so the local request bypasses external proxies.
+A denied proxy request returns the server's HTTP error through the relay. Use curl's `--fail`
+option when you need an HTTP error to produce a nonzero child exit status.
+One-shot mode preserves the child process's stdout, stderr, and exit status.
+Local setup failures use the agent's JSON stderr diagnostic and exit code `2`.
 
 ## Configuration
 
@@ -141,6 +362,39 @@ Use `-o name` for `kind/ID`, `-o yaml` for resource documents, or the same
 JSONPath and Go-template formats as `ap apply`. Templates receive the resource
 array or object directly. These commands use the configured API or admin API
 and the existing management permissions.
+
+### `ap invoke`
+
+Run a Tool by ID using the configured signing credentials and API endpoint.
+The caller needs a matching [Tool verb](/security/permission-resources-and-verbs/#tool-permissions)
+on the bound connection.
+
+```bash
+ap invoke tol_01example0000001 --input '{"calendar":"engineering"}'
+ap invoke tol_01example0000001 --input @arguments.json --expected-revision 7
+cat arguments.json | ap invoke tol_01example0000001 --input -
+ap invoke tol_01example0000001 --input @arguments.json -o 'jsonpath={.structuredContent.id}'
+```
+
+`--input` accepts a JSON object, `@path` for a JSON file, or `-` (also `@-`)
+for stdin. Without `--input`, the command sends `{}`. The server validates
+arguments against the Tool's schema. An optional `--expected-revision`
+requires the selected revision to be current at admission. A mismatch returns
+`TOOL_REVISION_CHANGED` before execution.
+
+JSON is the default output. YAML, JSONPath, JSONPath-as-JSON, and Go templates
+operate on the unwrapped [Tool result](/reference/api/#tool-invocation), including
+`structuredContent`, ordered `content` blocks, metadata, and any Tool error.
+An invocation that returns a Tool error prints its result and exits with code
+1. HTTP and local failures also exit with code 1. An output failure or a lost
+response can occur after upstream side effects, so inspect the execution state
+before deciding whether another invocation is safe.
+
+`--request-timeout` defaults to 90 seconds, which exceeds the server's default
+60-second execution limit. Use a longer duration if the server is configured
+with a higher limit. `0` disables the
+client deadline. The CLI limits API response bodies to 16 MiB, including the
+invocation action envelope.
 
 ### `ap delete tools` / `ap delete toolsets`
 
@@ -363,6 +617,8 @@ without colliding with ours.
 
 Hop-by-hop headers (RFC 7230 §6.1) are stripped on both legs of the proxy hop. 
 Response bodies are flushed after each write so SSE streams tick out in real time.
+The listener uses the same loopback request checks and one-shot proxy environment
+handling described in [Agent raw proxy](#agent-raw-proxy).
 
 ### `ap sign-marketplace-login-url`
 

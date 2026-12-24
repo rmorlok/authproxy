@@ -275,7 +275,7 @@ The first set of writes to record, all for connections:
 |---|---|---|
 | `CreateConnection` | created, labels | add the record to the existing insert |
 | `SetConnectionState` | state | wrap the single `UPDATE` in a transaction |
-| `UpdateConnectionLabels`, `PutConnectionLabels`, `DeleteConnectionLabels` | labels | record only when effective labels differ |
+| `UpdateConnectionLabels`, `PutConnectionLabels` | labels | record only when effective labels differ |
 | `UpdateConnectionForGenerationMigration` | labels | migration hooks and the new connector generation can change labels |
 | `recomputeConnectionLabelsTx` | labels | record only when the row was corrected |
 | `DeleteConnection` | deleted | add the record to the existing soft-delete update |
@@ -582,6 +582,13 @@ Each phase is one or two pull requests of about ten significant files.
      `AspectDeleted`.
    - Namespace and connector label propagation as subscribers to namespace
      and connector `AspectLabels`, replacing the direct enqueues in core.
+
+## Host event stream
+
+Host applications can read these changes as an ordered stream through a
+separate API. Its design, including how the relay sequences and retains
+events for it, is in
+[Resource event API](/development/design/resource-event-api/).
 
 ## Open questions
 

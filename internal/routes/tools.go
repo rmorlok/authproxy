@@ -41,10 +41,10 @@ type ListToolsRequestQueryParams struct {
 	OrderByVal    *string `form:"orderBy"`
 }
 
-// ToolsRoutes serves management CRUD for standalone Tools. These routes use
-// the `tools` permission resource; they never authorize Tool invocation, and
-// invocation grants never authorize them. Generated Tools are readable here
-// but can only be changed through their owning ToolSet.
+// ToolsRoutes serves management CRUD and invocation of Tools. Management uses
+// the `tools` permission resource; invocation checks the Tool's declared verbs
+// on its bound connection. Generated Tools can be invoked and read here, but
+// can only be changed through their owning ToolSet.
 type ToolsRoutes struct {
 	cfg         config.C
 	core        coreIface.C
@@ -433,9 +433,15 @@ func (r *ToolsRoutes) Register(g gin.IRouter) {
 	g.GET("/tools/:id", route("get", true), r.get)
 	g.PATCH("/tools/:id", route("update", true), r.update)
 	g.DELETE("/tools/:id", route("delete", true), r.delete)
+	// The core authorizes invocation against the same revision it executes.
+	// Authentication alone is required at the routing layer.
+	g.POST("/tools/:id/_invoke", func(gctx *gin.Context) {
+		gctx.Header("Cache-Control", "private, no-store")
+		gctx.Next()
+	}, r.authService.Required(), r.invoke)
 }
 
-// NewToolsRoutes constructs the Tool management routes.
+// NewToolsRoutes constructs the Tool management and invocation routes.
 func NewToolsRoutes(cfg config.C, authService auth.A, c coreIface.C) *ToolsRoutes {
 	return &ToolsRoutes{
 		cfg:         cfg,

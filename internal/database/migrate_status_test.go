@@ -20,8 +20,8 @@ func TestMigrationStatusAndDirectionsSQLite(t *testing.T) {
 	}}
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 
-	// The bundled schema includes pending ToolSet binding validation failures.
-	const latestVersion = uint(31)
+	// The bundled migrations include the resource event stream.
+	const latestVersion = uint(33)
 	missing := MigrationStatus(ctx, cfg)
 	require.Equal(t, migration.StateMissing, missing.State)
 	require.Equal(t, latestVersion, missing.AvailableVersion)
@@ -31,7 +31,7 @@ func TestMigrationStatusAndDirectionsSQLite(t *testing.T) {
 	require.True(t, current.Compatible())
 	require.Equal(t, latestVersion, *current.CurrentVersion)
 
-	// Drop the newest migration and verify that it can be reapplied.
+	// Move to the previous migration version and verify that the latest can be reapplied.
 	target := latestVersion - 1
 	require.NoError(t, RunMigrations(ctx, cfg, logger, migration.DirectionDown, &target))
 	behind := MigrationStatus(ctx, cfg)

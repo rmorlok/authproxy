@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	sq "github.com/Masterminds/squirrel"
 	"github.com/rmorlok/authproxy/internal/apid"
@@ -61,13 +62,25 @@ type ToolCandidate struct {
 	Name           common.ResourceName
 	ConnectionId   apid.ID
 	ConnectionName common.ResourceName
-	ActiveRevision uint64
-	Description    string
-	Verbs          []string
-	Labels         Labels
+	// ConnectionState and the Connector pin capture the current connection
+	// context for discovery. The pin is independent of the connector's primary.
+	ConnectionState     ConnectionState
+	ConnectorId         apid.ID
+	ConnectorGeneration uint64
+	ActiveRevision      uint64
+	// CreatedAt identifies when this logical Tool was created. UpdatedAt also
+	// reflects metadata changes that need not advance its active revision.
+	CreatedAt   time.Time
+	UpdatedAt   time.Time
+	Description string
+	Verbs       []string
+	Labels      Labels
 	// ToolSetId is the logical owner from the installed binding, or nil for a
 	// standalone Tool. It never comes from authored or inherited labels.
 	ToolSetId apid.ID
+	// SourceGeneration is the Tool revision's installed source generation, or
+	// nil for a standalone Tool. Publishing a new ToolSet does not change it.
+	SourceGeneration *uint64
 	// Keywords is the bounded plain-text search annotation owned by this Tool.
 	// An absent, oversized, invalid, or non-string value contributes no text.
 	Keywords string
@@ -182,14 +195,20 @@ func (s *service) listToolCandidates(
 		"t.name",
 		"t.connection_id",
 		"c.name",
+		"c.state",
+		"c.connector_id",
+		"c.connector_generation",
 		"t.active_revision",
+		"t.created_at",
+		"t.updated_at",
 		"t.description",
 		"t.verbs",
 		"t.labels",
 		"c.labels",
 		"source_binding.tool_set_id",
+		"r.source_generation",
 	).
-		Column(s.toolSearchKeywordsColumn()).
+		Column(s.boundedToolAnnotationColumn(toolschema.SearchKeywordsAnnotation, toolschema.MaxSearchKeywordsBytes)).
 		From(ToolsTable + " t").
 		Join(NamespacesTable + " n ON n.path = t.namespace").
 		Join(ConnectionsTable + " c ON c.id = t.connection_id AND c.namespace = t.namespace").
@@ -267,12 +286,18 @@ func (s *service) listToolCandidates(
 			&item.Name,
 			&item.ConnectionId,
 			&item.ConnectionName,
+			&item.ConnectionState,
+			&item.ConnectorId,
+			&item.ConnectorGeneration,
 			&item.ActiveRevision,
+			&item.CreatedAt,
+			&item.UpdatedAt,
 			&item.Description,
 			(*toolVerbsDB)(&item.Verbs),
 			&item.Labels,
 			&item.ConnectionLabels,
 			&item.ToolSetId,
+			&item.SourceGeneration,
 			&item.Keywords,
 		); err != nil {
 			return ToolCandidatePage{}, err
@@ -304,18 +329,17 @@ func (s *service) listToolCandidates(
 	return page, nil
 }
 
-// toolSearchKeywordsColumn selects the bounded keyword annotation from the
-// Tool row aliased as t. It avoids transferring the unrelated annotation map
-// or oversized text for either candidate scans or execution snapshots.
-func (s *service) toolSearchKeywordsColumn() sq.Sqlizer {
-	key := toolschema.SearchKeywordsAnnotation
+// boundedToolAnnotationColumn selects a string annotation from the Tool row
+// aliased as t. Missing, non-string, and oversized values contribute an empty
+// string so callers never transfer the full annotation map or oversized text.
+func (s *service) boundedToolAnnotationColumn(key string, maxBytes int) sq.Sqlizer {
 	if s.cfg.GetProvider() == config.DatabaseProviderPostgres {
 		return sq.Expr(`CASE WHEN jsonb_typeof(t.annotations -> CAST(? AS text)) = 'string'
 			AND octet_length(t.annotations ->> CAST(? AS text)) <= ?
-			THEN t.annotations ->> CAST(? AS text) ELSE '' END`, key, key, toolschema.MaxSearchKeywordsBytes, key)
+			THEN t.annotations ->> CAST(? AS text) ELSE '' END`, key, key, maxBytes, key)
 	}
 	path := `$."` + key + `"`
 	return sq.Expr(`CASE WHEN json_type(t.annotations, ?) = 'text'
 		AND length(CAST(json_extract(t.annotations, ?) AS BLOB)) <= ?
-		THEN json_extract(t.annotations, ?) ELSE '' END`, path, path, toolschema.MaxSearchKeywordsBytes, path)
+		THEN json_extract(t.annotations, ?) ELSE '' END`, path, path, maxBytes, path)
 }

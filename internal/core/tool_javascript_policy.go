@@ -6,6 +6,7 @@ import (
 	"time"
 
 	aphttp "github.com/rmorlok/authproxy/internal/apjs/http"
+	sconfig "github.com/rmorlok/authproxy/internal/schema/config"
 	"github.com/rmorlok/authproxy/internal/tools/javascript"
 	"github.com/rmorlok/authproxy/internal/tools/jsexec"
 	"github.com/rmorlok/authproxy/internal/tools/render"
@@ -39,11 +40,10 @@ func (s *service) toolJavaScriptInvocationPolicy() (jsexec.Limits, error) {
 			MaxSteps: toolPolicyInt(settings.MaxRenderSteps, 1_000_000),
 		},
 		Validation: validation.Limits{
-			MaxInputBytes:   toolPolicyBytes(settings.MaxInputBytes, 1<<20),
-			MaxOutputBytes:  outputBytes,
-			MaxDepth:        depth,
-			MaxValues:       values,
-			MaxNumberDigits: toolPolicyInt(settings.MaxNumberDigits, 4096),
+			MaxInputBytes:  toolPolicyBytes(settings.MaxInputBytes, sconfig.DefaultToolInvocationMaxInputBytes),
+			MaxOutputBytes: outputBytes,
+			MaxDepth:       depth,
+			MaxValues:      values,
 		},
 		Runtime: javascript.Limits{
 			MaxSourceBytes: toolPolicyBytes(settings.MaxJavascriptSourceBytes, 256<<10),

@@ -6,10 +6,12 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	authcore "github.com/rmorlok/authproxy/internal/apauth/core"
 	"github.com/rmorlok/authproxy/internal/apid"
 	"github.com/rmorlok/authproxy/internal/schema/api"
+	"github.com/rmorlok/authproxy/internal/schema/common"
 	connectionschema "github.com/rmorlok/authproxy/internal/schema/resources/connection"
 	toolschema "github.com/rmorlok/authproxy/internal/schema/resources/tools"
 )
@@ -19,8 +21,9 @@ const maxToolDescriptorDescriptionRunes = 512
 
 // DescribeTool returns usage metadata for the same captured revision and
 // connection that passed invocation authorization. It supports none, compact,
-// or full schemas, with full as the default. Missing Tools and Tools without a
-// matching invocation grant both return ErrNotFound.
+// or full schemas, with full as the default. Full descriptions may include
+// bounded usage guidance and argument examples from the authorized Tool.
+// Missing Tools and Tools without a matching invocation grant return ErrNotFound.
 func (s *service) DescribeTool(
 	ctx context.Context,
 	ra *authcore.RequestAuth,
@@ -96,6 +99,19 @@ func (s *service) projectToolDescriptor(
 	case api.ToolSchemaDetailFull:
 		descriptor.InputSchema = slices.Clone(definition.InputSchema)
 		descriptor.OutputSchema = slices.Clone(definition.OutputSchema)
+
+		// Full descriptors include bounded display annotations from the same
+		// authorized capture. An invalid optional field cannot hide the Tool or
+		// prevent its other field from being returned.
+		if usage := snapshot.ToolUsage; len(usage) <= toolschema.MaxUsageAnnotationBytes && utf8.ValidString(usage) {
+			descriptor.Usage = strings.TrimSpace(usage)
+		}
+		if text := snapshot.ToolExamples; len(text) != 0 && len(text) <= toolschema.MaxExamplesAnnotationBytes && utf8.ValidString(text) {
+			examples := common.RawJSON(text)
+			if api.ValidateToolDescriptorExamples(examples) == nil {
+				descriptor.Examples = examples
+			}
+		}
 	case api.ToolSchemaDetailCompact:
 		descriptor.InputSchema, err = toolschema.CompactSchema(definition.InputSchema)
 		if err != nil {

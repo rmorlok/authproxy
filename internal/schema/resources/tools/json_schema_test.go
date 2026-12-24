@@ -2,10 +2,12 @@ package tools
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/rmorlok/authproxy/internal/schema/common"
 	"github.com/stretchr/testify/assert"
@@ -62,6 +64,135 @@ func TestCompileOutputSchemaChecksValues(t *testing.T) {
 	schema, err = CompileOutputSchema(nil)
 	require.ErrorContains(t, err, "invalid JSON schema")
 	assert.Nil(t, schema)
+}
+
+// TestCompileSchemaObservesContext checks that both entry points use the
+// caller's cancellation before inspecting the document.
+func TestCompileSchemaObservesContext(t *testing.T) {
+	// Malformed source would report a different error if parsing started first.
+	raw := common.RawJSON(`{"type":`)
+	canceled, cancel := context.WithCancel(t.Context())
+	cancel()
+	input, err := CompileInputSchemaWithContext(canceled, raw)
+	require.ErrorIs(t, err, context.Canceled)
+	require.Nil(t, input)
+
+	expired, stop := context.WithDeadline(t.Context(), time.Unix(0, 0))
+	defer stop()
+	output, err := CompileOutputSchemaWithContext(expired, raw)
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+	require.Nil(t, output)
+
+	// Resource validation forwards its context and retains the field path.
+	err = validateSchema(raw, true, &common.ValidationContext{Ctx: canceled, Path: "spec.inputSchema"})
+	var fieldError *common.ValidationError
+	require.ErrorAs(t, err, &fieldError)
+	require.Equal(t, "spec.inputSchema", fieldError.Path)
+	require.Equal(t, context.Canceled.Error(), fieldError.Message)
+}
+
+// TestCompileInputSchemaAcceptsWideObject checks that a broad object with
+// straightforward property constraints fits the native compilation allowance.
+func TestCompileInputSchemaAcceptsWideObject(t *testing.T) {
+	properties := make(map[string]map[string]string, 512)
+	for i := range 512 {
+		properties[fmt.Sprintf("field%d", i)] = map[string]string{"type": "string"}
+	}
+	raw, err := json.Marshal(map[string]any{"type": "object", "properties": properties})
+	require.NoError(t, err)
+	schema, err := CompileInputSchemaWithContext(t.Context(), raw)
+	require.NoError(t, err)
+
+	// Confirm a property from the large declaration is present in the compiler output.
+	require.NoError(t, schema.Validate(map[string]any{"field511": "value"}))
+	require.Error(t, schema.Validate(map[string]any{"field511": false}))
+}
+
+// TestCompiledSchemaEnumDiagnostic preserves literal percent signs in enum
+// values when the native engine reports a mismatch.
+func TestCompiledSchemaEnumDiagnostic(t *testing.T) {
+	schema, err := CompileOutputSchema(common.RawJSON(`{"enum":["50%"]}`))
+	require.NoError(t, err)
+
+	// The enum text has already been formatted before it reaches validation.
+	require.ErrorContains(t, schema.Validate("75%"), `value must be "50%"`)
+}
+
+// TestCompileInputSchemaBoundsNumbers verifies that the digit budget includes
+// the mantissa and the magnitude of either exponent sign.
+func TestCompileInputSchemaBoundsNumbers(t *testing.T) {
+	for _, test := range []struct {
+		name   string
+		number string
+		valid  bool
+	}{
+		{"positive exponent at limit", "1e+4095", true},
+		{"positive exponent over limit", "1e+4096", false},
+		{"negative exponent at limit", "1E-4095", true},
+		{"negative exponent over limit", "1E-4096", false},
+		{"fractional mantissa at limit", "-1.25e4093", true},
+		{"fractional mantissa over limit", "-1.25e4094", false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			// Even a number stored as an annotation must fit the authored budget.
+			schema, err := CompileInputSchema(common.RawJSON(`{"type":"object","default":` + test.number + `}`))
+			if test.valid {
+				require.NoError(t, err)
+				require.NotNil(t, schema)
+			} else {
+				require.ErrorContains(t, err, "JSON schema number exceeds 4096 digits")
+				require.Nil(t, schema)
+			}
+		})
+	}
+}
+
+// TestCompileSchemasRejectOversizedNumbers checks that input and output
+// admission reject nested numeric data, including data in a local ref target.
+func TestCompileSchemasRejectOversizedNumbers(t *testing.T) {
+	const want = "JSON schema number exceeds 4096 digits"
+
+	// An object-valued constant still contains authored JSON numbers.
+	input := common.RawJSON(`{"type":"object","const":{"items":[{"quantity":1e4096}]}}`)
+	compiledInput, err := CompileInputSchema(input)
+	require.ErrorContains(t, err, want)
+	require.Nil(t, compiledInput)
+
+	// A local pointer can reach an extension outside the standard schema keywords.
+	output := common.RawJSON(`{"$ref":"#/x-amount","x-amount":{"enum":[1e-4096]}}`)
+	compiledOutput, err := CompileOutputSchema(output)
+	require.ErrorContains(t, err, want)
+	require.Nil(t, compiledOutput)
+
+	// Authored resource validation reports the error on its schema field.
+	err = validateSchema(output, false, &common.ValidationContext{Path: "spec.outputSchema"})
+	require.ErrorContains(t, err, want)
+	var validationError *common.ValidationError
+	require.ErrorAs(t, err, &validationError)
+	require.Equal(t, "spec.outputSchema", validationError.Path)
+}
+
+// TestCompileSchemasPreserveAllowedNumbers verifies that native validators
+// retain exact numeric constraints and leave numeric-looking strings alone.
+func TestCompileSchemasPreserveAllowedNumbers(t *testing.T) {
+	// The neighboring integers differ beyond float64's exact integer range.
+	input, err := CompileInputSchema(common.RawJSON(`{
+		"type":"object",
+		"required":["amount","label"],
+		"properties":{"amount":{"const":9007199254740993},"label":{"const":"1e4096"}}
+	}`))
+	require.NoError(t, err)
+	value := map[string]any{"amount": json.Number("9007199254740993"), "label": "1e4096"}
+	require.NoError(t, input.Validate(value))
+	value["amount"] = json.Number("9007199254740992")
+	require.Error(t, input.Validate(value))
+
+	// An exponent at the budget boundary continues through native validation
+	// with its exact value, even though it is smaller than a float64 can hold.
+	output, err := CompileOutputSchema(common.RawJSON(`{"const":1e-4095}`))
+	require.NoError(t, err)
+	require.NoError(t, output.Validate(json.Number("1e-4095")))
+	require.Error(t, output.Validate(json.Number("1e-4094")))
 }
 
 // TestCompiledSchemaValidationPreservesValues ensures annotations and rejected

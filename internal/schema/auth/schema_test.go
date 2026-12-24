@@ -8,7 +8,7 @@ import (
 	"testing"
 
 	nschema "github.com/rmorlok/authproxy/internal/schema/resources/namespace"
-	jsonschemav5 "github.com/santhosh-tekuri/jsonschema/v5"
+	"github.com/rmorlok/authproxy/internal/thirdparty/jsonschema"
 	"github.com/stretchr/testify/require"
 )
 
@@ -16,7 +16,7 @@ type schemaId struct {
 	Id string `json:"$id"`
 }
 
-func loadSchema(t *testing.T, c *jsonschemav5.Compiler, path string) string {
+func loadSchema(t *testing.T, c *jsonschema.Compiler, path string) string {
 	schemaBytes, err := os.ReadFile(path)
 	require.NoError(t, err)
 
@@ -31,7 +31,7 @@ func loadSchema(t *testing.T, c *jsonschemav5.Compiler, path string) string {
 }
 
 func TestSchema(t *testing.T) {
-	c := jsonschemav5.NewCompiler()
+	c := jsonschema.NewCompiler()
 
 	nsid := loadSchema(t, c, "../resources/namespace/schema.json")
 	require.Equal(t, nschema.SchemaId, nsid)

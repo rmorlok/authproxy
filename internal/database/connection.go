@@ -378,21 +378,47 @@ func (s *service) UpdateConnectionName(ctx context.Context, id apid.ID, name sco
 	return s.GetConnection(ctx, id)
 }
 
-// DeleteConnection soft-deletes a connection and records a deleted change when
-// this call is the one that deleted it. Deleting an already deleted connection
-// still succeeds and refreshes its timestamps, as before, but records nothing.
-// It returns ErrNotFound when no connection has id.
+// lockLiveConnectionForCredentialWrite locks a live parent until tx finishes
+// and returns ErrNotFound for a missing or deleted connection. Call it before
+// reading or writing credentials. A neutral write acquires SQLite's write lock
+// without a snapshot upgrade, and PostgreSQL rechecks the live-row predicate
+// after waiting for a concurrent deletion.
+func (s *service) lockLiveConnectionForCredentialWrite(ctx context.Context, tx *sql.Tx, id apid.ID) error {
+	result, err := s.sq.Update(ConnectionsTable).
+		Set("updated_at", sq.Expr("updated_at")).
+		Where(sq.Eq{"id": id, "deleted_at": nil}).
+		RunWith(tx).
+		ExecContext(ctx)
+	if err != nil {
+		return fmt.Errorf("failed to lock live connection: %w", err)
+	}
+
+	matched, err := result.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("failed to count locked connections: %w", err)
+	}
+	if matched == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+// DeleteConnection soft-deletes a connection, its active credentials, and its
+// active OAuth2 tokens in one transaction. It records a Deleted change for a
+// live connection. A repeat deletion refreshes the connection's timestamps
+// and records no change. It returns ErrNotFound when no connection has id.
 func (s *service) DeleteConnection(ctx context.Context, id apid.ID) error {
 	return s.transactionWithResourceChanges(ctx, func(tx *sql.Tx, changes *resourceChangeRecorder) error {
 		now := apctx.GetClock(ctx).Now()
 
-		// Delete a live row first, recording the deletion only if this call is
-		// the one that deleted it.
+		update := s.sq.Update(ConnectionsTable).
+			Set("updated_at", now).
+			Set("deleted_at", now).
+			Where(sq.Eq{"id": id})
+
+		// Record a deletion only for a connection that was live.
 		deleted, err := changes.updateOneAndRecord(
-			s.sq.Update(ConnectionsTable).
-				Set("updated_at", now).
-				Set("deleted_at", now).
-				Where(sq.Eq{"id": id, "deleted_at": nil}),
+			update.Where(sq.Eq{"deleted_at": nil}),
 			resourceChangeTarget{
 				Kind:       ResourceChangeKindConnection,
 				ResourceId: id,
@@ -403,35 +429,32 @@ func (s *service) DeleteConnection(ctx context.Context, id apid.ID) error {
 			return fmt.Errorf("failed to soft delete connection: %w", err)
 		}
 
-		if deleted {
-			return nil
+		if !deleted {
+			// Refresh an existing tombstone and report a missing connection.
+			dbResult, err := update.RunWith(tx).ExecContext(ctx)
+			if err != nil {
+				return fmt.Errorf("failed to soft delete connection: %w", err)
+			}
+
+			affected, err := dbResult.RowsAffected()
+			if err != nil {
+				return fmt.Errorf("failed to soft delete connection: %w", err)
+			}
+			if affected == 0 {
+				return ErrNotFound
+			}
+			if affected > 1 {
+				return errors.New("multiple connections were soft deleted")
+			}
 		}
 
-		// No live row: keep the previous behavior of refreshing an already
-		// deleted row, and report a missing one.
-		dbResult, err := s.sq.
-			Update(ConnectionsTable).
-			Set("updated_at", now).
-			Set("deleted_at", now).
-			Where(sq.Eq{"id": id}).
-			RunWith(tx).
-			ExecContext(ctx)
-		if err != nil {
-			return fmt.Errorf("failed to soft delete connection: %w", err)
+		// Waiting credential rotations and token refreshes recheck the parent
+		// after this transaction commits, so neither can leave a live row behind.
+		if _, err := s.softDeleteActiveConnectionCredentials(ctx, tx, id, now); err != nil {
+			return err
 		}
-
-		affected, err := dbResult.RowsAffected()
-		if err != nil {
-			return fmt.Errorf("failed to soft delete connection: %w", err)
-		}
-		if affected == 0 {
-			return ErrNotFound
-		}
-		if affected > 1 {
-			return errors.New("multiple connections were soft deleted")
-		}
-
-		return nil
+		_, err = s.softDeleteActiveOAuth2Tokens(ctx, tx, id, now)
+		return err
 	})
 }
 
@@ -1225,229 +1248,6 @@ func (s *service) UpdateConnectionAnnotations(
 		}
 
 		conn.Annotations = annotations
-		conn.UpdatedAt = now
-		result = &conn
-		return nil
-	})
-
-	if err != nil {
-		return nil, err
-	}
-
-	return result, nil
-}
-
-// PutConnectionAnnotations adds or updates the specified annotations on a connection within a single transaction.
-func (s *service) PutConnectionAnnotations(
-	ctx context.Context,
-	id apid.ID,
-	annotations map[string]string,
-) (*Connection, error) {
-	if id == apid.Nil {
-		return nil, errors.New("connection id is required")
-	}
-
-	if len(annotations) == 0 {
-		return s.GetConnection(ctx, id)
-	}
-
-	if err := smeta.ValidateAnnotations(annotations); err != nil {
-		return nil, fmt.Errorf("invalid annotations: %w", err)
-	}
-
-	var result *Connection
-
-	err := s.transactionWithResourceChanges(ctx, func(tx *sql.Tx, changes *resourceChangeRecorder) error {
-		var conn Connection
-		err := s.sq.
-			Select(conn.cols()...).
-			From(ConnectionsTable).
-			Where(sq.Eq{"id": id, "deleted_at": nil}).
-			Suffix(s.rowWriteLock()).
-			RunWith(tx).
-			QueryRow().
-			Scan(conn.fields()...)
-		if err != nil {
-			if errors.Is(err, sql.ErrNoRows) {
-				return ErrNotFound
-			}
-			return err
-		}
-
-		mergedAnnotations, now, err := s.putAnnotationsInTableTx(
-			ctx,
-			tx,
-			ConnectionsTable,
-			sq.Eq{
-				"id":         id,
-				"deleted_at": nil,
-			},
-			annotations,
-		)
-		if err != nil {
-			return err
-		}
-
-		if err := changes.recordAnnotationsChange(
-			ResourceChangeKindConnection,
-			id,
-			conn.Namespace,
-			conn.Annotations,
-			mergedAnnotations,
-		); err != nil {
-			return err
-		}
-
-		conn.Annotations = mergedAnnotations
-		conn.UpdatedAt = now
-		result = &conn
-		return nil
-	})
-
-	if err != nil {
-		return nil, err
-	}
-
-	return result, nil
-}
-
-// DeleteConnectionAnnotations removes the specified annotation keys from a
-// connection within a single transaction.
-func (s *service) DeleteConnectionAnnotations(
-	ctx context.Context,
-	id apid.ID,
-	keys []string,
-) (*Connection, error) {
-	if id == apid.Nil {
-		return nil, errors.New("connection id is required")
-	}
-
-	if len(keys) == 0 {
-		return s.GetConnection(ctx, id)
-	}
-
-	var result *Connection
-
-	err := s.transactionWithResourceChanges(ctx, func(tx *sql.Tx, changes *resourceChangeRecorder) error {
-		var conn Connection
-		err := s.sq.
-			Select(conn.cols()...).
-			From(ConnectionsTable).
-			Where(sq.Eq{"id": id, "deleted_at": nil}).
-			Suffix(s.rowWriteLock()).
-			RunWith(tx).
-			QueryRow().
-			Scan(conn.fields()...)
-		if err != nil {
-			if errors.Is(err, sql.ErrNoRows) {
-				return ErrNotFound
-			}
-			return err
-		}
-
-		remainingAnnotations, now, err := s.deleteAnnotationsInTableTx(
-			ctx,
-			tx,
-			ConnectionsTable,
-			sq.Eq{
-				"id":         id,
-				"deleted_at": nil,
-			},
-			keys,
-		)
-		if err != nil {
-			return err
-		}
-
-		if err := changes.recordAnnotationsChange(
-			ResourceChangeKindConnection,
-			id,
-			conn.Namespace,
-			conn.Annotations,
-			remainingAnnotations,
-		); err != nil {
-			return err
-		}
-
-		conn.Annotations = remainingAnnotations
-		conn.UpdatedAt = now
-		result = &conn
-		return nil
-	})
-
-	if err != nil {
-		return nil, err
-	}
-
-	return result, nil
-}
-
-// DeleteConnectionLabels removes the specified label keys from a connection within a single transaction.
-// Keys that don't exist are ignored.
-func (s *service) DeleteConnectionLabels(
-	ctx context.Context,
-	id apid.ID,
-	keys []string,
-) (*Connection, error) {
-	if id == apid.Nil {
-		return nil, errors.New("connection id is required")
-	}
-
-	if len(keys) == 0 {
-		return s.GetConnection(ctx, id)
-	}
-
-	if err := smeta.ValidateUserLabelDeletionKeys(keys); err != nil {
-		return nil, fmt.Errorf("invalid label keys: %w", err)
-	}
-
-	var result *Connection
-
-	err := s.transactionWithResourceChanges(ctx, func(tx *sql.Tx, changes *resourceChangeRecorder) error {
-		// Get the current connection within the transaction
-		var conn Connection
-		err := s.sq.
-			Select(conn.cols()...).
-			From(ConnectionsTable).
-			Where(sq.Eq{"id": id, "deleted_at": nil}).
-			Suffix(s.rowWriteLock()).
-			RunWith(tx).
-			QueryRow().
-			Scan(conn.fields()...)
-		if err != nil {
-			if errors.Is(err, sql.ErrNoRows) {
-				return ErrNotFound
-			}
-			return err
-		}
-
-		remainingLabels, now, err := s.deleteLabelsInTableTx(
-			ctx,
-			tx,
-			ConnectionsTable,
-			sq.Eq{
-				"id":         id,
-				"deleted_at": nil,
-			},
-			conn.Labels,
-			keys,
-		)
-		if err != nil {
-			return err
-		}
-
-		// conn.Labels still holds the labels read before this write.
-		if err := changes.recordLabelsChange(
-			ResourceChangeKindConnection,
-			conn.Id,
-			conn.Namespace,
-			conn.Labels,
-			remainingLabels,
-		); err != nil {
-			return err
-		}
-
-		conn.Labels = remainingLabels
 		conn.UpdatedAt = now
 		result = &conn
 		return nil

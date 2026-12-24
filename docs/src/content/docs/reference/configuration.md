@@ -127,12 +127,12 @@ units); `kb` and `mb` use decimal units. Per-Tool limits can lower the server's
 limits but cannot raise them. For example, a Tool with `timeoutMillis: 5000`
 gets five seconds under the configuration above.
 
-These settings govern the internal HTTP and JavaScript Tool invocation paths. There
-is no public invocation endpoint yet; bounded schema evaluation remains a
-prerequisite. The declarative HTTP executor makes one logical request. Proxy
-credential recovery and redirects may make additional HTTP attempts under the
-existing proxy policy. JavaScript Tools can make multiple requests through their
-single captured connection; preparation and execution share the timeout.
+These settings govern HTTP and JavaScript Tools invoked through
+[`POST /api/v1/tools/{id}/_invoke`](/reference/api/#tool-invocation). The
+declarative HTTP executor makes one logical request. Proxy credential recovery
+and redirects may make additional HTTP attempts under the existing proxy
+policy. JavaScript Tools can make multiple requests through their single
+captured connection. Preparation and execution share the timeout.
 JavaScript-specific settings below do not change existing connector scripts or
 HTTP response transforms.
 
@@ -167,7 +167,22 @@ initialization needs the helper library of each selected connection.
 | `maxDepth` | `64` | Nesting of copied, rendered, validated, and transformed data |
 | `maxValues` | `1000000` | Values inspected per JSON validation or JavaScript input/output/body conversion |
 | `maxRenderSteps` | `1000000` | Work per context copy, template compilation, or render |
-| `maxNumberDigits` | `4096` | Mantissa digits plus absolute decimal exponent for JSON validation; cannot exceed 4096 |
+
+Each authored input or output schema has a fixed native compilation allowance
+of 64 million work steps and 512 nested calls. Invocation arguments and
+successful structured output each have a separate evaluation allowance of 16
+million steps and 512 nested calls. Compilation and evaluation during invocation
+share its deadline.
+
+Authored schemas, invocation arguments, and structured output share a fixed
+limit of 4096 per JSON number, counted as mantissa digits plus the absolute
+decimal exponent. Remove `tools.invocation.maxNumberDigits` from existing
+configuration files before upgrading. The server rejects unknown settings.
+
+The HTTP action body limit is `maxInputBytes` plus 64 KiB of envelope overhead.
+With the default `maxInputBytes` of 1 MiB, bodies larger than 1 MiB plus 64 KiB
+receive `413 Content Too Large`. The server checks the argument bytes again
+against the effective Tool limits during invocation.
 
 The byte allowances are independent. Arguments may be small while connection
 configuration or a response makes the transform input large. Raising
@@ -209,9 +224,9 @@ request. Raising the worker limit does not grant more requests or a fresh native
 budget. JavaScript source/input limits are independent of response-transform
 source/input settings.
 
-Nesting and value counts bound data processing; they do not count JavaScript
-instructions or JSON Schema evaluation steps. The timeout interrupts supported
-work and HTTP I/O, but cannot preempt synchronous schema-library evaluation.
+Nesting and value counts bound data processing. The timeout interrupts managed
+JavaScript work and HTTP I/O. The native schema compiler and evaluator check
+the deadline at work checkpoints.
 These limits are not a hard memory quota.
 
 

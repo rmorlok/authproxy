@@ -4,7 +4,7 @@ import (
 	"encoding/json"
 	"testing"
 
-	jsonschemav5 "github.com/santhosh-tekuri/jsonschema/v5"
+	"github.com/rmorlok/authproxy/internal/thirdparty/jsonschema"
 	"github.com/stretchr/testify/require"
 	"gopkg.in/yaml.v3"
 )
@@ -12,7 +12,7 @@ import (
 // TestSendEvidenceSchema checks the shared wire vocabulary against its Go
 // validation and both codecs, including conservative rejection of absent data.
 func TestSendEvidenceSchema(t *testing.T) {
-	compiler := jsonschemav5.NewCompiler()
+	compiler := jsonschema.NewCompiler()
 	id := loadSchema(t, compiler, "schema.json")
 	schema, err := compiler.Compile(id + "#/$defs/SendEvidence")
 	require.NoError(t, err)

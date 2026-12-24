@@ -5,8 +5,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/rmorlok/authproxy/internal/thirdparty/jsonschema"
 	"github.com/rmorlok/authproxy/internal/util"
-	jsonschemav5 "github.com/santhosh-tekuri/jsonschema/v5"
 	"github.com/stretchr/testify/require"
 )
 
@@ -38,7 +38,7 @@ func TestResourceEventsValidate(t *testing.T) {
 // TestResourceEventsSchema checks the published configuration schema accepts
 // the block, since config loading validates against it before decoding.
 func TestResourceEventsSchema(t *testing.T) {
-	c := jsonschemav5.NewCompiler()
+	c := jsonschema.NewCompiler()
 	for _, path := range []string{
 		"../resources/namespace/schema.json", "../resources/meta/schema.json", "../auth/schema.json",
 		"../common/schema.json", "../resources/connectors/schema-oauth.json", "../resources/connectors/schema.json",

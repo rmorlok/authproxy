@@ -203,28 +203,6 @@ func (s *service) CreateDataEncryptionKey(ctx context.Context, dek *DataEncrypti
 	})
 }
 
-func (s *service) GetDataEncryptionKey(ctx context.Context, id apid.ID) (*DataEncryptionKey, error) {
-	var result DataEncryptionKey
-	err := s.sq.
-		Select(result.cols()...).
-		From(DataEncryptionKeysTable).
-		Where(sq.Eq{
-			"id":         id,
-			"deleted_at": nil,
-		}).
-		RunWith(s.db).
-		QueryRow().
-		Scan(result.fields()...)
-	if err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return nil, ErrNotFound
-		}
-		return nil, fmt.Errorf("failed to get data encryption key: %w", err)
-	}
-
-	return &result, nil
-}
-
 func (s *service) GetCurrentDataEncryptionKeyForKey(ctx context.Context, keyId apid.ID) (*DataEncryptionKey, error) {
 	var result DataEncryptionKey
 	err := s.sq.
@@ -302,89 +280,6 @@ func (s *service) UpdateDataEncryptionKeyWrapping(ctx context.Context, dek *Data
 
 	dek.UpdatedAt = now
 	return nil
-}
-
-func (s *service) ClearCurrentDataEncryptionKeyFlagForKey(ctx context.Context, keyId apid.ID) error {
-	now := apctx.GetClock(ctx).Now()
-	_, err := s.sq.
-		Update(DataEncryptionKeysTable).
-		Set("is_current", false).
-		Set("updated_at", now).
-		Where(sq.Eq{
-			"key_id":     keyId,
-			"is_current": true,
-			"deleted_at": nil,
-		}).
-		RunWith(s.db).
-		Exec()
-	if err != nil {
-		return fmt.Errorf("failed to clear current data encryption key flag for key %s: %w", keyId, err)
-	}
-
-	return nil
-}
-
-func (s *service) SetDataEncryptionKeyCurrentFlag(ctx context.Context, id apid.ID, isCurrent bool) error {
-	now := apctx.GetClock(ctx).Now()
-
-	return s.transaction(ctx, func(tx *sql.Tx) error {
-		var keyId apid.ID
-		err := s.sq.
-			Select("key_id").
-			From(DataEncryptionKeysTable).
-			Where(sq.Eq{
-				"id":         id,
-				"deleted_at": nil,
-			}).
-			RunWith(tx).
-			QueryRow().
-			Scan(&keyId)
-		if err != nil {
-			if errors.Is(err, sql.ErrNoRows) {
-				return ErrNotFound
-			}
-			return fmt.Errorf("failed to get data encryption key: %w", err)
-		}
-
-		if isCurrent {
-			if _, err := s.sq.
-				Update(DataEncryptionKeysTable).
-				Set("is_current", false).
-				Set("updated_at", now).
-				Where(sq.Eq{
-					"key_id":     keyId,
-					"deleted_at": nil,
-				}).
-				RunWith(tx).
-				Exec(); err != nil {
-				return fmt.Errorf("failed to clear current data encryption keys: %w", err)
-			}
-		}
-
-		result, err := s.sq.
-			Update(DataEncryptionKeysTable).
-			Set("is_current", isCurrent).
-			Set("updated_at", now).
-			Where(sq.Eq{
-				"id":         id,
-				"deleted_at": nil,
-			}).
-			RunWith(tx).
-			Exec()
-		if err != nil {
-			return fmt.Errorf("failed to set data encryption key current flag: %w", err)
-		}
-
-		affected, err := result.RowsAffected()
-		if err != nil {
-			return fmt.Errorf("failed to set data encryption key current flag: %w", err)
-		}
-		if affected == 0 {
-			return ErrNotFound
-		}
-
-		return nil
-	})
 }
 
 func (s *service) ListDataEncryptionKeysForKey(ctx context.Context, keyId apid.ID) ([]*DataEncryptionKey, error) {

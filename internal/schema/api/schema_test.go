@@ -11,7 +11,7 @@ import (
 	apiv1alpha1 "github.com/rmorlok/authproxy/internal/schema/api/v1alpha1"
 	connectorschema "github.com/rmorlok/authproxy/internal/schema/resources/connectors"
 	"github.com/rmorlok/authproxy/internal/schema/resources/meta"
-	jsonschemav5 "github.com/santhosh-tekuri/jsonschema/v5"
+	"github.com/rmorlok/authproxy/internal/thirdparty/jsonschema"
 	"github.com/stretchr/testify/require"
 )
 
@@ -19,7 +19,7 @@ type schemaID struct {
 	ID string `json:"$id"`
 }
 
-func loadSchema(t *testing.T, c *jsonschemav5.Compiler, path string) string {
+func loadSchema(t *testing.T, c *jsonschema.Compiler, path string) string {
 	schemaBytes, err := os.ReadFile(path)
 	require.NoError(t, err)
 
@@ -31,8 +31,8 @@ func loadSchema(t *testing.T, c *jsonschemav5.Compiler, path string) string {
 	return id.ID
 }
 
-func compileRefSchema(t *testing.T, ref string) *jsonschemav5.Schema {
-	c := jsonschemav5.NewCompiler()
+func compileRefSchema(t *testing.T, ref string) *jsonschema.Schema {
+	c := jsonschema.NewCompiler()
 
 	_ = loadSchema(t, c, "../common/schema.json")
 	_ = loadSchema(t, c, "../auth/schema.json")
