@@ -1,0 +1,628 @@
+"""Exercise discovered Tools through the optional LangChain and LangGraph APIs."""
+
+import asyncio
+import importlib.util
+import json
+import os
+import unittest
+from unittest.mock import patch
+
+import httpx
+
+from authproxy_tools import APIError, AuthProxyClient, ProtocolError
+
+if (
+    importlib.util.find_spec("langchain_core") is None
+    or importlib.util.find_spec("langgraph") is None
+):
+    raise unittest.SkipTest("LangChain integration extra is not installed")
+
+from langchain_core.messages import AIMessage, ToolMessage
+from langchain_core.tools import StructuredTool, ToolException
+from langchain_core.utils.function_calling import convert_to_openai_tool
+from langgraph.graph import END, START, MessagesState, StateGraph
+from langgraph.prebuilt import ToolNode
+
+from authproxy_tools.langchain import load_tools
+
+VERSION = "authproxy.net/v1alpha1"
+BASE_URL = "https://authproxy.example.test/mounted/"
+TOOL_ID = "tol_01example0000001"
+CONNECTION_ID = "cxn_01example0000001"
+TOOL_SET_ID = "tls_01example0000001"
+TOKEN = "private-test-token"
+CURSOR = "opaque+/= &cursor"
+
+
+def setUpModule():
+    """Keep framework tests local even when a developer has tracing configured."""
+    tracing = patch.dict(os.environ, {
+        "LANGSMITH_TRACING": "false",
+        "LANGCHAIN_TRACING_V2": "false",
+    })
+    tracing.start()
+    unittest.addModuleCleanup(tracing.stop)
+
+
+def descriptor(**overrides):
+    """Build a full descriptor with account, source, readiness, and usage guidance."""
+    return {
+        "apiVersion": VERSION,
+        "kind": "ToolDescriptor",
+        "toolId": TOOL_ID,
+        "revision": 7,
+        "name": "Calendar events",
+        "description": "Find upcoming events.",
+        "connection": {"id": CONNECTION_ID, "name": "Engineering"},
+        "toolSet": {"id": TOOL_SET_ID, "name": "calendar-tools", "generation": 2},
+        "catalogRevision": 4,
+        "readiness": {
+            "state": "unavailable",
+            "reason": "ConnectionNotReady",
+            "message": "Additional setup is needed.",
+        },
+        "hints": {"readOnly": {"value": True, "provenance": "provider"}},
+        "schema": "full",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"calendar": {"type": "string"}},
+            "required": ["calendar"],
+            "additionalProperties": False,
+        },
+        "usage": "Use the calendar slug.",
+        "examples": [{"calendar": "engineering"}],
+        **overrides,
+    }
+
+
+def page(*descriptors, continuation=None):
+    """Build a discovery page with an optional opaque continuation token."""
+    return {
+        "apiVersion": VERSION,
+        "kind": "ToolDescriptorList",
+        "metadata": {} if continuation is None else {"continue": continuation},
+        "items": list(descriptors),
+    }
+
+
+def outcome(tool, **overrides):
+    """Build one formed result correlated to a descriptor's immutable identity."""
+    return {
+        "toolId": tool["toolId"],
+        "revision": tool["revision"],
+        "invocationId": "tiv_01example0000001",
+        "isError": False,
+        "content": [],
+        "metadata": {"connectionId": tool["connection"]["id"]},
+        **overrides,
+    }
+
+
+def action_response(result):
+    """Wrap a formed result in its public invocation action envelope."""
+    return {
+        "apiVersion": VERSION,
+        "kind": "ToolInvoke",
+        "metadata": {
+            "target": {"apiVersion": VERSION, "kind": "Tool", "id": result["toolId"]}
+        },
+        "spec": {},
+        "status": {"result": result},
+    }
+
+
+def text_content(content):
+    """Collect the text available to the model without consulting the artifact."""
+    if isinstance(content, str):
+        return content
+    return "\n".join(
+        block if isinstance(block, str) else block.get("text", "")
+        for block in content
+    )
+
+
+async def run_node(tools, tool_calls):
+    """Execute a native ToolNode in a compiled LangGraph message-state graph."""
+    graph = (
+        StateGraph(MessagesState)
+        .add_node("tools", ToolNode(tools))
+        .add_edge(START, "tools")
+        .add_edge("tools", END)
+        .compile()
+    )
+    state = await graph.ainvoke(
+        {"messages": [AIMessage(content="", tool_calls=tool_calls)]}
+    )
+    return state["messages"][1:]
+
+
+class LoaderTests(unittest.IsolatedAsyncioTestCase):
+    """Cover complete discovery, safe metadata, and failure atomicity."""
+
+    async def test_loads_all_pages_and_preserves_descriptor_guidance(self):
+        name = "Événements / " + "Calendar-event_" * 6
+        first = descriptor(
+            name=name,
+            connection={"id": CONNECTION_ID, "name": "Engineering", "secret": TOKEN},
+            credentials=TOKEN,
+        )
+        second = descriptor(
+            name=name,
+            toolId="tol_01example0000002",
+            revision=9,
+            connection={"id": "cxn_01example0000002", "name": "Sales"},
+            toolSet={"id": "tls_01example0000002", "name": "sales-tools", "generation": 3},
+            readiness={"state": "ready"},
+        )
+        third = descriptor(
+            name=name,
+            toolId="tol_01example0000003",
+            connection={"id": "cxn_01example0000003", "name": "Operations"},
+            readiness={"state": "unknown"},
+        )
+        del third["toolSet"], third["catalogRevision"]
+        requests = []
+
+        def handle(request):
+            requests.append(request)
+            if request.url.params.get("continue") == CURSOR:
+                return httpx.Response(200, json=page(second, third))
+            return httpx.Response(200, json=page(first, continuation=CURSOR))
+
+        selector = "scope in (prod,test),env=prod"
+        async with AuthProxyClient(
+            BASE_URL, lambda: TOKEN, transport=httpx.MockTransport(handle)
+        ) as client:
+            tools = await load_tools(client)
+            again = await load_tools(client, label_selector=selector)
+
+        # Full descriptor search is sufficient. Every page uses the same filters.
+        self.assertEqual(len(requests), 4)
+        defaults = {
+            "schema": "full",
+            "includeUnavailable": "true",
+            "limit": "5",
+        }
+        for index, request in enumerate(requests):
+            self.assertEqual(request.method, "GET")
+            self.assertEqual(request.url.path, "/mounted/api/v1/agent/tools")
+            self.assertEqual(request.headers["Authorization"], "Bearer " + TOKEN)
+            expected = defaults.copy()
+            if index >= 2:
+                expected["labelSelector"] = selector
+            if index % 2 == 1:
+                expected["continue"] = CURSOR
+            self.assertEqual(dict(request.url.params), expected)
+
+        # All three accounts remain available as distinct model functions.
+        self.assertEqual(len(tools), 3)
+        self.assertEqual([tool.name for tool in tools], [tool.name for tool in again])
+        self.assertEqual(len({tool.name for tool in tools}), 3)
+        self.assertEqual(
+            [tool.metadata["authproxy"]["toolId"] for tool in tools],
+            [item["toolId"] for item in (first, second, third)],
+        )
+        for tool, item in zip(tools, (first, second, third), strict=True):
+            self.assertIsInstance(tool, StructuredTool)
+            self.assertRegex(tool.name, r"^[A-Za-z0-9_-]{1,64}$")
+            self.assertEqual(tool.args_schema, item["inputSchema"])
+            provider_tool = convert_to_openai_tool(tool)["function"]
+            self.assertEqual(provider_tool["name"], tool.name)
+            self.assertEqual(provider_tool["parameters"], item["inputSchema"])
+            self.assertIn(item["description"], provider_tool["description"])
+            self.assertIn(item["connection"]["name"], provider_tool["description"])
+            self.assertIn(item["usage"], provider_tool["description"])
+            self.assertIn("engineering", provider_tool["description"])
+
+            metadata = tool.metadata["authproxy"]
+            self.assertEqual(metadata["name"], item["name"])
+            self.assertEqual(metadata["revision"], item["revision"])
+            self.assertEqual(metadata["connection"], {
+                "id": item["connection"]["id"], "name": item["connection"]["name"],
+            })
+            self.assertEqual(metadata["readiness"], item["readiness"])
+            self.assertEqual(metadata["hints"], item["hints"])
+            self.assertEqual(metadata.get("toolSet"), item.get("toolSet"))
+            self.assertEqual(metadata.get("catalogRevision"), item.get("catalogRevision"))
+            self.assertNotIn(TOKEN, json.dumps(tool.metadata))
+            self.assertNotIn(TOKEN, provider_tool["description"])
+
+    async def test_default_and_empty_selectors_load_authorized_matches(self):
+        requests = []
+
+        def handle(request):
+            requests.append(request)
+            return httpx.Response(200, json=page())
+
+        async with AuthProxyClient(
+            BASE_URL, lambda: TOKEN, transport=httpx.MockTransport(handle)
+        ) as client:
+            self.assertEqual(await load_tools(client), [])
+            self.assertEqual(await load_tools(client, label_selector=None), [])
+            self.assertEqual(await load_tools(client, label_selector=""), [])
+            self.assertEqual(await load_tools(
+                client, label_selector=f"apxy/cxn/-/id={CONNECTION_ID}"
+            ), [])
+
+        self.assertEqual(len(requests), 4)
+        for request in requests[:3]:
+            self.assertEqual(dict(request.url.params), {
+                "schema": "full", "includeUnavailable": "true", "limit": "5",
+            })
+        self.assertEqual(dict(requests[3].url.params), {
+            "schema": "full", "includeUnavailable": "true", "limit": "5",
+            "labelSelector": f"apxy/cxn/-/id={CONNECTION_ID}",
+        })
+
+    async def test_invalid_label_selector_surfaces_api_error(self):
+        requests = []
+
+        def handle(request):
+            requests.append(request)
+            return httpx.Response(400, text="provider detail")
+
+        async with AuthProxyClient(
+            BASE_URL, lambda: TOKEN, transport=httpx.MockTransport(handle)
+        ) as client:
+            with self.assertRaises(APIError) as caught:
+                await load_tools(client, label_selector="broken in (")
+
+        self.assertEqual(caught.exception.status_code, 400)
+        self.assertEqual(len(requests), 1)
+        self.assertEqual(requests[0].url.params["labelSelector"], "broken in (")
+
+    async def test_followup_page_failures_raise_instead_of_returning_partial_tools(self):
+        missing_schema = descriptor(toolId="tol_01example0000002")
+        del missing_schema["inputSchema"]
+        failures = (
+            ("api_error", httpx.Response(503), APIError),
+            ("compact", httpx.Response(200, json=page(
+                descriptor(toolId="tol_01example0000002", schema="compact")
+            )), ProtocolError),
+            ("missing_schema", httpx.Response(200, json=page(missing_schema)), ProtocolError),
+            ("invalid_schema", httpx.Response(200, json=page(
+                descriptor(toolId="tol_01example0000002", inputSchema=[])
+            )), ProtocolError),
+        )
+        for name, failure, error in failures:
+            with self.subTest(name=name):
+                requests = []
+
+                def handle(request):
+                    requests.append(request)
+                    if len(requests) == 1:
+                        return httpx.Response(200, json=page(descriptor(), continuation=CURSOR))
+                    return failure
+
+                # The first descriptor is usable. A later failed page still
+                # prevents the loader from returning any tools to its caller.
+                async with AuthProxyClient(
+                    BASE_URL, lambda: TOKEN, transport=httpx.MockTransport(handle)
+                ) as client:
+                    with self.assertRaises(error):
+                        await load_tools(client)
+                self.assertEqual(len(requests), 2)
+
+    async def test_repeated_cursor_and_duplicate_tool_ids_are_rejected(self):
+        for name, second in (
+            ("cursor", page(descriptor(toolId="tol_01example0000002"), continuation=CURSOR)),
+            ("duplicate", page(descriptor())),
+        ):
+            with self.subTest(name=name):
+                requests = []
+
+                def handle(request):
+                    requests.append(request)
+                    if len(requests) == 1:
+                        return httpx.Response(200, json=page(descriptor(), continuation=CURSOR))
+                    if len(requests) == 2:
+                        return httpx.Response(200, json=second)
+                    self.fail("loader requested another page after inconsistent discovery")
+
+                async with AuthProxyClient(
+                    BASE_URL, lambda: TOKEN, transport=httpx.MockTransport(handle)
+                ) as client:
+                    with self.assertRaises(ProtocolError):
+                        await load_tools(client)
+                self.assertEqual(len(requests), 2)
+
+
+class ToolExecutionTests(unittest.IsolatedAsyncioTestCase):
+    """Verify the real framework invocation path and captured execution metadata."""
+
+    async def test_toolnode_forwards_only_model_arguments_and_captures_identity(self):
+        arguments = {
+            "config": {"toolId": "model-config"},
+            "run_manager": "model-run-manager",
+            "callbacks": ["model-callback"],
+            "tool_call_id": "model-call-id",
+            "tool_id": "tol_model_target",
+            "expected_revision": 999,
+            "connection_id": "cxn_model_target",
+        }
+        item = descriptor(inputSchema={
+            "type": "object",
+            "properties": {key: {} for key in arguments},
+            "required": list(arguments),
+            "additionalProperties": False,
+        })
+        result = outcome(item, structuredContent={"events": ["one"]})
+        requests = []
+        tokens = iter(["discovery-token", "rotated-invoke-token"])
+
+        async def token_provider():
+            return next(tokens)
+
+        def handle(request):
+            requests.append(request)
+            if request.method == "GET":
+                return httpx.Response(200, json=page(item))
+            return httpx.Response(200, json=action_response(result))
+
+        async with AuthProxyClient(
+            BASE_URL, token_provider, transport=httpx.MockTransport(handle)
+        ) as client:
+            tools = await load_tools(client)
+            tool = tools[0]
+
+            # Visible metadata is mutable by the host, but invocation must use
+            # the original immutable target rather than these edited fields.
+            tool.metadata["authproxy"].update({
+                "toolId": "tol_mutated", "revision": 100,
+                "connection": {"id": "cxn_mutated", "name": "wrong account"},
+            })
+            messages = await run_node(tools, [{
+                "name": tool.name, "args": arguments, "id": "actual-call-id",
+            }])
+
+        # Reserved framework names and identity-looking arguments are ordinary
+        # JSON fields. The framework call ID and routing identity stay separate.
+        self.assertEqual(len(requests), 2)
+        self.assertEqual(requests[1].url.path, f"/mounted/api/v1/tools/{TOOL_ID}/_invoke")
+        self.assertEqual(requests[0].headers["Authorization"], "Bearer discovery-token")
+        self.assertEqual(requests[1].headers["Authorization"], "Bearer rotated-invoke-token")
+        self.assertEqual(json.loads(requests[1].content), {
+            "apiVersion": VERSION,
+            "kind": "ToolInvoke",
+            "metadata": {"target": {"apiVersion": VERSION, "kind": "Tool", "id": TOOL_ID}},
+            "spec": {"expectedRevision": 7, "arguments": arguments},
+        })
+        self.assertEqual(len(messages), 1)
+        message = messages[0]
+        self.assertIsInstance(message, ToolMessage)
+        self.assertEqual(message.tool_call_id, "actual-call-id")
+        self.assertEqual(message.status, "success")
+        self.assertEqual(message.artifact, result)
+        self.assertEqual(json.loads(text_content(message.content)), {"events": ["one"]})
+
+    async def test_concurrent_clients_keep_independent_credential_providers(self):
+        async def run(account, revision):
+            requests = []
+            identity = f"cxn_{account}"
+            item = descriptor(revision=revision, connection={"id": identity, "name": account})
+            result = outcome(item, structuredContent={"account": account})
+            tokens = iter([f"{account}-list", f"{account}-invoke"])
+
+            async def token_provider():
+                await asyncio.sleep(0)
+                return next(tokens)
+
+            async def handle(request):
+                requests.append(request)
+                await asyncio.sleep(0)
+                return httpx.Response(200, json=(page(item) if request.method == "GET"
+                                                  else action_response(result)))
+
+            async with AuthProxyClient(
+                f"https://{account}.example.test", token_provider,
+                transport=httpx.MockTransport(handle),
+            ) as client:
+                tools = await load_tools(client)
+                messages = await run_node(tools, [{
+                    "name": tools[0].name, "args": {"calendar": account}, "id": f"call-{account}",
+                }])
+            return messages[0], requests, result
+
+        # Concurrent tenant instances use the same Tool ID without sharing the
+        # credential callback, expected revision, endpoint, or result.
+        runs = await asyncio.gather(run("first", 7), run("second", 12))
+        for account, revision, (message, requests, result) in zip(
+            ("first", "second"), (7, 12), runs, strict=True
+        ):
+            self.assertEqual(message.tool_call_id, f"call-{account}")
+            self.assertEqual(message.artifact, result)
+            self.assertEqual([request.url.host for request in requests], [f"{account}.example.test"] * 2)
+            self.assertEqual([request.headers["Authorization"] for request in requests], [
+                f"Bearer {account}-list", f"Bearer {account}-invoke",
+            ])
+            self.assertEqual(json.loads(requests[1].content)["spec"], {
+                "arguments": {"calendar": account}, "expectedRevision": revision,
+            })
+
+    async def test_json_only_structured_results_are_visible_and_keep_artifacts(self):
+        item = descriptor()
+        results = [outcome(item, structuredContent=value) for value in (
+            {"events": ["one"], "count": 9007199254740993}, None, {}, [],
+        )]
+
+        def handle(request):
+            if request.method == "GET":
+                return httpx.Response(200, json=page(item))
+            index = int(json.loads(request.content)["spec"]["arguments"]["calendar"])
+            return httpx.Response(200, json=action_response(results[index]))
+
+        async with AuthProxyClient(
+            BASE_URL, lambda: TOKEN, transport=httpx.MockTransport(handle)
+        ) as client:
+            tools = await load_tools(client)
+            messages = await run_node(tools, [{
+                "name": tools[0].name, "args": {"calendar": str(index)}, "id": f"call-{index}",
+            } for index in range(len(results))])
+
+        # Both a formed JSON-only result and explicit empty/null results carry
+        # meaningful model-visible content and the complete original artifact.
+        self.assertEqual(len(messages), len(results))
+        for index, (message, result) in enumerate(zip(messages, results, strict=True)):
+            self.assertEqual(message.tool_call_id, f"call-{index}")
+            self.assertEqual(message.status, "success")
+            self.assertEqual(message.artifact, result)
+            self.assertEqual(json.loads(text_content(message.content)), result["structuredContent"])
+
+    async def test_formed_errors_preserve_partial_effects_and_call_id(self):
+        item = descriptor()
+        result = outcome(item,
+            isError=True,
+            structuredContent={"created": 1},
+            error={
+                "code": "PROVIDER_FAILURE",
+                "message": "Second operation failed.",
+                "retryable": False,
+                "executionState": "mayHaveExecuted",
+            },
+        )
+
+        def handle(request):
+            return httpx.Response(200, json=(page(item) if request.method == "GET"
+                                             else action_response(result)))
+
+        async with AuthProxyClient(
+            BASE_URL, lambda: TOKEN, transport=httpx.MockTransport(handle)
+        ) as client:
+            tools = await load_tools(client)
+            messages = await run_node(tools, [{
+                "name": tools[0].name, "args": {"calendar": "eng"}, "id": "partial-call",
+            }])
+
+        message = messages[0]
+        self.assertEqual(message.status, "error")
+        self.assertEqual(message.tool_call_id, "partial-call")
+        self.assertEqual(message.artifact, result)
+        text = text_content(message.content)
+        self.assertIn("PROVIDER_FAILURE", text)
+        self.assertIn("Second operation failed.", text)
+        self.assertIn("mayHaveExecuted", text)
+        self.assertIn('"created"', text)
+
+    async def test_rich_result_content_survives_tool_node_normalization(self):
+        item = descriptor()
+        result = outcome(
+            item,
+            content=[
+                {"type": "text", "text": "Calendar report"},
+                {"type": "image", "data": "aW1hZ2U=", "mimeType": "image/png"},
+                {"type": "audio", "data": "YXVkaW8=", "mimeType": "audio/wav"},
+                {"type": "resource_link", "name": "report", "uri": "custom:report"},
+            ],
+        )
+
+        def handle(request):
+            document = page(item) if request.method == "GET" else action_response(result)
+            return httpx.Response(200, json=document)
+
+        async with AuthProxyClient(
+            BASE_URL, lambda: TOKEN, transport=httpx.MockTransport(handle)
+        ) as client:
+            tools = await load_tools(client)
+            messages = await run_node(tools, [{
+                "name": tools[0].name, "args": {"calendar": "eng"}, "id": "rich-call",
+            }])
+
+        # The pinned ToolNode accepts image blocks but cannot render audio.
+        # Verify the actual graph retains the image and explicit references
+        # without stringifying the entire content list or dropping the audio.
+        message = messages[0]
+        self.assertEqual(message.status, "success")
+        self.assertEqual(message.tool_call_id, "rich-call")
+        self.assertEqual(message.artifact, result)
+        self.assertIsInstance(message.content, list)
+        self.assertEqual(message.content[0], {"type": "text", "text": "Calendar report"})
+        self.assertEqual(message.content[1], {
+            "type": "image", "base64": "aW1hZ2U=", "mime_type": "image/png",
+        })
+        self.assertIn("Audio content", message.content[2]["text"])
+        self.assertIn("ToolResult artifact", message.content[2]["text"])
+        self.assertIn("custom:report", message.content[3]["text"])
+
+    async def test_revision_conflict_requires_refresh_without_replay(self):
+        requests = []
+
+        def handle(request):
+            requests.append(request)
+            if request.method == "GET":
+                return httpx.Response(200, json=page(descriptor()))
+            return httpx.Response(409, text=TOKEN)
+
+        async with AuthProxyClient(
+            BASE_URL, lambda: TOKEN, transport=httpx.MockTransport(handle)
+        ) as client:
+            tools = await load_tools(client)
+            messages = await run_node(tools, [{
+                "name": tools[0].name, "args": {"calendar": "eng"}, "id": "stale-call",
+            }])
+
+        # A stale descriptor cannot execute. Surface the conflict and leave
+        # reloading and rebinding tools to the host application.
+        self.assertEqual(len(requests), 2)
+        message = messages[0]
+        self.assertEqual(message.status, "error")
+        self.assertEqual(message.tool_call_id, "stale-call")
+        self.assertEqual(message.artifact["code"], "TOOL_REVISION_CHANGED")
+        self.assertEqual(message.artifact["httpStatus"], 409)
+        self.assertEqual(message.artifact["executionState"], "notStarted")
+        self.assertFalse(message.artifact["mayHaveExecuted"])
+        self.assertIn("TOOL_REVISION_CHANGED", text_content(message.content))
+        self.assertIn("refresh", text_content(message.content).lower())
+        self.assertNotIn(TOKEN, message.model_dump_json())
+
+    async def test_mismatched_result_connection_retains_execution_uncertainty(self):
+        item = descriptor()
+        result = outcome(item, metadata={"connectionId": "cxn_wrong"}, structuredContent=TOKEN)
+
+        def handle(request):
+            return httpx.Response(200, json=(page(item) if request.method == "GET"
+                                             else action_response(result)))
+
+        async with AuthProxyClient(
+            BASE_URL, lambda: TOKEN, transport=httpx.MockTransport(handle)
+        ) as client:
+            tools = await load_tools(client)
+            messages = await run_node(tools, [{
+                "name": tools[0].name, "args": {"calendar": "eng"}, "id": "mismatch-call",
+            }])
+
+        message = messages[0]
+        self.assertEqual(message.status, "error")
+        self.assertEqual(message.tool_call_id, "mismatch-call")
+        self.assertTrue(message.artifact["mayHaveExecuted"])
+        self.assertEqual(message.artifact["executionState"], "mayHaveExecuted")
+        self.assertNotIn(TOKEN, message.model_dump_json())
+
+    async def test_direct_async_invocation_and_formed_error_without_call_id(self):
+        item = descriptor()
+        good = outcome(item, structuredContent={"events": []})
+        failed = outcome(item, isError=True, error={
+            "code": "NOT_AVAILABLE", "message": "Setup required.",
+            "executionState": "notStarted", "retryable": False,
+        })
+        requests = []
+
+        def handle(request):
+            requests.append(request)
+            if request.method == "GET":
+                return httpx.Response(200, json=page(item))
+            return httpx.Response(200, json=action_response(good if len(requests) == 2 else failed))
+
+        async with AuthProxyClient(
+            BASE_URL, lambda: TOKEN, transport=httpx.MockTransport(handle)
+        ) as client:
+            tool = (await load_tools(client))[0]
+            arguments = {"calendar": "eng"}
+            self.assertEqual(json.loads(text_content(await tool.ainvoke(arguments))), {"events": []})
+            with self.assertRaises(ToolException):
+                await tool.ainvoke(arguments)
+            with self.assertRaises(NotImplementedError):
+                tool.invoke(arguments)
+
+        # Direct callers receive content or a formed ToolException. A blocking
+        # invocation of these async wrappers must never issue an HTTP request.
+        self.assertEqual(len(requests), 3)

@@ -133,3 +133,84 @@ the awaiting task was cancelled. The clients do not follow redirects or
 automatically retry a request. See the
 [invocation API reference](/reference/api/#tool-invocation) for result fields and
 HTTP statuses.
+
+## LangGraph integration
+
+Install the optional integration to load authorized AuthProxy Tools as native
+LangChain `StructuredTool` objects.
+
+```bash
+python -m pip install './sdks/python[langchain]'
+```
+
+The following example accepts a configured LangChain chat model that supports
+tool calls. Bind the loaded Tools to the model and pass the same objects to
+LangGraph's `ToolNode` so it can execute the model's calls.
+
+```python
+import os
+
+from authproxy_tools import AuthProxyClient
+from authproxy_tools.langchain import load_tools
+from langgraph.graph import START, MessagesState, StateGraph
+from langgraph.prebuilt import ToolNode, tools_condition
+
+
+async def run_agent(model, prompt):
+    async with AuthProxyClient(
+        base_url="https://authproxy.example.com",
+        token_provider=lambda: os.environ["AUTHPROXY_TOKEN"],
+    ) as client:
+        tools = await load_tools(client)
+        model_with_tools = model.bind_tools(tools)
+
+        async def call_model(state: MessagesState):
+            response = await model_with_tools.ainvoke(state["messages"])
+            return {"messages": [response]}
+
+        graph = StateGraph(MessagesState)
+        graph.add_node("model", call_model)
+        graph.add_node("tools", ToolNode(tools))
+        graph.add_edge(START, "model")
+        graph.add_conditional_edges("model", tools_condition)
+        graph.add_edge("tools", "model")
+        return await graph.compile().ainvoke({"messages": [("user", prompt)]})
+```
+
+`load_tools(client, *, label_selector=None)` loads every Tool the JWT permits
+across all connections and ToolSets. It follows every discovery continuation,
+requesting pages of five Tools with full input schemas and including permitted
+Tools that are currently unavailable. Unavailable Tools carry their readiness
+metadata. If a page or schema cannot be loaded, the loader raises an error.
+
+Use a Tool label selector to narrow the authorized set. For example, select a
+single connection using its identity label.
+
+```python
+tools = await load_tools(
+    client,
+    label_selector="apxy/cxn/-/id=cxn_01example0000001",
+)
+```
+
+Passing `None` or an empty selector applies no additional restriction. An empty
+match returns an empty list. An invalid selector raises an error.
+
+Each wrapper captures the Tool ID and revision, while the model supplies the
+arguments. Authorization and argument validation take place on the server at
+invocation. If AuthProxy reports a revision conflict, reload the Tools and bind
+the updated list to the model and its ToolNode before invoking again.
+
+An invocation through a model tool call returns a `ToolMessage`. Its content
+contains model-facing text, supported image blocks, and structured JSON when
+the content blocks have not already conveyed it. This includes explicit JSON
+`null` and empty objects or arrays. Audio or other unsupported blocks have
+text references, and the full Tool result remains available in `message.artifact`.
+Formed Tool errors carry error status and execution state. Inspect the execution
+state before deciding whether another invocation is safe.
+
+Calling an individual wrapper directly with `await tool.ainvoke(arguments)`
+returns its model-facing content and raises `ToolException` for a formed Tool
+error. Use a full model tool call or the REST client's `invoke()` method to
+access the complete result. Keep the async client open while its wrappers are
+in use.
