@@ -398,7 +398,7 @@ func (r *ConnectionsRoutes) getDataSource(gctx *gin.Context) {
 }
 
 type ListConnectionRequestQuery struct {
-	Cursor        *string                   `form:"cursor"`
+	Continue      *string                   `form:"continue"`
 	LimitVal      *int32                    `form:"limit"`
 	StateVal      *database.ConnectionState `form:"state"`
 	ConnectorId   *string                   `form:"connectorId"`
@@ -413,7 +413,7 @@ type ListConnectionRequestQuery struct {
 // @Tags			connections
 // @Accept			json
 // @Produce		json
-// @Param			cursor			query		string	false	"Pagination cursor"
+// @Param			continue		query		string	false	"Opaque continuation token from the preceding page"
 // @Param			limit			query		integer	false	"Maximum number of results to return"
 // @Param			state			query		string	false	"Filter by connection state"
 // @Param			connectorId	query		string	false	"Filter by connector ID"
@@ -442,8 +442,8 @@ func (r *ConnectionsRoutes) list(gctx *gin.Context) {
 
 	var ex coreIface.ListConnectionsExecutor
 
-	if req.Cursor != nil {
-		ex, err = r.core.ListConnectionsFromCursor(ctx, *req.Cursor)
+	if req.Continue != nil {
+		ex, err = r.core.ListConnectionsFromCursor(ctx, *req.Continue)
 		if err != nil {
 			apgin.WriteError(gctx, nil, httperr.BadRequestErr(err))
 			val.MarkErrorReturn()

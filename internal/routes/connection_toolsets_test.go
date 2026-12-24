@@ -247,7 +247,7 @@ func TestConnectionToolSetBindings(t *testing.T) {
 			seen = append(seen, boundToolSetIds(list)...)
 			next = ""
 			if list.Metadata.Continue != "" {
-				next = path + "?cursor=" + url.QueryEscape(list.Metadata.Continue)
+				next = path + "?continue=" + url.QueryEscape(list.Metadata.Continue)
 			}
 		}
 		require.ElementsMatch(t, expected, seen)
@@ -263,7 +263,7 @@ func TestConnectionToolSetBindings(t *testing.T) {
 		// Spend a cursor from one connection on a different connection's route.
 		list := decodeBindingList(t, s.do(t, http.MethodGet, "/connections/"+calendar.Id.String()+"/toolsets?limit=1", nil, all))
 		require.NotEmpty(t, list.Metadata.Continue)
-		w := s.do(t, http.MethodGet, "/connections/"+crm.Id.String()+"/toolsets?cursor="+url.QueryEscape(list.Metadata.Continue), nil, all)
+		w := s.do(t, http.MethodGet, "/connections/"+crm.Id.String()+"/toolsets?continue="+url.QueryEscape(list.Metadata.Continue), nil, all)
 		require.Equal(t, http.StatusBadRequest, w.Code, w.Body.String())
 	})
 
@@ -273,7 +273,7 @@ func TestConnectionToolSetBindings(t *testing.T) {
 
 		// Paging input is validated before anything is read.
 		require.Equal(t, http.StatusBadRequest, s.do(t, http.MethodGet, path+"?limit=0", nil, all).Code)
-		require.Equal(t, http.StatusBadRequest, s.do(t, http.MethodGet, path+"?cursor=nope", nil, all).Code)
+		require.Equal(t, http.StatusBadRequest, s.do(t, http.MethodGet, path+"?continue=nope", nil, all).Code)
 
 		// Wrong ID types and unknown connections are distinguished.
 		require.Equal(t, http.StatusBadRequest, s.do(t, http.MethodGet, "/connections/"+apid.New(apid.PrefixTool).String()+"/toolsets", nil, all).Code)

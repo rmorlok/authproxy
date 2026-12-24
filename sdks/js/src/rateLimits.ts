@@ -141,7 +141,7 @@ export type RateLimitList = ResourceList<RateLimit>;
 
 export interface ListRateLimitsParams {
     name?: string;
-    cursor?: string;
+    continue?: string;
     limit?: number;
     namespace?: string;
     labelSelector?: string;

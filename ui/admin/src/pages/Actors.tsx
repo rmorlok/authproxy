@@ -150,7 +150,7 @@ export default function Actors() {
                 const thisPage = responsesCacheRef.current.length;
                 const prevResp = responsesCacheRef.current[responsesCacheRef.current.length - 1];
 
-                const params: ListActorsParams = prevResp?.metadata.continue ? {cursor: prevResp.metadata.continue} : {
+                const params: ListActorsParams = prevResp?.metadata.continue ? {continue: prevResp.metadata.continue} : {
                     namespace: namespaceMatcher,
                     orderBy: sort || undefined,
                     limit: pageSize,

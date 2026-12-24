@@ -115,8 +115,22 @@ func TestWorkflowMonitoringRoutes(t *testing.T) {
 			require.Equal(t, "exec-a", resp.Items[0].Metadata.ID)
 			require.NotEmpty(t, resp.Metadata.Continue)
 
+			// Legacy cursor parameter is ignored and fetches page 1 instead of advancing.
+			w = getListWithScope(t, tu.Gin, tu.Auth, path+"?limit=1&cursor="+url.QueryEscape(resp.Metadata.Continue), all)
+			require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+			var ignoredCursor schemaapi.ListWorkflowInstancesResponseJson
+			require.NoError(t, json.Unmarshal(w.Body.Bytes(), &ignoredCursor))
+			require.Len(t, ignoredCursor.Items, 1)
+			require.Equal(t, "exec-a", ignoredCursor.Items[0].Metadata.ID)
+
+			// An invalid continue token is rejected without querying the backend.
+			tu.Backend.listCount = 0
+			w = getListWithScope(t, tu.Gin, tu.Auth, path+"?continue=invalid-token", all)
+			require.Equal(t, http.StatusBadRequest, w.Code, w.Body.String())
+			require.Zero(t, tu.Backend.listCount)
+
 			// Even a new JWT that retains list access cannot resume a broader query.
-			next := path + "?cursor=" + url.QueryEscape(resp.Metadata.Continue)
+			next := path + "?continue=" + url.QueryEscape(resp.Metadata.Continue)
 			narrow := aschema.PermissionsSingle("root.**", "workflow_monitoring", "list")
 			tu.Backend.listCount = 0
 			w = getListWithScope(t, tu.Gin, tu.Auth, next, narrow)

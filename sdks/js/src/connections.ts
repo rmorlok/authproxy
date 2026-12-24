@@ -335,7 +335,7 @@ export interface ListConnectionsParams {
   state?: ConnectionState;
   namespace?: string;
   labelSelector?: string;
-  cursor?: string;
+  continue?: string;
   limit?: number;
   orderBy?: string;
 }

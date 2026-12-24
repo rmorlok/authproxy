@@ -28,7 +28,7 @@ import (
 var _ = schemaapiopenapi.ListNamespacesResponseJson{}
 
 type ListNamespacesRequestQueryParams struct {
-	Cursor        *string                   `form:"cursor"`
+	Continue      *string                   `form:"continue"`
 	LimitVal      *int32                    `form:"limit"`
 	StateVal      *namespace.NamespaceState `form:"state"`
 	ChildrenOf    *string                   `form:"childrenOf"`
@@ -186,7 +186,7 @@ func (r *NamespacesRoutes) create(gctx *gin.Context) {
 // @Tags			namespaces
 // @Accept			json
 // @Produce		json
-// @Param			cursor			query		string	false	"Pagination cursor"
+// @Param			continue		query		string	false	"Opaque continuation token from the preceding page"
 // @Param			limit			query		integer	false	"Maximum number of results to return"
 // @Param			state			query		string	false	"Filter by namespace state"
 // @Param			childrenOf		query		string	false	"Filter to children of a parent namespace"
@@ -214,8 +214,8 @@ func (r *NamespacesRoutes) list(gctx *gin.Context) {
 	var err error
 	var ex coreIface.ListNamespacesExecutor
 
-	if req.Cursor != nil {
-		ex, err = r.core.ListNamespacesFromCursor(ctx, *req.Cursor)
+	if req.Continue != nil {
+		ex, err = r.core.ListNamespacesFromCursor(ctx, *req.Continue)
 		if err != nil {
 			apgin.WriteError(gctx, nil, httperr.RequestValidationErr(err, httperr.WithResponseMsg("invalid cursor")))
 			val.MarkErrorReturn()

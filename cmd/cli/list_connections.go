@@ -95,7 +95,7 @@ func cmdListConnections() *cobra.Command {
 	return cmd
 }
 
-func setConnectionListQuery(req *resty.Request, name, state, order, cursor string) {
+func setConnectionListQuery(req *resty.Request, name, state, order, continueToken string) {
 	if name != "" {
 		req.SetQueryParam("name", name)
 	}
@@ -105,7 +105,7 @@ func setConnectionListQuery(req *resty.Request, name, state, order, cursor strin
 	if order != "" {
 		req.SetQueryParam("orderBy", order)
 	}
-	if cursor != "" {
-		req.SetQueryParam("cursor", cursor)
+	if continueToken != "" {
+		req.SetQueryParam("continue", continueToken)
 	}
 }

@@ -150,7 +150,7 @@ export type TaskQueueAction<K extends TaskQueueActionKind> = ActionResponse<
 >;
 
 export interface ListTasksParams {
-  cursor?: string;
+  continue?: string;
   limit?: number;
 }
 

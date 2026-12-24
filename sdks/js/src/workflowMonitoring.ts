@@ -66,7 +66,7 @@ export type WorkflowInstanceAction<K extends WorkflowInstanceActionKind> = Actio
 >;
 
 export interface ListWorkflowInstancesParams {
-  cursor?: string;
+  continue?: string;
   limit?: number;
 }
 

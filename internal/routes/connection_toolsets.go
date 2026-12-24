@@ -21,7 +21,7 @@ var _ = schemaapiopenapi.ConnectionToolSetBindingListJson{}
 // ListConnectionToolSetBindingsQueryParams page GET /connections/{id}/toolsets.
 // There is no sort option: bindings have a single keyset order by ToolSet ID.
 type ListConnectionToolSetBindingsQueryParams struct {
-	Cursor   *string `form:"cursor"`
+	Continue *string `form:"continue"`
 	LimitVal *int32  `form:"limit"`
 }
 
@@ -30,7 +30,7 @@ type ListConnectionToolSetBindingsQueryParams struct {
 // @Tags			connections
 // @Produce		json
 // @Param			id		path		string	true	"Connection ID"
-// @Param			cursor	query		string	false	"Pagination cursor"
+// @Param			continue	query		string	false	"Opaque continuation token from the preceding page"
 // @Param			limit	query		integer	false	"Maximum number of results to return (default 50, max 100)"
 // @Success		200		{object}	schemaapiopenapi.ConnectionToolSetBindingListJson
 // @Failure		400		{object}	ErrorResponse
@@ -87,8 +87,8 @@ func (r *ConnectionsRoutes) listToolSetBindings(gctx *gin.Context) {
 	requestAuth := auth.MustGetAuthFromGinContext(gctx)
 
 	var ex coreIface.ListConnectionToolSetBindingsExecutor
-	if req.Cursor != nil {
-		ex, err = r.core.ListConnectionToolSetBindingsFromCursor(ctx, *req.Cursor)
+	if req.Continue != nil {
+		ex, err = r.core.ListConnectionToolSetBindingsFromCursor(ctx, *req.Continue)
 		if err != nil {
 			writeError(httperr.BadRequest("invalid cursor", httperr.WithInternalErr(err)))
 			return

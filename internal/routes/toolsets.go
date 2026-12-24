@@ -32,7 +32,7 @@ var (
 
 // ListToolSetsRequestQueryParams are the supported filters for GET /toolsets.
 type ListToolSetsRequestQueryParams struct {
-	Cursor        *string `form:"cursor"`
+	Continue      *string `form:"continue"`
 	LimitVal      *int32  `form:"limit"`
 	NamespaceVal  *string `form:"namespace"`
 	NameVal       *string `form:"name"`
@@ -42,7 +42,7 @@ type ListToolSetsRequestQueryParams struct {
 
 // ListToolSetGenerationsRequestQueryParams page GET /toolsets/{id}/generations.
 type ListToolSetGenerationsRequestQueryParams struct {
-	Cursor     *string `form:"cursor"`
+	Continue   *string `form:"continue"`
 	LimitVal   *int32  `form:"limit"`
 	OrderByVal *string `form:"orderBy"`
 }
@@ -227,7 +227,7 @@ func (r *ToolSetsRoutes) create(gctx *gin.Context) {
 // @Tags			toolsets
 // @Accept			json
 // @Produce		json
-// @Param			cursor			query		string	false	"Pagination cursor"
+// @Param			continue		query		string	false	"Opaque continuation token from the preceding page"
 // @Param			limit			query		integer	false	"Maximum number of results to return (default 50, max 100)"
 // @Param			namespace		query		string	false	"Filter by namespace matcher"
 // @Param			name			query		string	false	"Filter by exact name"
@@ -251,9 +251,9 @@ func (r *ToolSetsRoutes) list(gctx *gin.Context) {
 	}
 
 	var ex coreIface.ListToolSetsExecutor
-	if req.Cursor != nil {
+	if req.Continue != nil {
 		var err error
-		ex, err = r.core.ListToolSetsFromCursor(ctx, *req.Cursor)
+		ex, err = r.core.ListToolSetsFromCursor(ctx, *req.Continue)
 		if err != nil {
 			writeToolSetError(gctx, val, err, apid.Nil)
 			return
@@ -407,7 +407,7 @@ func (r *ToolSetsRoutes) delete(gctx *gin.Context) {
 // @Accept			json
 // @Produce		json
 // @Param			id		path		string	true	"ToolSet ID"
-// @Param			cursor	query		string	false	"Pagination cursor"
+// @Param			continue	query		string	false	"Opaque continuation token from the preceding page"
 // @Param			limit	query		integer	false	"Maximum number of results to return (default 50, max 100)"
 // @Param			orderBy	query		string	false	"Order by generation, state, created_at, or updated_at, optionally followed by asc or desc (e.g., 'created_at desc'). Defaults to generation ascending (oldest first)."
 // @Success		200		{object}	schemaapiopenapi.ListToolSetsResponseJson
@@ -440,9 +440,9 @@ func (r *ToolSetsRoutes) listGenerations(gctx *gin.Context) {
 	}
 
 	var ex coreIface.ListToolSetGenerationsExecutor
-	if req.Cursor != nil {
+	if req.Continue != nil {
 		var err error
-		ex, err = r.core.ListToolSetGenerationsFromCursor(ctx, *req.Cursor)
+		ex, err = r.core.ListToolSetGenerationsFromCursor(ctx, *req.Continue)
 		if err != nil {
 			writeToolSetError(gctx, val, err, toolSet.GetId())
 			return

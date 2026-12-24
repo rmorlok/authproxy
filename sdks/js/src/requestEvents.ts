@@ -116,7 +116,7 @@ export type RequestEventList = ResourceList<RequestEvent> & {
 };
 
 export interface ListRequestEventsParams {
-  cursor?: string;
+  continue?: string;
   limit?: number;
   orderBy?: string;
   namespace?: string;

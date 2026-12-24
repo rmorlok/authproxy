@@ -218,7 +218,7 @@ export default function Connectors() {
                 const thisPage = responsesCacheRef.current.length;
                 const prevResp = responsesCacheRef.current[responsesCacheRef.current.length - 1];
 
-                const params: ListConnectorsParams = prevResp?.metadata.continue ? {cursor: prevResp.metadata.continue} : {
+                const params: ListConnectorsParams = prevResp?.metadata.continue ? {continue: prevResp.metadata.continue} : {
                     state: (stateFilter as ConnectorReleaseState) || undefined,
                     namespace: namespaceMatcher,
                     orderBy: sort || undefined,

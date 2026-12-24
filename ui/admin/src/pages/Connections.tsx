@@ -225,7 +225,7 @@ export default function Connections() {
                 const thisPage = responsesCacheRef.current.length;
                 const prevResp = responsesCacheRef.current[responsesCacheRef.current.length - 1];
 
-                const params: ListConnectionsParams = prevResp?.metadata.continue ? {cursor: prevResp.metadata.continue} : {
+                const params: ListConnectionsParams = prevResp?.metadata.continue ? {continue: prevResp.metadata.continue} : {
                     state: (stateFilter as ConnectionState) || undefined,
                     namespace: namespaceMatcher,
                     orderBy: sort || undefined,

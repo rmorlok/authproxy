@@ -32,7 +32,7 @@ var (
 
 // ListToolsRequestQueryParams are the supported filters for GET /tools.
 type ListToolsRequestQueryParams struct {
-	Cursor        *string `form:"cursor"`
+	Continue      *string `form:"continue"`
 	LimitVal      *int32  `form:"limit"`
 	NamespaceVal  *string `form:"namespace"`
 	NameVal       *string `form:"name"`
@@ -207,7 +207,7 @@ func (r *ToolsRoutes) create(gctx *gin.Context) {
 // @Tags			tools
 // @Accept			json
 // @Produce		json
-// @Param			cursor			query		string	false	"Pagination cursor"
+// @Param			continue		query		string	false	"Opaque continuation token from the preceding page"
 // @Param			limit			query		integer	false	"Maximum number of results to return (default 50, max 100)"
 // @Param			namespace		query		string	false	"Filter by namespace matcher"
 // @Param			name			query		string	false	"Filter by exact name"
@@ -232,9 +232,9 @@ func (r *ToolsRoutes) list(gctx *gin.Context) {
 	}
 
 	var ex coreIface.ListToolsExecutor
-	if req.Cursor != nil {
+	if req.Continue != nil {
 		var err error
-		ex, err = r.core.ListToolsFromCursor(ctx, *req.Cursor)
+		ex, err = r.core.ListToolsFromCursor(ctx, *req.Continue)
 		if err != nil {
 			writeToolError(gctx, val, err, apid.Nil)
 			return

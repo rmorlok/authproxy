@@ -345,7 +345,7 @@ func TestToolSets(t *testing.T) {
 		generations := decodeToolSetList(t, s.do(t, http.MethodGet, path+"/generations?limit=2", nil, all))
 		require.Equal(t, []string{"1:active", "2:active"}, generationStates(generations))
 		require.NotEmpty(t, generations.Metadata.Continue)
-		next := decodeToolSetList(t, s.do(t, http.MethodGet, path+"/generations?cursor="+url.QueryEscape(generations.Metadata.Continue), nil, all))
+		next := decodeToolSetList(t, s.do(t, http.MethodGet, path+"/generations?continue="+url.QueryEscape(generations.Metadata.Continue), nil, all))
 		require.Equal(t, []string{"3:primary"}, generationStates(next))
 
 		w = s.do(t, http.MethodGet, path+"/generations/9", nil, all)
@@ -366,7 +366,7 @@ func TestToolSets(t *testing.T) {
 		page := decodeToolSetList(t, s.do(t, http.MethodGet, "/toolsets?namespace=root.acme&limit=2", nil, all))
 		require.Len(t, page.Items, 2)
 		require.NotEmpty(t, page.Metadata.Continue)
-		next := decodeToolSetList(t, s.do(t, http.MethodGet, "/toolsets?cursor="+url.QueryEscape(page.Metadata.Continue), nil, all))
+		next := decodeToolSetList(t, s.do(t, http.MethodGet, "/toolsets?continue="+url.QueryEscape(page.Metadata.Continue), nil, all))
 		require.Len(t, next.Items, 1)
 		require.Empty(t, next.Metadata.Continue)
 
@@ -413,7 +413,7 @@ func TestToolSets(t *testing.T) {
 		// A cursor keeps the requested order on the next page.
 		page := decodeToolSetList(t, s.do(t, http.MethodGet, "/toolsets?limit=2&orderBy="+url.QueryEscape("name desc"), nil, all))
 		require.NotEmpty(t, page.Metadata.Continue)
-		require.Equal(t, []string{"alpha"}, names("/toolsets?cursor="+url.QueryEscape(page.Metadata.Continue)))
+		require.Equal(t, []string{"alpha"}, names("/toolsets?continue="+url.QueryEscape(page.Metadata.Continue)))
 
 		// Generations default to oldest first, and orderBy overrides that.
 		generations := decodeToolSetList(t, s.do(t, http.MethodGet, path+"/generations", nil, all))

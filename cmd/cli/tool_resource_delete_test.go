@@ -104,7 +104,7 @@ func TestDeleteToolSetByName(t *testing.T) {
 		case 2:
 			assert.Equal(t, http.MethodGet, r.Method)
 			assert.Equal(t, "/api/v1/toolsets", r.URL.Path)
-			assert.Equal(t, url.Values{"cursor": {cursor}}, r.URL.Query())
+			assert.Equal(t, url.Values{"continue": {cursor}}, r.URL.Query())
 			writeToolReadList(w, "ToolSetList", "", exact)
 		case 3:
 			assert.Equal(t, http.MethodDelete, r.Method)

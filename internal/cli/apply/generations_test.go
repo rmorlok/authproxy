@@ -111,10 +111,10 @@ func TestGenerationOrchestrationUsesRegisteredLifecycle(t *testing.T) {
 				requests++
 				require.Equal(t, "GET", r.Method)
 				require.Equal(t, "/api/v1/builds/"+id+"/generations", r.URL.Path)
-				if r.URL.Query().Get("cursor") == "" {
+				if r.URL.Query().Get("continue") == "" {
 					fmt.Fprint(w, listJSON("Actor", []string{selectedJSON}, "next"))
 				} else {
-					require.Equal(t, "next", r.URL.Query().Get("cursor"))
+					require.Equal(t, "next", r.URL.Query().Get("continue"))
 					fmt.Fprint(w, listJSON("Actor", []string{latestJSON}, ""))
 				}
 			}, false)

@@ -61,7 +61,7 @@ func TestResolveNamespacedNameAcrossPages(t *testing.T) {
 			require.Equal(t, "bob", r.URL.Query().Get("name"))
 			fmt.Fprint(w, listJSON("Actor", []string{actorJSON(apid.New(apid.PrefixActor).String(), "bob", "root.prod.child")}, "next+cursor"))
 		} else {
-			require.Equal(t, "next+cursor", r.URL.Query().Get("cursor"))
+			require.Equal(t, "next+cursor", r.URL.Query().Get("continue"))
 			require.Len(t, r.URL.Query(), 1)
 			fmt.Fprint(w, listJSON("Actor", []string{actorJSON(id, "bob", "root.prod")}, ""))
 		}

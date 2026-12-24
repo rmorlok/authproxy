@@ -357,7 +357,7 @@ export default function Requests() {
                 const thisPage = responsesCacheRef.current.length;
                 const prevResp = responsesCacheRef.current[responsesCacheRef.current.length - 1];
 
-                const params: ListRequestEventsParams = prevResp?.metadata.continue ? {cursor: prevResp.metadata.continue} : {
+                const params: ListRequestEventsParams = prevResp?.metadata.continue ? {continue: prevResp.metadata.continue} : {
                     namespace: namespaceMatcher,
                     requestType: (typeFilter as RequestType) || undefined,
                     labelSelector: labelSelector || undefined,

@@ -159,7 +159,7 @@ export default function Namespaces() {
 
                 const previousResponse = responsesCacheRef.current.at(-1);
                 const params: ListNamespaceParams = previousResponse?.metadata.continue
-                    ? {cursor: previousResponse.metadata.continue}
+                    ? {continue: previousResponse.metadata.continue}
                     : {
                         state: (stateFilter as NamespaceState) || undefined,
                         namespace: namespaceMatcher,

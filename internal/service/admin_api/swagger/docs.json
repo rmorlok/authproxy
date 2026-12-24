@@ -25,8 +25,8 @@
                 "parameters": [
                     {
                         "type": "string",
-                        "description": "Pagination cursor",
-                        "name": "cursor",
+                        "description": "Opaque continuation token from the preceding page",
+                        "name": "continue",
                         "in": "query"
                     },
                     {
@@ -839,8 +839,8 @@
                 "parameters": [
                     {
                         "type": "string",
-                        "description": "Pagination cursor",
-                        "name": "cursor",
+                        "description": "Opaque continuation token from the preceding page",
+                        "name": "continue",
                         "in": "query"
                     },
                     {
@@ -3182,8 +3182,8 @@
                     },
                     {
                         "type": "string",
-                        "description": "Pagination cursor",
-                        "name": "cursor",
+                        "description": "Opaque continuation token from the preceding page",
+                        "name": "continue",
                         "in": "query"
                     },
                     {
@@ -3254,8 +3254,8 @@
                 "parameters": [
                     {
                         "type": "string",
-                        "description": "Pagination cursor",
-                        "name": "cursor",
+                        "description": "Opaque continuation token from the preceding page",
+                        "name": "continue",
                         "in": "query"
                     },
                     {
@@ -3723,8 +3723,8 @@
                     },
                     {
                         "type": "string",
-                        "description": "Pagination cursor",
-                        "name": "cursor",
+                        "description": "Opaque continuation token from the preceding page",
+                        "name": "continue",
                         "in": "query"
                     },
                     {
@@ -4130,8 +4130,8 @@
                 "parameters": [
                     {
                         "type": "string",
-                        "description": "Pagination cursor",
-                        "name": "cursor",
+                        "description": "Opaque continuation token from the preceding page",
+                        "name": "continue",
                         "in": "query"
                     },
                     {
@@ -4563,8 +4563,8 @@
                 "parameters": [
                     {
                         "type": "string",
-                        "description": "Pagination cursor",
-                        "name": "cursor",
+                        "description": "Opaque continuation token from the preceding page",
+                        "name": "continue",
                         "in": "query"
                     },
                     {
@@ -4811,8 +4811,8 @@
                 "parameters": [
                     {
                         "type": "string",
-                        "description": "Pagination cursor",
-                        "name": "cursor",
+                        "description": "Opaque continuation token from the preceding page",
+                        "name": "continue",
                         "in": "query"
                     },
                     {
@@ -5317,8 +5317,8 @@
                 "parameters": [
                     {
                         "type": "string",
-                        "description": "Pagination cursor",
-                        "name": "cursor",
+                        "description": "Opaque continuation token from the preceding page",
+                        "name": "continue",
                         "in": "query"
                     },
                     {
@@ -5950,8 +5950,8 @@
                 "parameters": [
                     {
                         "type": "string",
-                        "description": "Pagination cursor",
-                        "name": "cursor",
+                        "description": "Opaque continuation token from the preceding page",
+                        "name": "continue",
                         "in": "query"
                     },
                     {
@@ -6404,8 +6404,8 @@
                 "parameters": [
                     {
                         "type": "string",
-                        "description": "Pagination cursor",
-                        "name": "cursor",
+                        "description": "Opaque continuation token from the preceding page",
+                        "name": "continue",
                         "in": "query"
                     },
                     {
@@ -6765,8 +6765,8 @@
                     },
                     {
                         "type": "string",
-                        "description": "Pagination cursor",
-                        "name": "cursor",
+                        "description": "Opaque continuation token from the preceding page",
+                        "name": "continue",
                         "in": "query"
                     },
                     {
