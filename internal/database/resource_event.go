@@ -142,7 +142,7 @@ func resourceGrantsCondition(
 		return sq.Expr("1 = 0")
 	}
 
-	conditions := make(sq.Or, 0, len(grants))
+	conditions := make([]sq.Sqlizer, 0, len(grants))
 	for _, grant := range grants {
 		condition := sq.And{toolNamespaceScope(namespaceColumn, []string{grant.NamespaceMatcher})}
 		if len(grant.ResourceIds) > 0 {
@@ -150,7 +150,19 @@ func resourceGrantsCondition(
 		}
 		conditions = append(conditions, condition)
 	}
-	return conditions
+	return balancedOr(conditions)
+}
+
+// balancedOr combines conditions with OR as a balanced tree. SQLite parses a
+// flat "a OR b OR c" into a tree one level deeper per condition and rejects
+// expressions deeper than 1000, while a balanced tree grows only with the
+// logarithm of the number of conditions.
+func balancedOr(conditions []sq.Sqlizer) sq.Sqlizer {
+	if len(conditions) <= 2 {
+		return sq.Or(conditions)
+	}
+	middle := len(conditions) / 2
+	return sq.Or{balancedOr(conditions[:middle]), balancedOr(conditions[middle:])}
 }
 
 // publishResourceChangesTx marks the claim's rows published inside tx and

@@ -35,8 +35,8 @@ type ResourceGrant struct {
 // limited to ids. Here, a grant limited to ids covers only those ids, so a
 // record with no id is never covered by one.
 //
-// Grants made redundant by a broader one are dropped, and the order is
-// deterministic.
+// Grants on the same namespace matcher are merged, grants made redundant by a
+// broader one are dropped, and the order is deterministic.
 func (ra *RequestAuth) GetResourceGrants(resource string, verbs ...string) []ResourceGrant {
 	if ra == nil || !ra.IsAuthenticated() {
 		return nil
@@ -103,7 +103,10 @@ func permissionGrants(
 		}
 		grants = append(grants, grant)
 	}
-	return grants
+
+	// Simplifying before any intersection keeps many permissions that differ
+	// only in their ids from multiplying against each restriction.
+	return simplifyResourceGrants(grants)
 }
 
 // intersectResourceGrants returns grants covering exactly the resources
@@ -140,32 +143,41 @@ func intersectResourceGrants(a, b []ResourceGrant) []ResourceGrant {
 	return result
 }
 
-// simplifyResourceGrants sorts grants and their ids, and drops every grant that
-// another one covers, without changing which resources are covered. It does not
-// modify its input.
+// simplifyResourceGrants merges grants on the same namespace matcher into one,
+// with the union of their ids or no limit if any of them has none, then drops
+// every grant that another one covers. The resources covered don't change. The
+// result has at most one grant per matcher, sorted by matcher with sorted ids.
+// It does not modify its input.
 func simplifyResourceGrants(grants []ResourceGrant) []ResourceGrant {
-	normalized := make([]ResourceGrant, 0, len(grants))
+	idsByMatcher := make(map[string][]string, len(grants))
+	unlimited := make(map[string]bool, len(grants))
 	for _, grant := range grants {
-		ids := slices.Clone(grant.ResourceIds)
-		slices.Sort(ids)
-		normalized = append(normalized, ResourceGrant{
-			NamespaceMatcher: grant.NamespaceMatcher,
-			ResourceIds:      slices.Compact(ids),
-		})
+		if len(grant.ResourceIds) == 0 {
+			unlimited[grant.NamespaceMatcher] = true
+		}
+		idsByMatcher[grant.NamespaceMatcher] = append(idsByMatcher[grant.NamespaceMatcher], grant.ResourceIds...)
 	}
-	slices.SortFunc(normalized, func(a, b ResourceGrant) int {
-		return cmp.Or(
-			cmp.Compare(a.NamespaceMatcher, b.NamespaceMatcher),
-			slices.Compare(a.ResourceIds, b.ResourceIds),
-		)
+
+	merged := make([]ResourceGrant, 0, len(idsByMatcher))
+	for matcher, ids := range idsByMatcher {
+		grant := ResourceGrant{NamespaceMatcher: matcher}
+		if !unlimited[matcher] {
+			slices.Sort(ids)
+			grant.ResourceIds = slices.Compact(ids)
+		}
+		merged = append(merged, grant)
+	}
+	slices.SortFunc(merged, func(a, b ResourceGrant) int {
+		return cmp.Compare(a.NamespaceMatcher, b.NamespaceMatcher)
 	})
 
+	// Matchers are now distinct, so no two grants can cover each other and
+	// dropping every covered grant always keeps the one that covers it.
 	var result []ResourceGrant
-	for i, grant := range normalized {
+	for i, grant := range merged {
 		redundant := false
-		for j, other := range normalized {
-			// Two identical grants cover each other, so only the first is kept.
-			if i != j && other.covers(grant) && (j < i || !grant.covers(other)) {
+		for j, other := range merged {
+			if i != j && other.covers(grant) {
 				redundant = true
 				break
 			}
@@ -178,6 +190,7 @@ func simplifyResourceGrants(grants []ResourceGrant) []ResourceGrant {
 }
 
 // covers reports whether every resource other covers is also covered by g.
+// The ids of g must be sorted.
 func (g ResourceGrant) covers(other ResourceGrant) bool {
 	matcher, ok := namespace.ConstrainMatcher(g.NamespaceMatcher, other.NamespaceMatcher)
 	if !ok || matcher != other.NamespaceMatcher {
@@ -190,7 +203,7 @@ func (g ResourceGrant) covers(other ResourceGrant) bool {
 		return false
 	}
 	for _, id := range other.ResourceIds {
-		if !slices.Contains(g.ResourceIds, id) {
+		if _, found := slices.BinarySearch(g.ResourceIds, id); !found {
 			return false
 		}
 	}

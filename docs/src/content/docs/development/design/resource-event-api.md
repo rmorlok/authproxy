@@ -325,7 +325,9 @@ both into SQL:
 
 - Each grant becomes a clause: the namespace matcher, plus
   `resource_id in (...)` when the grant lists IDs. The query takes the `OR` of
-  the clauses, and with no clauses it matches nothing.
+  the clauses, and with no clauses it matches nothing. Grants on the same
+  matcher are merged into one clause, and the `OR` is built as a balanced tree,
+  because SQLite rejects expressions more than 1,000 levels deep.
 - Request restrictions are intersected with the actor's grants before the
   query is built. Overlapping namespace matchers are always nested, so each
   pair of a grant and a restriction gives at most one narrower clause.

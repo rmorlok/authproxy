@@ -45,6 +45,16 @@ func TestGetResourceGrants(t *testing.T) {
 			expected:    []ResourceGrant{{NamespaceMatcher: "root.a.**"}},
 		},
 		{
+			name:        "ids granted separately on one matcher are merged",
+			permissions: []aschema.Permission{eventPermission("root.a", "cxn_2"), eventPermission("root.a", "cxn_1"), eventPermission("root.a.**", "cxn_1")},
+			expected:    []ResourceGrant{{NamespaceMatcher: "root.a", ResourceIds: []string{"cxn_1", "cxn_2"}}, {NamespaceMatcher: "root.a.**", ResourceIds: []string{"cxn_1"}}},
+		},
+		{
+			name:        "an unlimited grant absorbs ids on the same matcher",
+			permissions: []aschema.Permission{eventPermission("root.a", "cxn_1"), eventPermission("root.a")},
+			expected:    []ResourceGrant{{NamespaceMatcher: "root.a"}},
+		},
+		{
 			name:        "a wider namespace limited to ids does not absorb an unlimited one",
 			permissions: []aschema.Permission{eventPermission("root.**", "cxn_1"), eventPermission("root.a")},
 			expected:    []ResourceGrant{{NamespaceMatcher: "root.**", ResourceIds: []string{"cxn_1"}}, {NamespaceMatcher: "root.a"}},

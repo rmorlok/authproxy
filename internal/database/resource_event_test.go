@@ -2,6 +2,7 @@ package database
 
 import (
 	"context"
+	"fmt"
 	"testing"
 	"time"
 
@@ -339,4 +340,60 @@ func TestListResourceEventsMatchesPermissionChecks(t *testing.T) {
 	listed, err := db.ListResourceEvents(ctx, ResourceEventQuery{Limit: 10})
 	require.NoError(t, err)
 	require.Empty(t, listed)
+}
+
+// TestListResourceEventsManyGrants lists with permission sets large enough to
+// exceed SQLite's expression depth limit of 1000 if each grant added a level.
+func TestListResourceEventsManyGrants(t *testing.T) {
+	_, db := MustApplyBlankTestDbConfig(t, nil)
+	s := db.(*service)
+	ctx := context.Background()
+
+	permission := func(ns string, ids ...string) aschema.Permission {
+		return aschema.Permission{Namespace: ns, Resources: []string{"resource-events"}, ResourceIds: ids, Verbs: []string{"list"}}
+	}
+
+	// The last namespace and id are the ones each set must still reach, and
+	// the event outside them must stay hidden.
+	mustRecordChanges(t, changeTestCtx(0), s,
+		ResourceChangeRecord{Kind: ResourceChangeKindConnection, ResourceId: "cxn_31", Namespace: "root.ns31", Aspects: ResourceChangeAspectState},
+		ResourceChangeRecord{Kind: ResourceChangeKindConnection, ResourceId: "cxn_31", Namespace: "root.other", Aspects: ResourceChangeAspectState},
+	)
+	publishAll(t, changeTestCtx(0), db)
+
+	requireOnlyFirstEvent := func(t *testing.T, ra *apauthcore.RequestAuth) {
+		t.Helper()
+		events, err := db.ListResourceEvents(ctx, ResourceEventQuery{
+			Limit:  10,
+			Grants: ra.GetResourceGrants("resource-events", "list"),
+		})
+		require.NoError(t, err)
+		require.Len(t, events, 1)
+		require.Equal(t, "root.ns31", events[0].Namespace)
+	}
+
+	t.Run("restrictions multiply the actor's permissions", func(t *testing.T) {
+		// 32 permissions and 32 restrictions overlap in 1,024 ways.
+		var permissions, restrictions []aschema.Permission
+		var ids []string
+		for i := range 32 {
+			ids = append(ids, fmt.Sprintf("cxn_%d", i))
+			permissions = append(permissions, permission("root.**", ids[i]))
+		}
+		for i := range 32 {
+			restrictions = append(restrictions, permission(fmt.Sprintf("root.ns%d", i), ids...))
+		}
+		requireOnlyFirstEvent(t, apauthcore.NewAuthenticatedRequestAuthWithPermissions(
+			&apauthcore.Actor{Namespace: "root", Permissions: permissions}, restrictions))
+	})
+
+	t.Run("many distinct namespaces", func(t *testing.T) {
+		// Distinct namespaces can't be merged, so the query needs every one.
+		var permissions []aschema.Permission
+		for i := range 1000 {
+			permissions = append(permissions, permission(fmt.Sprintf("root.ns%d.**", i)))
+		}
+		requireOnlyFirstEvent(t, apauthcore.NewAuthenticatedRequestAuth(
+			&apauthcore.Actor{Namespace: "root", Permissions: permissions}))
+	})
 }
