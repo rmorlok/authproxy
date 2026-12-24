@@ -190,6 +190,23 @@ func (rpv *ResourcePermissionValidator) GetEffectiveNamespaceMatchers(queryMatch
 	return result
 }
 
+// GetEffectiveResourceGrants returns the grants a query should filter by for
+// this route's resource and verbs, including limits to specific resource ids.
+// Use it where filtering a fetched page in memory isn't enough, such as a
+// stream whose pages could otherwise be emptied by the filter.
+//
+// `queryMatcher` is the namespace filter supplied by the caller, if any. It
+// only narrows the result. An empty result means nothing is allowed, never that
+// the query is unrestricted. Like GetEffectiveNamespaceMatchers, this does not
+// mark the request validated; the route still validates what it returns.
+func (rpv *ResourcePermissionValidator) GetEffectiveResourceGrants(queryMatcher *string) []core.ResourceGrant {
+	grants := rpv.ra.GetResourceGrants(rpv.pvb.resource, rpv.pvb.verbs...)
+	if queryMatcher == nil {
+		return grants
+	}
+	return core.ConstrainResourceGrants(grants, *queryMatcher)
+}
+
 // PermissionValidatorBuilder constructs gin middleware that validates permissions for a request.
 //
 // The builder follows a fluent pattern where you chain method calls to configure the

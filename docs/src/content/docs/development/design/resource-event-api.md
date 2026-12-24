@@ -324,21 +324,28 @@ an in-memory filter could discard every row of every page. This endpoint puts
 both into SQL:
 
 - Each grant becomes a clause: the namespace matcher, plus
-  `resource_id in (...)` when the grant lists IDs. The actor's grants are the
-  `OR` of their clauses.
-- Request restrictions produce a second `OR` of clauses, and the query
-  requires both: `(actor clauses) AND (restriction clauses)`.
-- The caller's own `namespace`, `resourceId` and other filters are `AND`ed on
-  top. They can only narrow the result.
+  `resource_id in (...)` when the grant lists IDs. The query takes the `OR` of
+  the clauses, and with no clauses it matches nothing.
+- Request restrictions are intersected with the actor's grants before the
+  query is built. Overlapping namespace matchers are always nested, so each
+  pair of a grant and a restriction gives at most one narrower clause.
+- The caller's own `namespace`, `resourceId` and other filters can only narrow
+  the result. `namespace` is intersected with the clauses in the same way, and
+  the others are `AND`ed on top.
+- Namespaces are compared as literal prefixes, not with `LIKE`. Namespace
+  names can contain `_`, which `LIKE` treats as a wildcard, and SQLite's `LIKE`
+  ignores case. Either could let a grant reach a sibling namespace.
 
-This needs one new helper on the permission validator. It returns the
-matching grants as (namespace matcher, resource IDs) pairs for the route's
-resource and verb, for both the actor and the request restriction, instead of
-only the namespaces `GetEffectiveNamespaceMatchers` returns today. As a second
-check, the route validates every returned event in memory with the existing
-`ValidateNamespaceResourceId`, which costs no reads. A row that fails that
-check indicates a bug in the SQL predicates, so the route logs an error and
-drops it.
+`GetEffectiveResourceGrants` on the permission validator returns these clauses
+as (namespace matcher, resource IDs) pairs for the route's resource and verbs,
+instead of only the namespaces that `GetEffectiveNamespaceMatchers` returns.
+
+As a second check, the route validates every returned event in memory with the
+existing `ValidateNamespaceResourceId`, which costs no reads. A row that fails
+that check indicates a bug in the SQL predicates, so the route logs an error
+and drops it. The in-memory check is looser in one case: it treats an empty
+resource ID as a check that isn't about one resource, so it passes a namespace
+event for a grant limited to IDs. The SQL never returns that event.
 
 The permission reference
 (`docs/src/content/docs/security/permission-resources-and-verbs.md`) gains
