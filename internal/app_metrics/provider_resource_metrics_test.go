@@ -182,6 +182,48 @@ func TestResourceMetrics_ActorCountsByNamespace(t *testing.T) {
 	}, series[1].Points)
 }
 
+// TestResourceMetrics_NamespaceMatchersAreLiteral verifies that a recursive matcher
+// counts only resources in its own subtree, not those in siblings whose names
+// match when underscores are wildcards or case is ignored.
+func TestResourceMetrics_NamespaceMatchersAreLiteral(t *testing.T) {
+	store, retriever, _ := MustNewBlankRequestEventsStore(t)
+	ctx := context.Background()
+	start := time.Date(2026, 5, 25, 12, 0, 0, 0, time.UTC)
+
+	// Snapshot one actor in the matched subtree and one in each look-alike.
+	samples := make([]*ActorResourceSample, 0)
+	for _, ns := range []string{"root.team_a", "root.team_a.sub", "root.teamXa.sub", "root.Team_a.sub", "root.team_ab.sub"} {
+		samples = append(samples, &ActorResourceSample{
+			SampledAt:         start,
+			ResourceID:        apid.New(apid.PrefixActor),
+			Namespace:         ns,
+			ExternalID:        ns,
+			ResourceCreatedAt: start,
+			ResourceUpdatedAt: start,
+		})
+	}
+	require.NoError(t, store.(ResourceSampleStore).StoreActorResourceSamples(ctx, samples))
+
+	series, err := retriever.QueryResourceMetrics(ctx, []ResourceMetricsQuery{{
+		RefID:             "actors",
+		Metric:            ResourceMetricActorsCount,
+		Start:             start,
+		End:               start.Add(15 * time.Minute),
+		Step:              15 * time.Minute,
+		NamespaceMatchers: []string{"root.team_a.**"},
+		GroupBy:           []ResourceGroupBy{ResourceGroupByNamespace},
+	}})
+	require.NoError(t, err)
+
+	// Only the namespace itself and its real child produce a series.
+	counts := map[string]float64{}
+	for _, s := range series {
+		require.Len(t, s.Points, 1)
+		counts[s.Labels["namespace"]] = s.Points[0].Value
+	}
+	require.Equal(t, map[string]float64{"root.team_a": 1, "root.team_a.sub": 1}, counts)
+}
+
 func TestResourceMetrics_AdditionalResourceCounts(t *testing.T) {
 	store, retriever, _ := MustNewBlankRequestEventsStore(t)
 	resourceStore := store.(ResourceSampleStore)

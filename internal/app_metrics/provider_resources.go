@@ -1155,7 +1155,7 @@ func applyResourceSampleQuery(builder sq.SelectBuilder, provider config.Database
 				return builder, err
 			}
 		}
-		builder = builder.Where(namespaceMatcherExpr(query.NamespaceMatchers))
+		builder = builder.Where(namespaceMatcherExpr(query.NamespaceMatchers, provider))
 	}
 	if query.LabelSelector != "" {
 		selector, err := database.ParseLabelSelector(query.LabelSelector)
@@ -1394,17 +1394,33 @@ func resourceSampleTableName(table string, provider config.DatabaseProvider) str
 	return table
 }
 
-func namespaceMatcherExpr(matchers []string) sq.Sqlizer {
+// namespaceMatcherExpr matches rows whose namespace satisfies any of the matchers.
+// It has the semantics of namespace.Matches: an exact matcher selects one
+// namespace, and a ".**" matcher selects a namespace and its descendants.
+//
+// Descendants are found by comparing a literal, case-sensitive prefix. LIKE is
+// unsuitable because "_" is legal in namespace names but matches any character,
+// and because SQLite's LIKE ignores case. Either would aggregate rows from
+// sibling namespaces the caller may not read.
+//
+// Callers must not pass an empty list, which matches no rows.
+func namespaceMatcherExpr(matchers []string, provider config.DatabaseProvider) sq.Sqlizer {
 	or := sq.Or{}
 	for _, matcher := range matchers {
-		if strings.HasSuffix(matcher, ".**") {
-			coreNamespace := matcher[:len(matcher)-3]
-			or = append(or,
-				sq.Eq{"namespace": coreNamespace},
-				sq.Like{"namespace": coreNamespace + ".%"},
-			)
+		base, recursive := strings.CutSuffix(matcher, namespace.WildcardSuffix)
+		or = append(or, sq.Eq{"namespace": base})
+		if !recursive {
+			continue
+		}
+
+		prefix := base + namespace.PathSeparator
+		if provider == config.DatabaseProviderClickhouse {
+			// Request events are sorted by namespace, and ClickHouse can use the
+			// primary key for startsWith but not for a substring comparison.
+			or = append(or, sq.Expr("startsWith(namespace, ?)", prefix))
 		} else {
-			or = append(or, sq.Eq{"namespace": matcher})
+			// Namespace names are ASCII, so the byte length is the character count.
+			or = append(or, sq.Expr("substr(namespace, 1, ?) = ?", len(prefix), prefix))
 		}
 	}
 	return or

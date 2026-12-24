@@ -760,6 +760,15 @@ func (r *RequestEventsRoutes) queryMetrics(gctx *gin.Context) {
 		return
 	}
 
+	// An empty matcher list would select every namespace in storage, and aggregates
+	// get no per-row permission check afterwards. A caller with no permitted
+	// namespace therefore gets no series, once the query itself is known to be valid.
+	if len(effectiveNamespaceMatchers) == 0 || effectiveNamespaceMatchers[0] == namespace.NoMatchSentinel {
+		val.MarkValidated()
+		apgin.APIJSON(gctx, http.StatusOK, metricsResponseFromAPIRequest(req, nil))
+		return
+	}
+
 	responseSeries := make([]metricsResponseSeries, 0)
 	if len(requestEventQueries) > 0 {
 		series, err := r.rl.QueryRequestEventMetrics(ctx, requestEventQueries)
