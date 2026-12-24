@@ -26,8 +26,8 @@ func (s *service) getConnectorGeneration(ctx context.Context, id apid.ID, genera
 
 	wrapped := wrapConnector(*cv, s)
 
-	// Make sure we can load the connector definition from the encrypted value
-	_, err = wrapped.getDefinition()
+	// Hydrate the pinned definition within the caller's deadline.
+	_, err = wrapped.getDefinitionWithContext(ctx)
 	if err != nil {
 		return nil, err
 	}

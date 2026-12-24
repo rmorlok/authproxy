@@ -17,7 +17,7 @@ dimension. Prefer the explicit values below for least-privilege grants.
 |---|---|---|
 | `actors` | `create`, `delete`, `get`, `list`, `update` | Actor records, permissions, labels, annotations, and signing keys |
 | `app-metrics` | `query`, `schema` | Aggregate application-metric queries and metric-schema discovery |
-| `connections` | `create`, `disconnect`, `force_state`, `get`, `list`, `proxy`, `update`, and Tool-defined verbs | Connection setup, configuration, lifecycle, ToolSet binding migration, authenticated proxy requests, agent connection and Tool discovery, and Tool invocation (`POST /tools/{id}/_invoke`) |
+| `connections` | `create`, `disconnect`, `force_state`, `get`, `list`, `proxy`, `update`, and Tool-defined verbs | Connection setup, configuration, lifecycle, ToolSet binding migration, authenticated proxy requests and OpenAPI source fetches, agent connection and Tool discovery, and Tool invocation (`POST /tools/{id}/_invoke`) |
 | `connectors` | `archive`, `create`, `disconnect_all`, `force_state`, `get`, `list`, `list/generations`, `update` | Connector definitions, generations, metadata, and lifecycle operations |
 | `keys` | `create`, `delete`, `get`, `list`, `update` | Reusable signing and encryption-key resources; `delete` also gates `DELETE /keys/{id}/unused`, which rejects namespace references and encryption history |
 | `namespaces` | `create`, `get`, `list`, `update` | Namespace records, metadata, and namespace key assignments |
@@ -25,7 +25,7 @@ dimension. Prefer the explicit values below for least-privilege grants.
 | `request-events` | `get`, `list` | Individual and listed proxy request events. Lists intersect the requested namespace with the caller's grants before pagination |
 | `secrets` | `replay` | Unredacted replay of secret-tagged fields in an otherwise authorized API response |
 | `tools` | `create`, `delete`, `get`, `list`, `update` | Management of standalone Tool definitions under `/tools`. Generated Tools are readable here and updated through their ToolSet |
-| `toolsets` | `create`, `delete`, `get`, `list`, `list/generations`, `update` | ToolSet definitions and generations under `/toolsets`. `create` also gates new draft generations. `update` gates logical metadata and selector changes, draft edits, and publication. `get` limits which ToolSets `GET /connections/{id}/toolsets` returns. `list/generations` also gates the target of a binding migration |
+| `toolsets` | `create`, `delete`, `get`, `list`, `list/generations`, `update` | ToolSet definitions and generations under `/toolsets`. `create` also gates new draft generations. `update` gates logical metadata and selector changes, draft edits, publication, and internal OpenAPI source acquisition. `get` limits which ToolSets `GET /connections/{id}/toolsets` returns. `list/generations` also gates the target of a binding migration |
 | `task_monitoring` | `get`, `list`, `manage` | Asynq queue, server, scheduler, and task inspection or mutation |
 | `workflow_monitoring` | `get`, `list`, `manage` | Workflow instance inspection, cancellation, and removal |
 
@@ -115,6 +115,14 @@ status only; it grants no Tool invocation.
 `toolsets:list/generations` on the referenced ToolSet's namespace and ID.
 Grant each verb in the namespace of its respective resource. These checks
 apply whether the caller identifies the ToolSet by ID or by namespace and name.
+
+Internal OpenAPI source acquisition requires `toolsets:update` on the ToolSet's
+namespace and ID. For each declared fetch with a `fetchConnectionRef`, it also
+requires `connections:proxy` on the resolved connection's own namespace and ID.
+The actor's permissions and any JWT restrictions must allow each check. AuthProxy
+checks the entire fetch plan before requesting source documents. Fetches without
+a connection reference use direct HTTP attributed to the ToolSet's namespace and
+the caller. Both types of fetch stop at the first redirect response.
 
 See [Authentication and Authorization](/security/authentication-and-authorization/)
 for namespace matching, resource ID restrictions, actor permissions, and JWT

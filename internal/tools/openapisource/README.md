@@ -20,12 +20,18 @@ references:
     - url: https://schemas.example.com/common.json
 ```
 
-The caller supplies a `FetchDocument` function that sends a context-bound GET
-with redirects disabled. It resolves and authorizes the calendar connection
-for the first request. The second entry has no connection reference, so its
-request uses no connection credentials. URLs appearing inside either document
-do not create new requests. Inline root content and supplied bundle entries
-use their stored JSON bytes directly.
+`Acquire` validates the declarations and passes the complete, ordered fetch plan
+to `PrepareFetches` before requesting source documents. The core ToolSet
+acquisition path checks update permission on the ToolSet and prepares a client
+for each declared URL. The calendar request uses the configured connection
+client after a proxy permission check on that connection. The shared schema
+request uses the instrumented direct HTTP client, attributed to the ToolSet's
+namespace and the caller. Each client stops at the first redirect response.
+
+`PrepareFetches` returns a `FetchDocument` function that sends context-bound
+GET requests through those clients. Preparation and fetching share the
+acquisition deadline. Only explicitly declared URLs enter the plan. Inline root
+content and supplied bundle entries use their stored JSON bytes directly.
 
 Provide a per-document byte limit, a total byte limit, a reference count limit,
 and a timeout for the acquisition. An invalid declaration or failed fetch

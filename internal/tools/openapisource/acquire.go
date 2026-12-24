@@ -31,6 +31,14 @@ type Limits struct {
 // owns and closes every returned response body.
 type FetchDocument func(context.Context, toolsets.OpenAPIReferenceFetch) (*http.Response, error)
 
+// PrepareFetches authorizes and configures transports for all declared fetches
+// before any source request is sent. The entries are read-only and ordered with
+// the root URL first, when present, followed by the explicit reference URLs.
+// Preparation shares the acquisition context and must not dispatch source
+// requests. Its errors are returned as supplied, so they must be safe for the
+// caller to receive.
+type PrepareFetches func(context.Context, []toolsets.OpenAPIReferenceFetch) (FetchDocument, error)
+
 // Acquired contains detached source bytes and their authored document identities.
 // Addresses can contain private query parameters. Keep this data in the private
 // source snapshot rather than projecting it into public diagnostics.
@@ -49,12 +57,14 @@ type Acquired struct {
 // It returns no partial capture on error. It does not interpret OpenAPI fields,
 // resolve references, or fetch additional URLs found in the documents. The
 // caller must stop mutating the supplied definitions until Acquire returns.
+// The complete declaration is validated before prepare is called. If every
+// document is supplied inline or in the bundle, prepare can be nil and is skipped.
 func Acquire(
 	ctx context.Context,
 	document *toolsets.OpenAPIDocument,
 	references *toolsets.OpenAPIReferenceConfig,
 	limits Limits,
-	fetch FetchDocument,
+	prepare PrepareFetches,
 ) (*Acquired, error) {
 	if limits.MaxDocumentBytes <= 0 ||
 		limits.MaxDocumentBytes == math.MaxInt64 ||
@@ -67,7 +77,7 @@ func Acquire(
 	ctx, cancel := context.WithTimeout(ctx, limits.Timeout)
 	defer cancel()
 
-	remaining, err := validateInputs(ctx, document, references, limits, fetch != nil)
+	remaining, err := validateInputs(ctx, document, references, limits)
 	if err != nil {
 		return nil, err
 	}
@@ -80,11 +90,16 @@ func Acquire(
 	result := &Acquired{
 		References: make(map[string][]byte),
 	}
+	var entries []toolsets.OpenAPIReferenceFetch
 
 	if document.Inline != nil {
 		result.Document = *document.Inline
 	} else {
 		result.DocumentURI = *document.URL
+		entries = append(entries, toolsets.OpenAPIReferenceFetch{
+			URL:                result.DocumentURI,
+			FetchConnectionRef: document.FetchConnectionRef,
+		})
 	}
 
 	result.BaseURI = result.DocumentURI
@@ -96,18 +111,31 @@ func Acquire(
 		for uri, content := range references.Bundle {
 			result.References[uri] = content
 		}
+		entries = append(entries, references.Fetch...)
+	}
+
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if len(entries) == 0 {
+		return result, nil
+	}
+	if prepare == nil {
+		return nil, fmt.Errorf("OpenAPI acquisition requires a document fetcher")
+	}
+	fetch, err := prepare(ctx, entries)
+	if err != nil {
+		return nil, err
+	}
+	if fetch == nil {
+		return nil, fmt.Errorf("OpenAPI acquisition requires a document fetcher")
 	}
 
 	if document.URL != nil {
-		entry := toolsets.OpenAPIReferenceFetch{
-			URL:                result.DocumentURI,
-			FetchConnectionRef: document.FetchConnectionRef,
-		}
-
 		result.Document, err = readDocument(
 			ctx,
 			fetch,
-			entry,
+			entries[0],
 			min(limits.MaxDocumentBytes, remaining),
 			"document", // location
 		)
@@ -116,25 +144,24 @@ func Acquire(
 		}
 
 		remaining -= int64(len(result.Document))
+		entries = entries[1:]
 	}
 
-	if references != nil {
-		for index, entry := range references.Fetch {
-			location := fmt.Sprintf("references.fetch[%d]", index)
-			content, err := readDocument(
-				ctx,
-				fetch,
-				entry,
-				min(limits.MaxDocumentBytes, remaining),
-				location,
-			)
-			if err != nil {
-				return nil, err
-			}
-
-			result.References[entry.URL] = content
-			remaining -= int64(len(content))
+	for index, entry := range entries {
+		location := fmt.Sprintf("references.fetch[%d]", index)
+		content, err := readDocument(
+			ctx,
+			fetch,
+			entry,
+			min(limits.MaxDocumentBytes, remaining),
+			location,
+		)
+		if err != nil {
+			return nil, err
 		}
+
+		result.References[entry.URL] = content
+		remaining -= int64(len(content))
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -150,7 +177,6 @@ func validateInputs(
 	document *toolsets.OpenAPIDocument,
 	references *toolsets.OpenAPIReferenceConfig,
 	limits Limits,
-	canFetch bool,
 ) (int64, error) {
 	if err := ctx.Err(); err != nil {
 		return 0, err
@@ -205,10 +231,6 @@ func validateInputs(
 	if err := references.Validate(nil); err != nil {
 		return 0, fmt.Errorf("invalid OpenAPI reference configuration")
 	}
-	if !canFetch && (document.URL != nil || (references != nil && len(references.Fetch) != 0)) {
-		return 0, fmt.Errorf("OpenAPI acquisition requires a document fetcher")
-	}
-
 	return remaining, ctx.Err()
 }
 
