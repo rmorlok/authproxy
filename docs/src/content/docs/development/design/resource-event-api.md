@@ -180,8 +180,9 @@ resource lists. It returns events in ascending sequence order.
 apiVersion: authproxy.net/v1alpha1
 kind: ResourceEventList
 metadata:
-  continue: "eyJhZnRlciI6MTI0NTgsImZpbHRlcnMiOnsuLi59fQ"
+  continue: "eyJ2IjoxLCJhZnRlciI6MTI0NTcsImZpbHRlcnMiOnt9fQ"
   head: "12502"
+  caughtUp: false
 items:
   - apiVersion: authproxy.net/v1alpha1
     kind: ResourceEvent
@@ -203,8 +204,8 @@ items:
 - **`sequence`** is a decimal string, so JavaScript consumers don't lose
   precision. Consumers use it as the idempotency key when forwarding events.
 - **`resource`** is an `ObjectReference`. Reading the resource it names needs
-  that resource's own `get` permission. For a namespace, `id` is empty and the
-  namespace path is in `namespace`.
+  that resource's own `get` permission. A namespace is referenced by its path in
+  `id`, as elsewhere in the API, and has no `namespace`.
 - **`changes`** lists the aspects by name: `created`, `state`, `labels`,
   `spec`, `deleted`, `annotations` and `membership`. An event has at least one.
   New aspects can be added, so consumers must ignore names they don't know.
@@ -213,9 +214,14 @@ items:
 - **`metadata.continue`** is returned on every response, including one with no
   items. It encodes the position to resume from and the request's filters. A
   consumer saves it and passes it back. It is not an end-of-list marker,
-  because the stream never ends.
+  because the stream never ends. Unlike other list cursors, it is not encrypted
+  or bound to the caller's permissions: it holds only what the caller could
+  send as parameters, permissions are applied on every request, and a saved
+  position must survive a change of grants or an encryption key rotation.
 - **`metadata.head`** is the newest sequence that existed when the request
-  ran. A consumer whose position is at or past it has caught up.
+  ran.
+- **`metadata.caughtUp`** is `true` when `continue` is at `head`. A consumer
+  can't compare the two itself, because `continue` is opaque.
 
 ### Parameters
 
@@ -223,17 +229,26 @@ items:
 |---|---|
 | `continue` | Resume from a previous response. All other parameters except `limit` and `wait` are taken from it and must not be repeated. |
 | `after` | Start after this sequence. `0` means the oldest retained event. |
-| `from` | Start at `latest` (only events published after this request) or at a timestamp (`publishedAt >= from`). |
-| `kind` | Resource kinds to include, repeatable: `connection`, `connector`, `toolset` and so on. |
+| `from` | Start at `latest` (only events published after this request) or at a timestamp: the lowest retained sequence published at or after it, or the current head if no event qualifies. |
+| `kind` | Resource kinds to include, repeatable: `Connection`, `Connector`, `ToolSet` and so on, as in `resource.kind`, ignoring case. |
 | `changes` | Include only events with at least one of these aspects, repeatable. |
 | `namespace` | A namespace matcher, intersected with the caller's allowed namespaces, as on other lists. |
-| `resourceId` | Resource IDs to include, repeatable, at most 100. |
-| `actorId` | Include only changes made by these actors, repeatable. |
+| `resourceId` | Resource IDs to include, or paths for namespaces, repeatable, at most 100. |
+| `actorId` | Include only changes made by these actors, repeatable, at most 100. |
 | `limit` | Maximum events per response, 1–500, default 100. |
 | `wait` | Hold the request up to this long (at most 30 seconds) when no matching events are available yet. |
 
 `after` and `from` are mutually exclusive, and a request without either
 starts at the oldest retained event.
+
+A `from` timestamp sets the starting position once; it is not a filter. Events
+then follow sequence order, so later events can have earlier publication times,
+because two relays overlapping during a handover can number and timestamp their
+batches in opposite orders. A future timestamp does not delay delivery until
+that time.
+
+A parameter that is present but empty, such as `namespace=`, is an error rather
+than the same as leaving it out.
 
 Every filter becomes a `WHERE` clause on `resource_events`. `kind` and
 `changes` are the main tools for a host that only cares about, say,
@@ -268,7 +283,7 @@ select ... from resource_events
   `head` if that comes first, so the next request starts past rows this one
   already ruled out.
 - A response can therefore have fewer than `limit` events, or none, while
-  more exist. Consumers keep reading until their position reaches `head`.
+  more exist. Consumers keep reading until `caughtUp` is `true`.
 - The `kind` and `resource_id` indexes let the planner use a narrower path
   when those filters are selective. The window keeps the worst case bounded
   either way.
@@ -290,8 +305,12 @@ returns empty with the same `continue` when `wait` expires.
 
 - **`410 Gone`** when the position is older than the oldest retained event.
   The body includes the oldest retained sequence. The consumer has missed
-  events and must resynchronize, for example by listing the resources it
-  tracks, then resume from `from=latest` or from the oldest sequence.
+  events and must resynchronize, for example by taking a new position with
+  `from=latest`, listing the resources it tracks, and then resuming from that
+  position. The oldest sequence is checked after the events are read, so
+  retention that runs during a request is noticed. A position past the head
+  gets the same response, because it belongs to another stream, such as before
+  a restore from backup.
 - **`400`** for an invalid parameter, or a `continue` that doesn't decode or
   was combined with other filters.
 - **`403`** when the caller has no `resource-events:list` grant at all. A
@@ -349,9 +368,8 @@ and drops it. The in-memory check is looser in one case: it treats an empty
 resource ID as a check that isn't about one resource, so it passes a namespace
 event for a grant limited to IDs. The SQL never returns that event.
 
-The permission reference
-(`docs/src/content/docs/security/permission-resources-and-verbs.md`) gains
-the `resource-events` row when the endpoint ships.
+The [permission reference](/security/permission-resources-and-verbs/) has the
+`resource-events` row.
 
 ## Consumer guidance
 

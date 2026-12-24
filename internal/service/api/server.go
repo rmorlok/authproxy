@@ -141,6 +141,11 @@ func GetGinServer(dm *service.DependencyManager) (httpServer *http.Server, httpH
 		authService,
 		dm.GetAppMetricsService(),
 	)
+	routesResourceEvents := common_routes.NewResourceEventsRoutes(
+		authService,
+		dm.GetDatabase(),
+		logger,
+	)
 	routesActors := common_routes.NewActorsRoutes(
 		authService,
 		dm.GetCoreService(),
@@ -180,6 +185,7 @@ func GetGinServer(dm *service.DependencyManager) (httpServer *http.Server, httpH
 	routesProxy.Register(api)
 	routesTasks.Register(api)
 	routesRequestEvents.Register(api)
+	routesResourceEvents.Register(api)
 	routesActors.Register(api)
 	routesRateLimits.Register(api)
 	routesTools.Register(api)

@@ -534,12 +534,17 @@ type DB interface {
 	 */
 
 	// ListResourceEvents returns published changes from the event stream in
-	// increasing sequence order, within q's window and limited to q's grants.
+	// increasing sequence order, within q's window and limited to q's grants
+	// and filters.
 	ListResourceEvents(ctx context.Context, q ResourceEventQuery) ([]ResourceEvent, error)
 
 	// GetResourceEventBounds reports the stream's newest assigned sequence and
 	// its oldest retained one.
 	GetResourceEventBounds(ctx context.Context) (*ResourceEventBounds, error)
+
+	// FirstResourceEventSince returns the lowest retained sequence published at
+	// or after since, and false when there is none.
+	FirstResourceEventSince(ctx context.Context, since time.Time) (sequence int64, found bool, err error)
 
 	// PurgeResourceEvents hard-deletes the stream's prefix up to the newest
 	// event published before before, and returns how many it removed.

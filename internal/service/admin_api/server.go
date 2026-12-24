@@ -156,6 +156,11 @@ func GetGinServer(
 		authService,
 		dm.GetAppMetricsService(),
 	)
+	routesResourceEvents := common_routes.NewResourceEventsRoutes(
+		authService,
+		dm.GetDatabase(),
+		logger,
+	)
 	routesActors := common_routes.NewActorsRoutes(
 		authService,
 		dm.GetCoreService(),
@@ -217,6 +222,7 @@ func GetGinServer(
 	routesToolSets.Register(api)
 	common_routes.NewAgentToolsRoutes(authService, dm.GetCoreService()).Register(api)
 	routesRequestEvents.Register(api)
+	routesResourceEvents.Register(api)
 	routesActors.Register(api)
 	routesTaskMonitoring.Register(api)
 	routesWorkflowMonitoring.Register(api)

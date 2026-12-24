@@ -1,0 +1,4 @@
+{
+  "error": "events after the position are no longer retained; resynchronize and start again",
+  "oldestSequence": "9001"
+}
