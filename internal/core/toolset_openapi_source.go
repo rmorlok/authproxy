@@ -28,15 +28,20 @@ func (s *service) acquireOpenAPIToolSetSource(
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	if toolSet == nil || toolSet.GetId().IsNil() || toolSet.GetNamespace() == "" ||
+	if toolSet == nil ||
+		toolSet.GetId().IsNil() ||
+		toolSet.GetNamespace() == "" ||
 		!ra.Allows(toolSet.GetNamespace(), "toolsets", "update", toolSet.GetId().String()) {
 		return nil, ErrNotFound
 	}
+
 	actor := ra.GetActor()
 	if actor.GetId().IsNil() {
 		return nil, ErrNotFound
 	}
-	if contextActor := authcore.ActorFromContext(ctx); contextActor != nil && contextActor.GetId() != actor.GetId() {
+
+	if contextActor := authcore.ActorFromContext(ctx); contextActor != nil &&
+		contextActor.GetId() != actor.GetId() {
 		return nil, iface.ErrHTTPClientActorMismatch
 	}
 
@@ -45,7 +50,11 @@ func (s *service) acquireOpenAPIToolSetSource(
 		return nil, fmt.Errorf("%w: OpenAPI toolset source is required", ErrInvalidArgument)
 	}
 
-	return openapisource.Acquire(ctx, source.Document, source.References, limits,
+	return openapisource.Acquire(
+		ctx,
+		source.Document,
+		source.References,
+		limits,
 		func(ctx context.Context, entries []toolsetschema.OpenAPIReferenceFetch) (openapisource.FetchDocument, error) {
 			return s.prepareOpenAPISourceFetches(ctx, ra, toolSet.GetNamespace(), entries)
 		},
