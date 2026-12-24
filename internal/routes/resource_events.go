@@ -10,6 +10,7 @@ import (
 	"github.com/gin-gonic/gin"
 	auth "github.com/rmorlok/authproxy/internal/apauth/service"
 	"github.com/rmorlok/authproxy/internal/apgin"
+	"github.com/rmorlok/authproxy/internal/apredis"
 	"github.com/rmorlok/authproxy/internal/database"
 	"github.com/rmorlok/authproxy/internal/httperr"
 	schemaapi "github.com/rmorlok/authproxy/internal/schema/api"
@@ -38,7 +39,7 @@ const (
 
 // ListResourceEventsRequestQueryParams are the parameters of
 // GET /resource-events. Continue carries the position and filters of an
-// earlier response, so only Limit can be combined with it.
+// earlier response, so only Limit and Wait can be combined with it.
 type ListResourceEventsRequestQueryParams struct {
 	Continue    *string  `form:"continue"`
 	After       *string  `form:"after"`
@@ -49,6 +50,7 @@ type ListResourceEventsRequestQueryParams struct {
 	ResourceIds []string `form:"resourceId"`
 	ActorIds    []string `form:"actorId"`
 	Limit       *int     `form:"limit"`
+	Wait        *string  `form:"wait"`
 }
 
 // resourceEventReader is the part of the database the event stream needs.
@@ -66,15 +68,20 @@ type ResourceEventsRoutes struct {
 	db          resourceEventReader
 	logger      *slog.Logger
 
-	// window is resourceEventWindow except in tests.
-	window int64
+	// notifier wakes waiting requests when events are published.
+	notifier *resourceEventNotifier
+
+	// window and pollInterval are resourceEventWindow and
+	// resourceEventPollInterval except in tests.
+	window       int64
+	pollInterval time.Duration
 }
 
 // @Summary		List resource events
-// @Description	Read published resource changes in order. Save metadata.continue and pass it back as continue to resume after this page. A page can be short or empty while metadata.caughtUp is false; keep reading until it is true.
+// @Description	Read published resource changes in order. Save metadata.continue and pass it back as continue to resume after this page. A page can be short or empty while metadata.caughtUp is false; keep reading until it is true, then pass wait to be answered as soon as there is more.
 // @Tags			resource-events
 // @Produce		json
-// @Param			continue	query		string		false	"metadata.continue from an earlier response. Carries its position and filters, so only limit can be combined with it"
+// @Param			continue	query		string		false	"metadata.continue from an earlier response. Carries its position and filters, so only limit and wait can be combined with it"
 // @Param			after		query		string		false	"Start after this sequence. 0, the default, starts at the oldest retained event"
 // @Param			from		query		string		false	"Start at 'latest', for only events published from now on, or at an RFC 3339 time: the lowest retained sequence published at or after it, or the current head if there is none. The time only sets the starting position. Events then follow sequence order, so later ones can have earlier publication times, and a future time does not delay delivery. Cannot be combined with after"
 // @Param			kind		query		[]string	false	"Resource kinds to include, such as Connection"	collectionFormat(multi)
@@ -83,6 +90,7 @@ type ResourceEventsRoutes struct {
 // @Param			resourceId	query		[]string	false	"Resource IDs to include, or namespace paths for namespaces, at most 100"	collectionFormat(multi)
 // @Param			actorId		query		[]string	false	"Include changes made by these actors, at most 100"	collectionFormat(multi)
 // @Param			limit		query		integer		false	"Maximum number of events to return (default 100, max 500)"
+// @Param			wait		query		string		false	"How long to wait for a matching event when there are none left to return, such as 30s, the maximum. An empty page is returned when it expires, or sooner if the server shuts down"
 // @Success		200			{object}	schemaapiopenapi.ListResourceEventsResponseJson
 // @Failure		400			{object}	ErrorResponse
 // @Failure		401			{object}	ErrorResponse
@@ -115,8 +123,12 @@ func (r *ResourceEventsRoutes) list(gctx *gin.Context) {
 		return
 	}
 
-	// The head is read before the events, so every event up to it is visible
-	// to the read below and the position can safely move that far.
+	wait, httpErr := parseResourceEventWait(req.Wait)
+	if httpErr != nil {
+		fail(httpErr)
+		return
+	}
+
 	bounds, err := r.db.GetResourceEventBounds(ctx)
 	if err != nil {
 		fail(httperr.InternalServerError(httperr.WithInternalErr(err)))
@@ -133,47 +145,47 @@ func (r *ResourceEventsRoutes) list(gctx *gin.Context) {
 		fail(httperr.BadRequestErr(err, httperr.WithPublicErr(err)))
 		return
 	}
+	query.Limit = limit
 
-	if position.After > bounds.Head {
-		// Sequences only grow, so this position came from another stream, such as
-		// before the database was restored from a backup.
-		r.writeGone(gctx, val, bounds, "the position is past the newest event; resynchronize and start again")
-		return
-	}
+	// A waiting request keeps the grants it started with. They can be out of
+	// date by at most the longest wait.
+	query.Grants = val.GetEffectiveResourceGrants(position.Filters.Namespace)
 
-	through := min(position.After+r.window, bounds.Head)
+	expired := time.NewTimer(wait)
+	defer expired.Stop()
+
+	// Read once, and again after each publish while the reader has caught up
+	// and nothing matched. A page that ends before the head is returned even
+	// when empty, so one request never scans more than a window of old events.
 	var events []database.ResourceEvent
-	if position.After < through {
-		query.After = position.After
-		query.Through = through
-		query.Limit = limit
-		query.Grants = val.GetEffectiveResourceGrants(position.Filters.Namespace)
-
-		if events, err = r.db.ListResourceEvents(ctx, query); err != nil {
+	for {
+		page, gone, err := r.readPage(ctx, query, position.After, bounds)
+		if err != nil {
 			fail(httperr.InternalServerError(httperr.WithInternalErr(err)))
 			return
 		}
+		if gone != nil {
+			apgin.APIJSON(gctx, http.StatusGone, *gone)
+			val.MarkErrorReturn()
+			return
+		}
+
+		events, position.After = page.events, page.through
+		if len(events) > 0 || position.After < bounds.Head || wait == 0 {
+			break
+		}
+
+		next, err := r.awaitPublish(ctx, bounds.Head, expired.C)
+		if err != nil {
+			fail(httperr.InternalServerError(httperr.WithInternalErr(err)))
+			return
+		}
+		if next == nil {
+			break
+		}
+		bounds = next
 	}
 
-	// Retention can remove events at any time, so the oldest one is checked
-	// after the read. Checking only before it could miss events removed in
-	// between.
-	retained, err := r.db.GetResourceEventBounds(ctx)
-	if err != nil {
-		fail(httperr.InternalServerError(httperr.WithInternalErr(err)))
-		return
-	}
-	if position.After < retained.Oldest-1 {
-		r.writeGone(gctx, val, retained, "events after the position are no longer retained; resynchronize and start again")
-		return
-	}
-
-	// A full page may have left matches behind in the window. Otherwise the
-	// whole window is covered, including rows that didn't match.
-	position.After = through
-	if len(events) == limit {
-		position.After = events[len(events)-1].Sequence
-	}
 	token, err := position.encode()
 	if err != nil {
 		fail(httperr.InternalServerError(httperr.WithInternalErr(err)))
@@ -219,7 +231,7 @@ func (r *ResourceEventsRoutes) startPosition(
 
 	if req.Continue != nil {
 		if req.After != nil || req.From != nil || !filters.isEmpty() {
-			return resourceEventPosition{}, httperr.BadRequest("only limit can be combined with continue")
+			return resourceEventPosition{}, httperr.BadRequest("only limit and wait can be combined with continue")
 		}
 		position, err := decodeResourceEventPosition(*req.Continue)
 		if err != nil {
@@ -274,19 +286,73 @@ func (r *ResourceEventsRoutes) startPosition(
 	return position, nil
 }
 
-// writeGone reports that the retained stream doesn't cover the reader's
-// position, with the oldest sequence it could resume from.
-func (r *ResourceEventsRoutes) writeGone(
-	gctx *gin.Context,
-	val *auth.ResourcePermissionValidator,
+// resourceEventPage is the result of reading one window of the stream.
+type resourceEventPage struct {
+	events []database.ResourceEvent
+
+	// through is the position after the page: every event up to it has been
+	// read, including those that didn't match.
+	through int64
+}
+
+// readPage reads the events that match query after the given position, within
+// one window. bounds must have been read before the call, so every event up to
+// its head is visible and the position can safely move that far. When the
+// retained stream doesn't cover the position, it returns the 410 response
+// instead of a page.
+func (r *ResourceEventsRoutes) readPage(
+	ctx context.Context,
+	query database.ResourceEventQuery,
+	after int64,
+	bounds *database.ResourceEventBounds,
+) (*resourceEventPage, *schemaapi.ResourceEventsGoneResponseJson, error) {
+	if after > bounds.Head {
+		// Sequences only grow, so this position came from another stream, such as
+		// before the database was restored from a backup.
+		return nil, resourceEventsGone(bounds, "the position is past the newest event; resynchronize and start again"), nil
+	}
+
+	page := &resourceEventPage{through: min(after+r.window, bounds.Head)}
+	if after < page.through {
+		query.After = after
+		query.Through = page.through
+
+		var err error
+		if page.events, err = r.db.ListResourceEvents(ctx, query); err != nil {
+			return nil, nil, err
+		}
+	}
+
+	// Retention can remove events at any time, so the oldest one is checked
+	// after the read. Checking only before it could miss events removed in
+	// between.
+	retained, err := r.db.GetResourceEventBounds(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	if after < retained.Oldest-1 {
+		return nil, resourceEventsGone(retained, "events after the position are no longer retained; resynchronize and start again"), nil
+	}
+
+	// A full page may have left matches behind in the window. Otherwise the
+	// whole window is covered, including rows that didn't match.
+	if len(page.events) == query.Limit {
+		page.through = page.events[len(page.events)-1].Sequence
+	}
+
+	return page, nil, nil
+}
+
+// resourceEventsGone reports that the retained stream doesn't cover the
+// reader's position, with the oldest sequence it could resume from.
+func resourceEventsGone(
 	bounds *database.ResourceEventBounds,
 	message string,
-) {
-	apgin.APIJSON(gctx, http.StatusGone, schemaapi.ResourceEventsGoneResponseJson{
+) *schemaapi.ResourceEventsGoneResponseJson {
+	return &schemaapi.ResourceEventsGoneResponseJson{
 		Error:          message,
 		OldestSequence: strconv.FormatInt(bounds.Oldest, 10),
-	})
-	val.MarkErrorReturn()
+	}
 }
 
 // resourceEventToJson converts a stored event to its API form.
@@ -336,10 +402,13 @@ func resourceEventToJson(event database.ResourceEvent) schemaapi.ResourceEventJs
 	return result
 }
 
-// NewResourceEventsRoutes constructs the resource event stream routes.
+// NewResourceEventsRoutes constructs the resource event stream routes. redis
+// carries the notifications that wake waiting requests; when it is nil they
+// poll. Call StopWaiting when the server begins to shut down.
 func NewResourceEventsRoutes(
 	authService auth.A,
 	db database.DB,
+	redis apredis.Client,
 	logger *slog.Logger,
 ) *ResourceEventsRoutes {
 	if logger == nil {
@@ -347,11 +416,20 @@ func NewResourceEventsRoutes(
 	}
 
 	return &ResourceEventsRoutes{
-		authService: authService,
-		db:          db,
-		logger:      logger,
-		window:      resourceEventWindow,
+		authService:  authService,
+		db:           db,
+		logger:       logger,
+		notifier:     newResourceEventNotifier(redis),
+		window:       resourceEventWindow,
+		pollInterval: resourceEventPollInterval,
 	}
+}
+
+// StopWaiting answers every waiting request with an empty page and makes later
+// ones return without waiting. A graceful shutdown waits for open requests and
+// gives up after a few seconds, which is less than a request can wait.
+func (r *ResourceEventsRoutes) StopWaiting() {
+	r.notifier.stop()
 }
 
 // Register mounts the resource event stream on g.

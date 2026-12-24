@@ -5708,7 +5708,7 @@ const docTemplateadmin_api = `{
         },
         "/resource-events": {
             "get": {
-                "description": "Read published resource changes in order. Save metadata.continue and pass it back as continue to resume after this page. A page can be short or empty while metadata.caughtUp is false; keep reading until it is true.",
+                "description": "Read published resource changes in order. Save metadata.continue and pass it back as continue to resume after this page. A page can be short or empty while metadata.caughtUp is false; keep reading until it is true, then pass wait to be answered as soon as there is more.",
                 "produces": [
                     "application/json"
                 ],
@@ -5719,7 +5719,7 @@ const docTemplateadmin_api = `{
                 "parameters": [
                     {
                         "type": "string",
-                        "description": "metadata.continue from an earlier response. Carries its position and filters, so only limit can be combined with it",
+                        "description": "metadata.continue from an earlier response. Carries its position and filters, so only limit and wait can be combined with it",
                         "name": "continue",
                         "in": "query"
                     },
@@ -5785,6 +5785,12 @@ const docTemplateadmin_api = `{
                         "type": "integer",
                         "description": "Maximum number of events to return (default 100, max 500)",
                         "name": "limit",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "How long to wait for a matching event when there are none left to return, such as 30s, the maximum. An empty page is returned when it expires, or sooner if the server shuts down",
+                        "name": "wait",
                         "in": "query"
                     }
                 ],

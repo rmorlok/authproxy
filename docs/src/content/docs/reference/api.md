@@ -221,8 +221,16 @@ To read the stream reliably:
    for new events only. `after=<sequence>` and `from=<RFC 3339 time>` also work.
 2. Process the events, then save `metadata.continue`.
 3. Pass it back as `continue`. It carries your filters, so send only `limit`
-   with it.
-4. Repeat until `metadata.caughtUp` is `true`, then poll again later.
+   and `wait` with it.
+4. Repeat. With `wait=30s` on every request, you can loop without pausing.
+
+`wait` applies once nothing is left to return. The request then stays open until
+a matching event is published, usually returning it straight away and at most
+about a second later. If none arrives in time, you get an empty page with a
+`continue` token to use as usual. It takes a duration up to `30s`, so give your
+HTTP client a longer timeout than that. The server can also return an empty page
+early, such as when it restarts. Without `wait`, pause between requests once
+`metadata.caughtUp` is `true`.
 
 `from=<time>` starts at the lowest retained sequence published at or after that
 time, or at the current head if no event qualifies. The time sets the starting
