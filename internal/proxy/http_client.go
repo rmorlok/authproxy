@@ -25,6 +25,9 @@ type proxyHTTPClient struct {
 	// actor is the validated attribution choice used to check request contexts.
 	actor iface.HTTPClientActor
 
+	// disableRedirects applies to the initial send and any credential retry.
+	disableRedirects bool
+
 	// factory retains the resolved connection, actor, policy, and base labels.
 	// Per-call labels derive another factory rather than mutating this snapshot
 	// or resolving attribution again from live connection/actor objects.
@@ -58,10 +61,11 @@ func (p *proxy) HTTPClient(options iface.HTTPClientOptions) (iface.HTTPClient, e
 		ForLabels(options.Labels)
 
 	return &proxyHTTPClient{
-		proxy:       p,
-		requestType: options.RequestType,
-		actor:       options.Actor,
-		factory:     factory,
+		proxy:            p,
+		requestType:      options.RequestType,
+		actor:            options.Actor,
+		disableRedirects: options.DisableRedirects,
+		factory:          factory,
 	}, nil
 }
 
@@ -106,6 +110,9 @@ func (c *proxyHTTPClient) DoWithLabels(req *http.Request, labels map[string]stri
 	// only the lightweight client wrapper is new on each unlabeled call. Keep
 	// one client for the entire logical request, including recovery/redirects.
 	client := c.factory.ForLabels(labels).NewHTTPClient()
+	if c.disableRedirects {
+		client = httpf.WithoutRedirects(client)
+	}
 
 	return c.proxy.streamWithClient(req.Context(), c.requestType, client, req)
 }

@@ -245,6 +245,47 @@ func TestProxyHTTPClient_SharesStreamRecovery(t *testing.T) {
 	assert.EqualValues(t, 1, atomic.LoadInt32(&auth.recoverN))
 }
 
+// TestProxyHTTPClient_DisableRedirectsPreservesFactoryClient verifies that a
+// client with redirects disabled can share the factory's stock client safely.
+func TestProxyHTTPClient_DisableRedirectsPreservesFactoryClient(t *testing.T) {
+	redirectChecks := 0
+	stock := &http.Client{
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			redirectChecks++
+			return nil
+		},
+		Transport: streamRoundTripper(func(req *http.Request) (*http.Response, error) {
+			if req.URL.Path == "/start" {
+				return &http.Response{
+					StatusCode: http.StatusFound,
+					Header:     http.Header{"Location": {"/next"}},
+					Body:       http.NoBody,
+				}, nil
+			}
+			return &http.Response{StatusCode: http.StatusOK, Body: http.NoBody}, nil
+		}),
+	}
+	p := New(&stubHttpf{client: stock}, &mockCore.Connection{}, &fakeAuth{}, nil)
+	blocked, err := p.HTTPClient(iface.HTTPClientOptions{Actor: iface.WithoutActor(), DisableRedirects: true})
+	require.NoError(t, err)
+	ordinary, err := p.HTTPClient(iface.HTTPClientOptions{Actor: iface.WithoutActor()})
+	require.NoError(t, err)
+
+	// The opted-in client returns the 302 without consulting the stock policy.
+	response, err := blocked.Do(mustNewRawRequest(t, "https://example.test/start"))
+	require.NoError(t, err)
+	require.NoError(t, response.Body.Close())
+	require.Equal(t, http.StatusFound, response.StatusCode)
+	require.Zero(t, redirectChecks)
+
+	// The second client still consults the stock policy and follows the redirect.
+	response, err = ordinary.Do(mustNewRawRequest(t, "https://example.test/start"))
+	require.NoError(t, err)
+	require.NoError(t, response.Body.Close())
+	require.Equal(t, http.StatusOK, response.StatusCode)
+	require.Equal(t, 1, redirectChecks)
+}
+
 // TestProxyHTTPClient_InvalidRequests rejects nil requests and requests with
 // no URL before credentials are resolved, releasing any owned body.
 func TestProxyHTTPClient_InvalidRequests(t *testing.T) {

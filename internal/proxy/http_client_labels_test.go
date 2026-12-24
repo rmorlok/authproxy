@@ -3,6 +3,7 @@ package proxy
 import (
 	"context"
 	"fmt"
+	"io"
 	"net/http"
 	"strings"
 	"sync"
@@ -212,38 +213,75 @@ func TestProxyHTTPClientLabelsConcurrent(t *testing.T) {
 }
 
 // TestProxyHTTPClientLabelsRecoveryAndRedirect pins the same request snapshot
-// through a credential retry and a subsequent redirect without rebuilding it.
+// and redirect policy through a credential retry.
 func TestProxyHTTPClientLabelsRecoveryAndRedirect(t *testing.T) {
-	var credentials []string
-	middleware := &labelClientMiddleware{handle: func(_ httpf.RequestInfo, req *http.Request) (*http.Response, error) {
-		credentials = append(credentials, req.Header.Get("Authorization"))
-		response := &http.Response{StatusCode: http.StatusOK, Body: http.NoBody, Header: make(http.Header)}
-		switch len(credentials) {
-		case 1:
-			response.StatusCode = http.StatusUnauthorized
-		case 2:
-			response.StatusCode = http.StatusFound
-			response.Header.Set("Location", "/next")
-		}
-		return response, nil
-	}}
-	auth := &streamAuth{fakeAuth: fakeAuth{maxRecover: 1}, resolveFn: func(n int32) (auth_methods.AuthApplication, error) {
-		return auth_methods.AuthApplication{Headers: map[string]string{"Authorization": fmt.Sprintf("Bearer attempt-%d", n)}}, nil
-	}}
-	client, err := New(httpf.CreateFactory(nil, nil, middleware, nil), &mockCore.Connection{}, auth, nil).
-		HTTPClient(iface.HTTPClientOptions{Actor: iface.WithoutActor()})
-	require.NoError(t, err)
-	response, err := client.DoWithLabels(mustNewRawRequest(t, "https://example.test/start"), map[string]string{"operation": "sync"})
-	require.NoError(t, err)
-	require.NoError(t, response.Body.Close())
+	for _, tc := range []struct {
+		name, location   string
+		disableRedirects bool
+		wantStatus       int
+		wantCredentials  []string
+	}{
+		{
+			name: "follow by default", location: "/next", wantStatus: http.StatusOK,
+			wantCredentials: []string{"Bearer attempt-1", "Bearer attempt-2", "Bearer attempt-2"},
+		},
+		{
+			name: "return redirect response", location: "https://other.test/next",
+			disableRedirects: true, wantStatus: http.StatusFound,
+			wantCredentials: []string{"Bearer attempt-1", "Bearer attempt-2"},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			const redirectText = "document moved"
+			redirectBody := &streamBody{Reader: strings.NewReader(redirectText)}
+			var credentials []string
+			middleware := &labelClientMiddleware{handle: func(_ httpf.RequestInfo, req *http.Request) (*http.Response, error) {
+				credentials = append(credentials, req.Header.Get("Authorization"))
+				response := &http.Response{StatusCode: http.StatusOK, Body: http.NoBody, Header: make(http.Header)}
+				switch len(credentials) {
+				case 1:
+					response.StatusCode = http.StatusUnauthorized
+				case 2:
+					response.StatusCode = http.StatusFound
+					response.Header.Set("Location", tc.location)
+					response.Body = redirectBody
+				}
+				return response, nil
+			}}
+			auth := &streamAuth{fakeAuth: fakeAuth{maxRecover: 1}, resolveFn: func(n int32) (auth_methods.AuthApplication, error) {
+				return auth_methods.AuthApplication{Headers: map[string]string{"Authorization": fmt.Sprintf("Bearer attempt-%d", n)}}, nil
+			}}
+			client, err := New(httpf.CreateFactory(nil, nil, middleware, nil), &mockCore.Connection{}, auth, nil).
+				HTTPClient(iface.HTTPClientOptions{Actor: iface.WithoutActor(), DisableRedirects: tc.disableRedirects})
+			require.NoError(t, err)
 
-	// All three attempts use the same resolved labels; only recovery changes
-	// credentials. The redirect retains the recovered credentials on this host.
-	require.Equal(t, http.StatusOK, response.StatusCode)
-	require.Equal(t, []string{"Bearer attempt-1", "Bearer attempt-2", "Bearer attempt-2"}, credentials)
-	require.Equal(t, 1, middleware.builds)
-	require.Len(t, middleware.attempts, 3)
-	for _, info := range middleware.attempts {
-		require.Equal(t, "sync", info.Labels["operation"])
+			// A labeled request recovers from a 401 with updated credentials.
+			response, err := client.DoWithLabels(mustNewRawRequest(t, "https://example.test/start"), map[string]string{"operation": "sync"})
+			require.NoError(t, err)
+			defer response.Body.Close()
+			require.Equal(t, tc.wantStatus, response.StatusCode)
+			require.EqualValues(t, 1, atomic.LoadInt32(&auth.recoverN))
+
+			// Each attempt has the same label snapshot. With redirects disabled,
+			// the other destination receives no request or credentials.
+			require.Equal(t, tc.wantCredentials, credentials)
+			require.Equal(t, 1, middleware.builds)
+			require.Len(t, middleware.attempts, len(tc.wantCredentials))
+			for _, info := range middleware.attempts {
+				require.Equal(t, "sync", info.Labels["operation"])
+			}
+
+			if tc.disableRedirects {
+				// The caller owns the unread 302 response, including its body.
+				require.Equal(t, tc.location, response.Header.Get("Location"))
+				require.False(t, redirectBody.closed.Load())
+				require.Zero(t, redirectBody.reads.Load())
+				body, err := io.ReadAll(response.Body)
+				require.NoError(t, err)
+				require.Equal(t, redirectText, string(body))
+			} else {
+				require.True(t, redirectBody.closed.Load())
+			}
+		})
 	}
 }

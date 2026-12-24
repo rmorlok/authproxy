@@ -25,6 +25,11 @@ even on failure; the caller must close any returned response body. Request
 contexts supply cancellation and deadlines. A context carrying a different actor
 is rejected. Background work uses `iface.WithoutActor()` explicitly.
 
+Set `DisableRedirects: true` on `HTTPClientOptions` for a request that must stay
+at its declared destination, such as an OpenAPI source fetch. The first redirect
+response is returned with its body available to read and close. The policy also
+applies to labeled requests and the request sent after credential recovery.
+
 ## Labels for individual requests
 
 `DoWithLabels` adds user labels to one request, including its redirects and

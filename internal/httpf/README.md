@@ -36,12 +36,16 @@ labels cannot override the actor. Namespace and request type are required. A nil
 actor means no actor attribution; it does not infer one from a later request.
 The original factory and caller-owned clients remain unchanged.
 
-`Do` preserves authored headers, Host overrides, ordinary redirects, and the
+`Do` preserves authored headers, Host overrides, the factory's redirect policy, and the
 factory's logging/rate-limit/telemetry wrappers. A target 401 is returned normally
 without a credential retry. It uses `DoWithSendState` to collect redirect-aware
 target evidence and translates transport failures to safe shared classifications.
 It transfers every returned response body to the shared session, including when
 HTTP returns a response together with an error.
+
+Set `DisableRedirects: true` on `DirectClientOptions` to stop at the first redirect
+response and retain its body for the caller. This is useful when an operation
+authorizes one specific document URL.
 
 ## Target-request send evidence
 
