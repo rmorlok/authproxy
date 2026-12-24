@@ -250,6 +250,55 @@ leaving the original list and wrappers intact.
 Call `load_tools()` again instead to reapply a label selector or discover
 newly available Tools.
 
+### Progressive Tool discovery
+
+Use `create_meta_tools()` to let the model discover AuthProxy Tools as needed.
+The synchronous factory creates three asynchronous LangChain `StructuredTool`
+wrappers without making an HTTP request. Bind those same wrappers to the model
+and the ToolNode in the graph above.
+
+```python
+from authproxy_tools.langchain import create_meta_tools
+from langgraph.prebuilt import ToolNode
+
+tools = create_meta_tools(client)
+model_with_tools = model.bind_tools(tools)
+tool_node = ToolNode(tools)
+```
+
+For example, the model can find a calendar Tool, inspect its input schema, and
+then decide to invoke it through a sequence of separate tool calls.
+
+1. Call `authproxy_search_tools` with `{"query": "calendar"}` to get matching
+   Tool descriptors, including their IDs and compact schemas.
+2. Call `authproxy_describe_tool` with `{"tool_id": "tol_01example0000001"}` to
+   get the full schema, current revision, and authored usage and examples.
+3. Call `authproxy_invoke_tool` with the selected Tool's ID, described revision,
+   and arguments, for example
+   `{"tool_id": "tol_01example0000001", "expected_revision": 7, "arguments": {"calendar": "engineering"}}`.
+
+Search returns one page of up to five Tools by default, including unavailable
+Tools. Their readiness fields can tell the model why a Tool is unavailable.
+Pass `include_unavailable: false` to search only ready Tools. The model can
+also supply `query`, `label_selector`, `tool_set_id`, `limit`, and `order_by`.
+For subsequent pages, pass the exact opaque token from `metadata.continue` as
+`continuation` and repeat the same query, filters, order, and page size.
+AuthProxy checks the client's current JWT permissions separately for every
+search, description, and invocation.
+
+Search and describe calls return model-facing JSON with the complete response
+in the message artifact. Invoke requires a positive `expected_revision` and
+an `arguments` object. If the revision has changed, the model receives
+`TOOL_REVISION_CHANGED` and must describe the Tool again before deciding
+whether to invoke with the updated schema. Each invocation requires a separate
+model call, and the model and ToolNode retain the same three wrappers throughout
+the discovery process.
+
+Invocation uses the same rich results, execution-aware errors, and image
+rendering policy as loaded native Tools. `create_meta_tools()` also accepts
+`supported_image_types` and `image_converter` as described below. Keep its
+client open while using the wrappers.
+
 ### Configure model-facing images
 
 By default, the adapter sends JPEG, PNG, GIF, and WebP images as model-facing

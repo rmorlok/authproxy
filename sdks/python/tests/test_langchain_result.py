@@ -456,3 +456,22 @@ class FailureDiagnosticTests(unittest.TestCase):
                 self.assertNotIn("httpStatus", diagnostic)
                 self.assertNotIn("private-", json.dumps(diagnostic))
                 self.assertNotIn("private-", json.dumps(diagnostic_content(diagnostic)))
+
+    def test_discovery_failures_do_not_indicate_upstream_execution(self):
+        # Search and describe perform read-only requests. A discovery conflict
+        # cannot establish that a Tool revision changed or that it executed.
+        for error, code in (
+            (APIError(409), "discovery_conflict"),
+            (APIError(403), "permission_denied"),
+            (APIError(500, may_have_executed=True), "discovery_failed"),
+            (TransportError("private-network", may_have_executed=True), "discovery_failed"),
+            (ProtocolError("private-response"), "discovery_failed"),
+            (ValueError("private-input"), "local_error"),
+        ):
+            with self.subTest(error=type(error).__name__, code=code):
+                diagnostic = failure_diagnostic(error, invocation=False)
+                self.assertEqual(diagnostic["code"], code)
+                self.assertFalse(diagnostic["mayHaveExecuted"])
+                self.assertEqual(diagnostic["executionState"], "notStarted")
+                self.assertNotIn("private-", json.dumps(diagnostic))
+                self.assertNotIn("invocation", diagnostic["message"])

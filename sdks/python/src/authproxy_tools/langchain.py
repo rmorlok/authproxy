@@ -1,4 +1,4 @@
-"""Load and refresh AuthProxy Tools as asynchronous LangChain tools."""
+"""Load, refresh, and discover AuthProxy Tools as asynchronous LangChain tools."""
 
 from collections.abc import Iterable, Sequence
 from copy import deepcopy
@@ -9,27 +9,31 @@ import re
 from typing import Any, TypeVar, cast
 
 try:
-    from langchain_core.messages import ToolMessage
-    from langchain_core.tools import BaseTool, StructuredTool, ToolException
+    from langchain_core.tools import BaseTool, StructuredTool
     from pydantic import PrivateAttr
 except ModuleNotFoundError as error:
     if error.name == "langchain_core":
         raise ImportError("Install authproxy-tools[langchain] to load LangChain Tools") from None
     raise
 
+from ._langchain_meta import create_meta_tools
 from ._langchain_result import (
     DEFAULT_SUPPORTED_IMAGE_TYPES,
     ImageConverter,
-    diagnostic_content,
-    failure_diagnostic,
     normalize_supported_image_types,
-    result_content,
 )
+from ._langchain_tool import RawArgumentsStructuredTool, invoke_tool
 from ._protocol import describe_request
 from .client import AuthProxyClient
-from .errors import AuthProxyError, ProtocolError
+from .errors import ProtocolError
 
-__all__ = ["DEFAULT_SUPPORTED_IMAGE_TYPES", "ImageConverter", "load_tools", "refresh_tools"]
+__all__ = [
+    "DEFAULT_SUPPORTED_IMAGE_TYPES",
+    "ImageConverter",
+    "create_meta_tools",
+    "load_tools",
+    "refresh_tools",
+]
 
 _PAGE_SIZE = 5
 _MAX_NAME_LENGTH = 64
@@ -62,24 +66,11 @@ class _ToolBinding:
         return self
 
 
-class _AuthProxyStructuredTool(StructuredTool):
+class _AuthProxyStructuredTool(RawArgumentsStructuredTool):
     """Keep the captured binding and model arguments separate from public metadata."""
 
     # Exclude the client and runtime rendering policy from model serialization.
     _binding: _ToolBinding = PrivateAttr()
-
-    def _to_args_and_kwargs(
-        self, tool_input: str | dict[str, Any], tool_call_id: str | None
-    ) -> tuple[tuple[Any, ...], dict[str, Any]]:
-        """Pass authored arguments and the framework call ID as separate values.
-
-        StructuredTool normally expands the JSON object into kwargs, where
-        names such as config and run_manager collide with framework arguments.
-        Preserve the original object and let AuthProxy validate its schema.
-        """
-        if not isinstance(tool_input, dict):
-            raise ToolException("Tool arguments must be a JSON object")
-        return (tool_input.copy(), tool_call_id), {}
 
 
 def _tool_name(name: str, tool_id: str) -> str:
@@ -233,49 +224,17 @@ def _wrap_tool(
         arguments: dict[str, Any], tool_call_id: str | None
     ) -> tuple[Any, dict[str, Any]]:
         """Invoke the captured revision once and correlate the framework result."""
-        try:
-            result = await binding.client.invoke(
-                binding.tool_id, arguments, expected_revision=binding.revision
-            )
-            if result["metadata"]["connectionId"] != binding.connection_id:
-                raise ProtocolError(
-                    "Tool invocation returned a different connection",
-                    may_have_executed=True,
-                )
-        except (AuthProxyError, ValueError) as error:
-            if tool_call_id is None:
-                raise
-            diagnostic = failure_diagnostic(error)
-            return ToolMessage(
-                content=diagnostic_content(diagnostic),
-                artifact=diagnostic,
-                tool_call_id=tool_call_id,
-                name=name,
-                status="error",
-            ), diagnostic
-
-        content = await result_content(
-            result,
+        return await invoke_tool(
+            binding.client,
+            binding.tool_id,
+            arguments,
+            expected_revision=binding.revision,
+            name=name,
+            tool_call_id=tool_call_id,
             supported_image_types=binding.supported_image_types,
             image_converter=binding.image_converter,
+            connection_id=binding.connection_id,
         )
-        if tool_call_id is None:
-            # LangChain's direct dict invocation returns content without an
-            # artifact. Preserve its error semantics for direct callers too.
-            if result["isError"]:
-                raise ToolException(diagnostic_content(result["error"])[0]["text"])
-            return content, result
-
-        # A ToolMessage returned as the content bypasses LangChain's default
-        # success formatting. Retain the real call ID and full rich result on
-        # both success and formed errors, including in tool-end callbacks.
-        return ToolMessage(
-            content=content,
-            artifact=result,
-            tool_call_id=tool_call_id,
-            name=name,
-            status="error" if result["isError"] else "success",
-        ), result
 
     tool = _AuthProxyStructuredTool(
         name=name,
