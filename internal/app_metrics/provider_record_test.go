@@ -203,6 +203,51 @@ func TestRequestEvents_List_FilterByNamespace(t *testing.T) {
 	})
 }
 
+// TestRequestEvents_NamespaceMatchersAreLiteral verifies that a recursive matcher
+// selects only its own subtree for both listings and aggregates. Underscores are
+// legal in namespace names, so they must not act as LIKE wildcards, and names
+// that differ only by case are different namespaces.
+func TestRequestEvents_NamespaceMatchersAreLiteral(t *testing.T) {
+	store, retriever, _ := MustNewBlankRequestEventsStore(t)
+	ctx := context.Background()
+	base := time.Date(2026, 5, 25, 12, 0, 0, 0, time.UTC)
+
+	// Store the matched subtree alongside siblings that LIKE would confuse with it.
+	own := makeRecord("root.team_a", recordOpts{timestamp: base})
+	child := makeRecord("root.team_a.sub", recordOpts{timestamp: base})
+	records := []*LogRecord{own, child}
+	for _, sibling := range []string{"root.teamXa.sub", "root.Team_a.sub", "root.team_ab", "root.team_ab.sub"} {
+		records = append(records, makeRecord(sibling, recordOpts{timestamp: base}))
+	}
+	require.NoError(t, store.StoreRecords(ctx, records))
+
+	// Listing returns just the namespace and its child.
+	page := retriever.NewListRequestsBuilder().ForNamespaceMatcher("root.team_a.**").FetchPage(ctx)
+	require.NoError(t, page.Error)
+	require.Equal(t, map[apid.ID]bool{own.RequestId: true, child.RequestId: true}, collectIDs(page.Results))
+
+	// Aggregates count the same two events, including beside an exact matcher.
+	for _, tc := range []struct {
+		matchers []string
+		want     float64
+	}{
+		{matchers: []string{"root.team_a.**"}, want: 2},
+		{matchers: []string{"root.team_a.**", "root.teamXa.sub"}, want: 3},
+	} {
+		series, err := retriever.QueryRequestEventMetrics(ctx, []RequestEventMetricsQuery{{
+			RefID:             "requests",
+			Metric:            RequestEventMetricCount,
+			Start:             base,
+			End:               base.Add(15 * time.Minute),
+			Step:              15 * time.Minute,
+			NamespaceMatchers: tc.matchers,
+		}})
+		require.NoError(t, err)
+		require.Len(t, series, 1)
+		require.Equal(t, []RequestEventMetricPoint{{Timestamp: base, Value: tc.want}}, series[0].Points)
+	}
+}
+
 func TestRequestEvents_List_FilterByScalarFields(t *testing.T) {
 	store, retriever, _ := MustNewBlankRequestEventsStore(t)
 	ctx := context.Background()

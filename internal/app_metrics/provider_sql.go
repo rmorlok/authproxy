@@ -546,19 +546,7 @@ func (l *sqlListRequestsBuilder) applyFilters(builder sq.SelectBuilder) sq.Selec
 	}
 
 	if len(l.NamespaceMatchers) > 0 {
-		or := sq.Or{}
-		for _, matcher := range l.NamespaceMatchers {
-			if strings.HasSuffix(matcher, ".**") {
-				coreNamespace := matcher[:len(matcher)-3]
-				or = append(or,
-					sq.Eq{"namespace": coreNamespace},
-					sq.Like{"namespace": coreNamespace + ".%"},
-				)
-			} else {
-				or = append(or, sq.Eq{"namespace": matcher})
-			}
-		}
-		builder = builder.Where(or)
+		builder = builder.Where(namespaceMatcherExpr(l.NamespaceMatchers, l.provider))
 	}
 
 	if l.ConnectorType != nil {

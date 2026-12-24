@@ -126,28 +126,16 @@ func (ns *Namespace) Validate() error {
 
 // restrictToNamespaceMatcher applies a restriction where the query must match the namespace matcher.
 func restrictToNamespaceMatcher(q sq.SelectBuilder, field string, matcher string) sq.SelectBuilder {
-	if strings.HasSuffix(matcher, ".**") {
-		statedNamespace := matcher[:len(matcher)-3]
-		return q.Where(sq.Or{
-			sq.Eq{field: statedNamespace},
-			sq.Like{field: statedNamespace + ".%"},
-		})
-	} else {
-		return q.Where(sq.Eq{field: matcher})
-	}
+	return q.Where(namespaceMatcherCondition(field, matcher))
 }
 
-// namespaceMatcherCondition returns a squirrel condition for a single namespace matcher.
+// namespaceMatcherCondition returns a squirrel condition for a single namespace
+// matcher, with the semantics of namespace.Matches. It compares a literal prefix
+// because LIKE treats the underscores allowed in names as wildcards and ignores
+// case on SQLite. The field must be a trusted constant because it is
+// interpolated into SQL.
 func namespaceMatcherCondition(field string, matcher string) sq.Sqlizer {
-	if strings.HasSuffix(matcher, ".**") {
-		statedNamespace := matcher[:len(matcher)-3]
-		return sq.Or{
-			sq.Eq{field: statedNamespace},
-			sq.Like{field: statedNamespace + ".%"},
-		}
-	} else {
-		return sq.Eq{field: matcher}
-	}
+	return toolNamespaceScope(field, []string{matcher})
 }
 
 // restrictToNamespaceMatchers applies a restriction where the query must match at least one of the namespace matchers

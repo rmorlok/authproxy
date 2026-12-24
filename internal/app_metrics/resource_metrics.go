@@ -82,7 +82,10 @@ type ResourceMetricSeries struct {
 	Points []ResourceMetricPoint `json:"points"`
 }
 
-func validateResourceMetricsQuery(q ResourceMetricsQuery) error {
+// Validate reports the first malformed field of the query. Providers call it before
+// touching storage; callers that answer without storage use it to reject the same
+// queries.
+func (q ResourceMetricsQuery) Validate() error {
 	if q.RefID == "" {
 		return errors.New("ref_id is required")
 	}
@@ -287,7 +290,7 @@ func executeResourceMetricsQueries(
 ) ([]ResourceMetricSeries, error) {
 	out := make([]ResourceMetricSeries, 0)
 	for _, query := range queries {
-		if err := validateResourceMetricsQuery(query); err != nil {
+		if err := query.Validate(); err != nil {
 			return nil, err
 		}
 

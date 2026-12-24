@@ -52,7 +52,10 @@ type RequestEventMetricSeries struct {
 	Points []RequestEventMetricPoint `json:"points"`
 }
 
-func validateRequestEventMetricsQuery(q RequestEventMetricsQuery) error {
+// Validate reports the first malformed field of the query. Providers call it before
+// touching storage; callers that answer without storage use it to reject the same
+// queries.
+func (q RequestEventMetricsQuery) Validate() error {
 	if q.RefID == "" {
 		return errors.New("ref_id is required")
 	}
@@ -189,7 +192,7 @@ func executeRequestEventMetricsQueries(
 ) ([]RequestEventMetricSeries, error) {
 	out := make([]RequestEventMetricSeries, 0)
 	for _, query := range queries {
-		if err := validateRequestEventMetricsQuery(query); err != nil {
+		if err := query.Validate(); err != nil {
 			return nil, err
 		}
 		rows, err := fetch(ctx, query)

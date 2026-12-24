@@ -532,6 +532,31 @@ INSERT INTO namespaces
 			require.Len(t, pr.Results, 0)
 		})
 
+		t.Run("wildcard matchers are literal", func(t *testing.T) {
+			// Add a namespace plus siblings that differ by one character or by case.
+			_, err := rawDb.Exec(`
+INSERT INTO namespaces
+(path,              depth, state,    created_at,            updated_at,            deleted_at) VALUES
+('root.team_a',     1,     'active', '2023-10-08 00:00:00', '2023-11-08 00:00:00', null),
+('root.team_a.sub', 2,     'active', '2023-10-09 00:00:00', '2023-11-09 00:00:00', null),
+('root.teamXa.sub', 2,     'active', '2023-10-10 00:00:00', '2023-11-10 00:00:00', null),
+('root.Team_a.sub', 2,     'active', '2023-10-11 00:00:00', '2023-11-11 00:00:00', null)
+`)
+			require.NoError(t, err)
+
+			// One matcher and several take different paths; neither selects a sibling.
+			for _, matchers := range [][]string{{"root.team_a.**"}, {"root.team_a.**", "root.nonexistent"}} {
+				pr := db.ListNamespacesBuilder().
+					ForNamespaceMatchers(matchers).
+					OrderBy(NamespaceOrderByCreatedAt, pagination.OrderByAsc).
+					FetchPage(ctx)
+				require.NoError(t, pr.Error)
+				require.Len(t, pr.Results, 2)
+				require.Equal(t, "root.team_a", pr.Results[0].Path)
+				require.Equal(t, "root.team_a.sub", pr.Results[1].Path)
+			}
+		})
+
 		t.Run("invalid matcher returns error", func(t *testing.T) {
 			pr := db.ListNamespacesBuilder().
 				ForNamespaceMatchers([]string{"root.prod", "invalid**"}).
