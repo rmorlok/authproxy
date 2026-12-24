@@ -7,12 +7,12 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// eventPermission allows listing resource-events in ns, optionally limited to
+// listConnections allows listing connections in ns, optionally limited to
 // ids.
-func eventPermission(ns string, ids ...string) aschema.Permission {
+func listConnections(ns string, ids ...string) aschema.Permission {
 	return aschema.Permission{
 		Namespace:   ns,
-		Resources:   []string{"resource-events"},
+		Resources:   []string{"connections"},
 		ResourceIds: ids,
 		Verbs:       []string{"list"},
 	}
@@ -30,11 +30,11 @@ func TestGetResourceGrants(t *testing.T) {
 			permissions: []aschema.Permission{
 				{
 					Namespace: "root.**",
-					Resources: []string{"connections"},
+					Resources: []string{"connectors"},
 					Verbs:     []string{"list"}},
 				{
 					Namespace: "root.**",
-					Resources: []string{"resource-events"},
+					Resources: []string{"connections"},
 					Verbs:     []string{"get"}, // should be list
 				},
 			},
@@ -51,7 +51,7 @@ func TestGetResourceGrants(t *testing.T) {
 		{
 			name: "ids are sorted and deduplicated",
 			permissions: []aschema.Permission{
-				eventPermission("root.a", "cxn_2", "cxn_1", "cxn_2"),
+				listConnections("root.a", "cxn_2", "cxn_1", "cxn_2"),
 			},
 			expected: []ResourceGrant{
 				{
@@ -63,10 +63,10 @@ func TestGetResourceGrants(t *testing.T) {
 		{
 			name: "grants inside a broader one are dropped",
 			permissions: []aschema.Permission{
-				eventPermission("root.a.b"),
-				eventPermission("root.a.**"),
-				eventPermission("root.a", "cxn_1"),
-				eventPermission("root.a.**"),
+				listConnections("root.a.b"),
+				listConnections("root.a.**"),
+				listConnections("root.a", "cxn_1"),
+				listConnections("root.a.**"),
 			},
 			expected: []ResourceGrant{
 				{
@@ -77,9 +77,9 @@ func TestGetResourceGrants(t *testing.T) {
 		{
 			name: "ids granted separately on one matcher are merged",
 			permissions: []aschema.Permission{
-				eventPermission("root.a", "cxn_2"),
-				eventPermission("root.a", "cxn_1"),
-				eventPermission("root.a.**", "cxn_1"),
+				listConnections("root.a", "cxn_2"),
+				listConnections("root.a", "cxn_1"),
+				listConnections("root.a.**", "cxn_1"),
 			},
 			expected: []ResourceGrant{
 				{
@@ -95,8 +95,8 @@ func TestGetResourceGrants(t *testing.T) {
 		{
 			name: "an unlimited grant absorbs ids on the same matcher",
 			permissions: []aschema.Permission{
-				eventPermission("root.a", "cxn_1"),
-				eventPermission("root.a"),
+				listConnections("root.a", "cxn_1"),
+				listConnections("root.a"),
 			},
 			expected: []ResourceGrant{
 				{
@@ -107,8 +107,8 @@ func TestGetResourceGrants(t *testing.T) {
 		{
 			name: "a wider namespace limited to ids does not absorb an unlimited one",
 			permissions: []aschema.Permission{
-				eventPermission("root.**", "cxn_1"),
-				eventPermission("root.a"),
+				listConnections("root.**", "cxn_1"),
+				listConnections("root.a"),
 			},
 			expected: []ResourceGrant{
 				{
@@ -123,10 +123,10 @@ func TestGetResourceGrants(t *testing.T) {
 		{
 			name: "a restriction narrows the namespace and the ids",
 			permissions: []aschema.Permission{
-				eventPermission("root.a.**", "cxn_1", "cxn_2"),
+				listConnections("root.a.**", "cxn_1", "cxn_2"),
 			},
 			restrictions: []aschema.Permission{
-				eventPermission("root.a.b", "cxn_2", "cxn_3"),
+				listConnections("root.a.b", "cxn_2", "cxn_3"),
 			},
 			expected: []ResourceGrant{
 				{
@@ -138,10 +138,10 @@ func TestGetResourceGrants(t *testing.T) {
 		{
 			name: "disjoint ids grant nothing rather than every id",
 			permissions: []aschema.Permission{
-				eventPermission("root.a", "cxn_1"),
+				listConnections("root.a", "cxn_1"),
 			},
 			restrictions: []aschema.Permission{
-				eventPermission("root.a", "cxn_2"),
+				listConnections("root.a", "cxn_2"),
 			},
 		},
 		{
@@ -150,7 +150,7 @@ func TestGetResourceGrants(t *testing.T) {
 			restrictions: []aschema.Permission{
 				{
 					Namespace: "root.**",
-					Resources: []string{"connections"},
+					Resources: []string{"connectors"},
 					Verbs:     []string{"list"},
 				},
 			},
@@ -158,8 +158,8 @@ func TestGetResourceGrants(t *testing.T) {
 		{
 			name: "templated namespaces render, and unrenderable ones grant nothing",
 			permissions: []aschema.Permission{
-				eventPermission("root.{{labels.team}}"),
-				eventPermission("root.{{labels.missing}}.**"),
+				listConnections("root.{{labels.team}}"),
+				listConnections("root.{{labels.missing}}.**"),
 			},
 			expected: []ResourceGrant{
 				{
@@ -170,7 +170,7 @@ func TestGetResourceGrants(t *testing.T) {
 		{
 			name: "an invalid empty id does not widen the grant",
 			permissions: []aschema.Permission{
-				eventPermission("root.a", ""),
+				listConnections("root.a", ""),
 			},
 		},
 	}
@@ -180,35 +180,71 @@ func TestGetResourceGrants(t *testing.T) {
 				actor:       &Actor{Namespace: "root", Labels: map[string]string{"team": "a"}, Permissions: tt.permissions},
 				permissions: tt.restrictions,
 			}
-			require.Equal(t, tt.expected, ra.GetResourceGrants("resource-events", "list"))
+			require.Equal(t, tt.expected, ra.GetResourceGrants("connections", "list"))
 		})
 	}
 
+	t.Run("each resource and verb gets its own grants", func(t *testing.T) {
+		// One actor browses shared connectors, manages its own connections and
+		// may proxy through a single connection.
+		ra := &RequestAuth{
+			actor: &Actor{
+				Namespace: "root",
+				Permissions: []aschema.Permission{
+					{
+						Namespace: "root.shared",
+						Resources: []string{"connectors"},
+						Verbs:     []string{"list", "get"},
+					},
+					{
+						Namespace: "root.a.**",
+						Resources: []string{"connections"},
+						Verbs:     []string{"list", "get"},
+					},
+					{
+						Namespace:   "root.a",
+						Resources:   []string{"connections"},
+						ResourceIds: []string{"cxn_1"},
+						Verbs:       []string{"proxy"},
+					},
+				},
+			},
+		}
+
+		require.Equal(t, []ResourceGrant{{NamespaceMatcher: "root.shared"}}, ra.GetResourceGrants("connectors", "list"))
+		require.Equal(t, []ResourceGrant{{NamespaceMatcher: "root.a.**"}}, ra.GetResourceGrants("connections", "get"))
+		require.Equal(t, []ResourceGrant{{NamespaceMatcher: "root.a", ResourceIds: []string{"cxn_1"}}}, ra.GetResourceGrants("connections", "proxy"))
+
+		// Permissions on one resource or verb say nothing about another.
+		require.Nil(t, ra.GetResourceGrants("connectors", "proxy"))
+		require.Nil(t, ra.GetResourceGrants("actors", "list"))
+	})
+
 	t.Run("unauthenticated requests have no grants", func(t *testing.T) {
-		require.Nil(t, NewUnauthenticatedRequestAuth().GetResourceGrants("resource-events", "list"))
-		require.Nil(t, (*RequestAuth)(nil).GetResourceGrants("resource-events", "list"))
+		require.Nil(t, NewUnauthenticatedRequestAuth().GetResourceGrants("connections", "list"))
+		require.Nil(t, (*RequestAuth)(nil).GetResourceGrants("connections", "list"))
 	})
 
 	t.Run("permissions outside the actor's namespace grant nothing", func(t *testing.T) {
 		// A stored permission above the actor is cut down to its own subtree.
-		ra := &RequestAuth{actor: &Actor{Namespace: "root.a", Permissions: []aschema.Permission{eventPermission("root.**"), eventPermission("root.b")}}}
-		require.Equal(t, []ResourceGrant{{NamespaceMatcher: "root.a.**"}}, ra.GetResourceGrants("resource-events", "list"))
+		ra := &RequestAuth{actor: &Actor{Namespace: "root.a", Permissions: []aschema.Permission{listConnections("root.**"), listConnections("root.b")}}}
+		require.Equal(t, []ResourceGrant{{NamespaceMatcher: "root.a.**"}}, ra.GetResourceGrants("connections", "list"))
 	})
 
 	t.Run("verbs are combined, but each must pass both permission sets", func(t *testing.T) {
 		get := func(ns string) aschema.Permission {
-			p := eventPermission(ns)
+			p := listConnections(ns)
 			p.Verbs = []string{"get"}
 			return p
 		}
 
 		// Either verb is enough, so both namespaces are covered.
-		ra := &RequestAuth{actor: &Actor{Namespace: "root", Permissions: []aschema.Permission{eventPermission("root.a"), get("root.b")}}}
-		require.Equal(t, []ResourceGrant{{NamespaceMatcher: "root.a"}, {NamespaceMatcher: "root.b"}}, ra.GetResourceGrants("resource-events", "list", "get"))
+		ra := &RequestAuth{actor: &Actor{Namespace: "root", Permissions: []aschema.Permission{listConnections("root.a"), get("root.b")}}}
+		require.Equal(t, []ResourceGrant{{NamespaceMatcher: "root.a"}, {NamespaceMatcher: "root.b"}}, ra.GetResourceGrants("connections", "list", "get"))
 
 		// The token allows only get, which the actor lacks in root.a.
 		ra.SetPermissions([]aschema.Permission{get("root.**")})
-		require.Equal(t, []ResourceGrant{{NamespaceMatcher: "root.b"}}, ra.GetResourceGrants("resource-events", "list", "get"))
+		require.Equal(t, []ResourceGrant{{NamespaceMatcher: "root.b"}}, ra.GetResourceGrants("connections", "list", "get"))
 	})
 }
 

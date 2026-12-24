@@ -434,11 +434,11 @@ func TestGetEffectiveResourceGrants(t *testing.T) {
 	validatorFor := func(ra *core.RequestAuth) *ResourcePermissionValidator {
 		return &ResourcePermissionValidator{
 			ra:  ra,
-			pvb: &PermissionValidatorBuilder{resource: "resource-events", verbs: []string{"list"}},
+			pvb: &PermissionValidatorBuilder{resource: "connections", verbs: []string{"list"}},
 		}
 	}
 	permission := func(ns string, ids ...string) aschema.Permission {
-		return aschema.Permission{Namespace: ns, Resources: []string{"resource-events"}, ResourceIds: ids, Verbs: []string{"list"}}
+		return aschema.Permission{Namespace: ns, Resources: []string{"connections"}, ResourceIds: ids, Verbs: []string{"list"}}
 	}
 
 	// The route's resource and verb select the grants, which keep their ids and
@@ -446,7 +446,7 @@ func TestGetEffectiveResourceGrants(t *testing.T) {
 	validator := validatorFor(core.NewAuthenticatedRequestAuthWithPermissions(
 		&core.Actor{Namespace: "root", Permissions: []aschema.Permission{
 			permission("root.prod.**"),
-			{Namespace: "root.**", Resources: []string{"connections"}, Verbs: []string{"list"}},
+			{Namespace: "root.**", Resources: []string{"connectors"}, Verbs: []string{"list"}},
 		}},
 		[]aschema.Permission{permission("root.**", "cxn_1")},
 	))
