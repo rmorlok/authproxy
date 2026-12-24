@@ -1076,6 +1076,31 @@ definitions:
     - kind
     - metadata
     type: object
+  openapi.ListResourceEventsResponseJson:
+    description: Page of the resource event stream, in increasing sequence order
+    properties:
+      apiVersion:
+        enum:
+        - authproxy.net/v1alpha1
+        example: authproxy.net/v1alpha1
+        type: string
+      items:
+        items:
+          $ref: '#/definitions/openapi.ResourceEventJson'
+        type: array
+      kind:
+        enum:
+        - ResourceEventList
+        example: ResourceEventList
+        type: string
+      metadata:
+        $ref: '#/definitions/openapi.ResourceEventListMetaJson'
+    required:
+    - apiVersion
+    - items
+    - kind
+    - metadata
+    type: object
   openapi.ListToolDescriptorsResponseJson:
     properties:
       apiVersion:
@@ -1887,6 +1912,79 @@ definitions:
         type: string
     required:
     - captureState
+    type: object
+  openapi.ResourceEventJson:
+    description: 'A change to a resource: which resource, which aspects of it, and
+      who made the change. It never carries the resource''s values.'
+    properties:
+      actor:
+        $ref: '#/definitions/meta.ObjectReference'
+      apiVersion:
+        enum:
+        - authproxy.net/v1alpha1
+        example: authproxy.net/v1alpha1
+        type: string
+      changes:
+        example:
+        - created
+        - labels
+        items:
+          type: string
+        type: array
+      kind:
+        enum:
+        - ResourceEvent
+        example: ResourceEvent
+        type: string
+      metadata:
+        $ref: '#/definitions/openapi.ResourceEventMetaJson'
+      resource:
+        $ref: '#/definitions/meta.ObjectReference'
+    required:
+    - apiVersion
+    - changes
+    - kind
+    - metadata
+    - resource
+    type: object
+  openapi.ResourceEventListMetaJson:
+    properties:
+      caughtUp:
+        type: boolean
+      continue:
+        type: string
+      head:
+        example: "12502"
+        type: string
+    required:
+    - caughtUp
+    - continue
+    - head
+    type: object
+  openapi.ResourceEventMetaJson:
+    properties:
+      occurredAt:
+        type: string
+      publishedAt:
+        type: string
+      sequence:
+        example: "12457"
+        type: string
+    required:
+    - occurredAt
+    - publishedAt
+    - sequence
+    type: object
+  openapi.ResourceEventsGoneResponseJson:
+    properties:
+      error:
+        type: string
+      oldestSequence:
+        example: "9001"
+        type: string
+    required:
+    - error
+    - oldestSequence
     type: object
   openapi.SearchResultListMetaJson:
     properties:
@@ -7055,6 +7153,97 @@ paths:
       summary: Update rate limit
       tags:
       - rate_limits
+  /resource-events:
+    get:
+      description: Read published resource changes in order. Save metadata.continue
+        and pass it back as continue to resume after this page. A page can be short
+        or empty while metadata.caughtUp is false; keep reading until it is true.
+      parameters:
+      - description: metadata.continue from an earlier response. Carries its position
+          and filters, so only limit can be combined with it
+        in: query
+        name: continue
+        type: string
+      - description: Start after this sequence. 0, the default, starts at the oldest
+          retained event
+        in: query
+        name: after
+        type: string
+      - description: Start at 'latest', for only events published from now on, or
+          at an RFC 3339 publish time. Cannot be combined with after
+        in: query
+        name: from
+        type: string
+      - collectionFormat: multi
+        description: Resource kinds to include, such as Connection
+        in: query
+        items:
+          type: string
+        name: kind
+        type: array
+      - collectionFormat: multi
+        description: 'Include events with at least one of these changes: created,
+          state, labels, spec, deleted, annotations, membership'
+        in: query
+        items:
+          type: string
+        name: changes
+        type: array
+      - description: Namespace matcher
+        in: query
+        name: namespace
+        type: string
+      - collectionFormat: multi
+        description: Resource IDs to include, or namespace paths for namespaces, at
+          most 100
+        in: query
+        items:
+          type: string
+        name: resourceId
+        type: array
+      - collectionFormat: multi
+        description: Include changes made by these actors, at most 100
+        in: query
+        items:
+          type: string
+        name: actorId
+        type: array
+      - description: Maximum number of events to return (default 100, max 500)
+        in: query
+        name: limit
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/openapi.ListResourceEventsResponseJson'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/routes.ErrorResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/routes.ErrorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/routes.ErrorResponse'
+        "410":
+          description: Gone
+          schema:
+            $ref: '#/definitions/openapi.ResourceEventsGoneResponseJson'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/routes.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: List resource events
+      tags:
+      - resource-events
   /search/resources:
     get:
       description: Search durable resources by first-class name, label value, and

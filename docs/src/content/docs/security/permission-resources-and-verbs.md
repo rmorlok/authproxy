@@ -23,6 +23,7 @@ dimension. Prefer the explicit values below for least-privilege grants.
 | `namespaces` | `create`, `get`, `list`, `update` | Namespace records, metadata, and namespace key assignments |
 | `rate_limits` | `create`, `delete`, `get`, `list`, `update` | Rate-limit rules, overrides, and related evaluation endpoints |
 | `request-events` | `get`, `list` | Individual and listed proxy request events. Lists intersect the requested namespace with the caller's grants before pagination |
+| `resource-events` | `list` | Reading the [resource event stream](/reference/api/#resource-events): which resources changed, when, which aspects, and by which actor, but never their values. It grants no access to the resources, and access to the resources doesn't grant it. A grant with `resourceIds` covers only events for those resources, so it never includes a namespace's own events |
 | `secrets` | `replay` | Unredacted replay of secret-tagged fields in an otherwise authorized API response |
 | `tools` | `create`, `delete`, `get`, `list`, `update` | Management of standalone Tool definitions under `/tools`. Generated Tools are readable here and updated through their ToolSet |
 | `toolsets` | `create`, `delete`, `get`, `list`, `list/generations`, `update` | ToolSet definitions and generations under `/toolsets`. `create` also gates new draft generations. `update` gates logical metadata and selector changes, draft edits, and publication. `get` limits which ToolSets `GET /connections/{id}/toolsets` returns. `list/generations` also gates the target of a binding migration |
@@ -32,7 +33,9 @@ dimension. Prefer the explicit values below for least-privilege grants.
 For [paginated lists](/reference/api/#list-order-and-pagination), the cursor
 is valid only for the same collection path, actor, and authorization context.
 Changing JWT restrictions invalidates the cursor even if the new token still
-allows the route.
+allows the route. The `continue` token of the resource event stream is an
+exception: it stays valid, and each request applies the caller's current
+permissions.
 
 ## Specialized Verbs
 

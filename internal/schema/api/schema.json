@@ -2466,6 +2466,85 @@
       ],
       "unevaluatedProperties": false
     },
+    "ResourceEventSequence": {
+      "description": "A position in the resource event stream, as a decimal string so JavaScript clients keep its precision.",
+      "type": "string",
+      "pattern": "^[0-9]+$"
+    },
+    "ResourceEventMeta": {
+      "type": "object",
+      "required": ["sequence", "occurredAt", "publishedAt"],
+      "properties": {
+        "sequence": { "$ref": "#/$defs/ResourceEventSequence" },
+        "occurredAt": { "type": "string", "format": "date-time" },
+        "publishedAt": { "type": "string", "format": "date-time" }
+      },
+      "additionalProperties": false
+    },
+    "ResourceEvent": {
+      "description": "A published change to a resource. It names the resource and the aspects that changed, never their values.",
+      "allOf": [
+        { "$ref": "../resources/meta/schema.json#/$defs/TypeMeta" },
+        {
+          "type": "object",
+          "required": ["metadata", "resource", "changes"],
+          "properties": {
+            "apiVersion": { "const": "authproxy.net/v1alpha1" },
+            "kind": { "const": "ResourceEvent" },
+            "metadata": { "$ref": "#/$defs/ResourceEventMeta" },
+            "resource": { "$ref": "../resources/meta/schema.json#/$defs/ObjectReference" },
+            "changes": {
+              "description": "What changed: created, state, labels, spec, deleted, annotations or membership. Names can be added, so readers must ignore unknown ones.",
+              "type": "array",
+              "minItems": 1,
+              "items": { "type": "string", "minLength": 1 }
+            },
+            "actor": { "$ref": "../resources/meta/schema.json#/$defs/ObjectReference" }
+          }
+        }
+      ],
+      "unevaluatedProperties": false
+    },
+    "ResourceEventListMeta": {
+      "type": "object",
+      "required": ["continue", "head", "caughtUp"],
+      "properties": {
+        "continue": { "type": "string", "minLength": 1 },
+        "head": { "$ref": "#/$defs/ResourceEventSequence" },
+        "caughtUp": { "type": "boolean" }
+      },
+      "additionalProperties": false
+    },
+    "ListResourceEventsResponse": {
+      "description": "A page of the resource event stream in increasing sequence order.",
+      "allOf": [
+        { "$ref": "../resources/meta/schema.json#/$defs/TypeMeta" },
+        {
+          "type": "object",
+          "required": ["metadata", "items"],
+          "properties": {
+            "apiVersion": { "const": "authproxy.net/v1alpha1" },
+            "kind": { "const": "ResourceEventList" },
+            "metadata": { "$ref": "#/$defs/ResourceEventListMeta" },
+            "items": {
+              "type": "array",
+              "items": { "$ref": "#/$defs/ResourceEvent" }
+            }
+          }
+        }
+      ],
+      "unevaluatedProperties": false
+    },
+    "ResourceEventsGoneResponse": {
+      "description": "The 410 body for a position the retained event stream no longer covers.",
+      "type": "object",
+      "required": ["error", "oldestSequence"],
+      "properties": {
+        "error": { "type": "string" },
+        "oldestSequence": { "$ref": "#/$defs/ResourceEventSequence" }
+      },
+      "additionalProperties": false
+    },
     "TaskState": {
       "type": "string",
       "enum": ["unknown", "active", "pending", "scheduled", "retry", "failed", "completed"]

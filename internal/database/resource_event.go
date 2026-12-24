@@ -11,6 +11,7 @@ import (
 
 	sq "github.com/Masterminds/squirrel"
 	apauthcore "github.com/rmorlok/authproxy/internal/apauth/core"
+	"github.com/rmorlok/authproxy/internal/apid"
 )
 
 // ResourceEventsTable is the retained, sequenced stream of published resource
@@ -125,6 +126,54 @@ type ResourceEventQuery struct {
 	// namespace and resource id recorded on the event. Empty matches nothing,
 	// so a missing permission scope never exposes the stream.
 	Grants []apauthcore.ResourceGrant
+
+	// Kinds, when not empty, limits the events to these kinds of resource.
+	Kinds []ResourceChangeKind
+
+	// AnyAspects, when not zero, limits the events to those with at least one
+	// of these aspects. Matching events keep all of their aspects.
+	AnyAspects ResourceChangeAspects
+
+	// ResourceIds and NamespacePaths, when either is not empty, limit the
+	// events to the resources they name together. Namespaces are listed by path
+	// because their events have no resource id.
+	ResourceIds    []apid.ID
+	NamespacePaths []string
+
+	// ActorIds, when not empty, limits the events to changes made by these
+	// actors, which leaves out changes made without an actor.
+	ActorIds []apid.ID
+}
+
+// filterCondition combines the caller's filters, which can only narrow what
+// Grants allows. With no filters it matches every row.
+func (q ResourceEventQuery) filterCondition() sq.Sqlizer {
+	condition := sq.And{}
+	if len(q.Kinds) > 0 {
+		condition = append(condition, sq.Eq{"resource_kind": q.Kinds})
+	}
+	if q.AnyAspects != 0 {
+		condition = append(condition, sq.Expr("(aspects & ?) <> 0", int64(q.AnyAspects)))
+	}
+	if len(q.ActorIds) > 0 {
+		condition = append(condition, sq.Eq{"actor_id": q.ActorIds})
+	}
+
+	resources := sq.Or{}
+	if len(q.ResourceIds) > 0 {
+		resources = append(resources, sq.Eq{"resource_id": q.ResourceIds})
+	}
+	if len(q.NamespacePaths) > 0 {
+		resources = append(resources, sq.Eq{
+			"resource_kind": ResourceChangeKindNamespace,
+			"namespace":     q.NamespacePaths,
+		})
+	}
+	if len(resources) > 0 {
+		condition = append(condition, resources)
+	}
+
+	return condition
 }
 
 // resourceGrantsCondition matches rows that at least one grant covers. The
@@ -269,10 +318,9 @@ func (s *service) publishResourceChangesTx(
 }
 
 // ListResourceEvents returns events after q.After, up to q.Through when set,
-// that q.Grants covers, in increasing sequence order and at most q.Limit of
-// them. Sequences become
-// visible in order, so a caller that resumes after the last sequence returned
-// never skips an event.
+// that q.Grants covers and q's filters match, in increasing sequence order and
+// at most q.Limit of them. Sequences become visible in order, so a caller that
+// resumes after the last sequence returned never skips an event.
 func (s *service) ListResourceEvents(
 	ctx context.Context,
 	q ResourceEventQuery,
@@ -289,6 +337,7 @@ func (s *service) ListResourceEvents(
 		From(ResourceEventsTable).
 		Where(sq.Gt{"sequence": q.After}).
 		Where(resourceGrantsCondition("namespace", "resource_id", q.Grants)).
+		Where(q.filterCondition()).
 		OrderBy("sequence").
 		Limit(uint64(q.Limit))
 	if q.Through > 0 {
@@ -356,6 +405,36 @@ func (s *service) GetResourceEventBounds(
 	}
 
 	return bounds, nil
+}
+
+// FirstResourceEventSince returns the lowest retained sequence published at or
+// after since, and false when there is none. Overlapping publishes can number
+// and timestamp in opposite orders, so events after that sequence can be
+// slightly older than since, but none at or after since comes before it.
+func (s *service) FirstResourceEventSince(
+	ctx context.Context,
+	since time.Time,
+) (int64, bool, error) {
+	// Round up to stored precision, so an event published just before since is
+	// not included by truncation.
+	at := since.UTC().Truncate(time.Microsecond)
+	if at.Before(since) {
+		at = at.Add(time.Microsecond)
+	}
+
+	var first sql.NullInt64
+	err := s.sq.
+		Select("min(sequence)").
+		From(ResourceEventsTable).
+		Where(sq.GtOrEq{"published_at": at}).
+		RunWith(s.db).
+		QueryRowContext(ctx).
+		Scan(&first)
+	if err != nil {
+		return 0, false, fmt.Errorf("failed to find the first resource event since a time: %w", err)
+	}
+
+	return first.Int64, first.Valid, nil
 }
 
 // PurgeResourceEvents hard-deletes the prefix of the stream up to the newest

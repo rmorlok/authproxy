@@ -5616,6 +5616,133 @@ const docTemplateApi = `{
                 ]
             }
         },
+        "/resource-events": {
+            "get": {
+                "description": "Read published resource changes in order. Save metadata.continue and pass it back as continue to resume after this page. A page can be short or empty while metadata.caughtUp is false; keep reading until it is true.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "resource-events"
+                ],
+                "summary": "List resource events",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "metadata.continue from an earlier response. Carries its position and filters, so only limit can be combined with it",
+                        "name": "continue",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Start after this sequence. 0, the default, starts at the oldest retained event",
+                        "name": "after",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Start at 'latest', for only events published from now on, or at an RFC 3339 publish time. Cannot be combined with after",
+                        "name": "from",
+                        "in": "query"
+                    },
+                    {
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        },
+                        "collectionFormat": "multi",
+                        "description": "Resource kinds to include, such as Connection",
+                        "name": "kind",
+                        "in": "query"
+                    },
+                    {
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        },
+                        "collectionFormat": "multi",
+                        "description": "Include events with at least one of these changes: created, state, labels, spec, deleted, annotations, membership",
+                        "name": "changes",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Namespace matcher",
+                        "name": "namespace",
+                        "in": "query"
+                    },
+                    {
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        },
+                        "collectionFormat": "multi",
+                        "description": "Resource IDs to include, or namespace paths for namespaces, at most 100",
+                        "name": "resourceId",
+                        "in": "query"
+                    },
+                    {
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        },
+                        "collectionFormat": "multi",
+                        "description": "Include changes made by these actors, at most 100",
+                        "name": "actorId",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Maximum number of events to return (default 100, max 500)",
+                        "name": "limit",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/openapi.ListResourceEventsResponseJson"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/routes.ErrorResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/routes.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/routes.ErrorResponse"
+                        }
+                    },
+                    "410": {
+                        "description": "Gone",
+                        "schema": {
+                            "$ref": "#/definitions/openapi.ResourceEventsGoneResponseJson"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/routes.ErrorResponse"
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ]
+            }
+        },
         "/search/resources": {
             "get": {
                 "description": "Search durable resources by first-class name, label value, and exact label selector, or seed a bounded recent-resource cache",
@@ -8543,6 +8670,41 @@ const docTemplateApi = `{
                 }
             }
         },
+        "openapi.ListResourceEventsResponseJson": {
+            "description": "Page of the resource event stream, in increasing sequence order",
+            "type": "object",
+            "required": [
+                "apiVersion",
+                "items",
+                "kind",
+                "metadata"
+            ],
+            "properties": {
+                "apiVersion": {
+                    "type": "string",
+                    "enum": [
+                        "authproxy.net/v1alpha1"
+                    ],
+                    "example": "authproxy.net/v1alpha1"
+                },
+                "items": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/openapi.ResourceEventJson"
+                    }
+                },
+                "kind": {
+                    "type": "string",
+                    "enum": [
+                        "ResourceEventList"
+                    ],
+                    "example": "ResourceEventList"
+                },
+                "metadata": {
+                    "$ref": "#/definitions/openapi.ResourceEventListMetaJson"
+                }
+            }
+        },
         "openapi.ListToolDescriptorsResponseJson": {
             "type": "object",
             "required": [
@@ -9699,6 +9861,108 @@ const docTemplateApi = `{
                 },
                 "message": {
                     "type": "string"
+                }
+            }
+        },
+        "openapi.ResourceEventJson": {
+            "description": "A change to a resource: which resource, which aspects of it, and who made the change. It never carries the resource's values.",
+            "type": "object",
+            "required": [
+                "apiVersion",
+                "changes",
+                "kind",
+                "metadata",
+                "resource"
+            ],
+            "properties": {
+                "actor": {
+                    "$ref": "#/definitions/meta.ObjectReference"
+                },
+                "apiVersion": {
+                    "type": "string",
+                    "enum": [
+                        "authproxy.net/v1alpha1"
+                    ],
+                    "example": "authproxy.net/v1alpha1"
+                },
+                "changes": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    },
+                    "example": [
+                        "created",
+                        "labels"
+                    ]
+                },
+                "kind": {
+                    "type": "string",
+                    "enum": [
+                        "ResourceEvent"
+                    ],
+                    "example": "ResourceEvent"
+                },
+                "metadata": {
+                    "$ref": "#/definitions/openapi.ResourceEventMetaJson"
+                },
+                "resource": {
+                    "$ref": "#/definitions/meta.ObjectReference"
+                }
+            }
+        },
+        "openapi.ResourceEventListMetaJson": {
+            "type": "object",
+            "required": [
+                "caughtUp",
+                "continue",
+                "head"
+            ],
+            "properties": {
+                "caughtUp": {
+                    "type": "boolean"
+                },
+                "continue": {
+                    "type": "string"
+                },
+                "head": {
+                    "type": "string",
+                    "example": "12502"
+                }
+            }
+        },
+        "openapi.ResourceEventMetaJson": {
+            "type": "object",
+            "required": [
+                "occurredAt",
+                "publishedAt",
+                "sequence"
+            ],
+            "properties": {
+                "occurredAt": {
+                    "type": "string"
+                },
+                "publishedAt": {
+                    "type": "string"
+                },
+                "sequence": {
+                    "type": "string",
+                    "example": "12457"
+                }
+            }
+        },
+        "openapi.ResourceEventsGoneResponseJson": {
+            "type": "object",
+            "required": [
+                "error",
+                "oldestSequence"
+            ],
+            "properties": {
+                "error": {
+                    "type": "string"
+                },
+                "oldestSequence": {
+                    "type": "string",
+                    "example": "9001"
                 }
             }
         },
