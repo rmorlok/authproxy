@@ -16,6 +16,7 @@ import (
 	"github.com/rmorlok/authproxy/integration_tests/helpers"
 	"github.com/rmorlok/authproxy/internal/apid"
 	"github.com/rmorlok/authproxy/internal/core/iface"
+	"github.com/rmorlok/authproxy/internal/database"
 	aschema "github.com/rmorlok/authproxy/internal/schema/auth"
 	sconfig "github.com/rmorlok/authproxy/internal/schema/config"
 	"github.com/rmorlok/authproxy/internal/schema/resources/connectors"
@@ -47,7 +48,7 @@ func newWrappedEvidenceEnv(t *testing.T, rateLimiting bool) (*helpers.Integratio
 		})},
 	})
 	t.Cleanup(env.Cleanup)
-	return env, env.CreateConnection(t, id, 1)
+	return env, env.CreateConnection(t, id, 1, database.ConnectionStateConfigured)
 }
 
 // wrappedEvidenceRequest signs a replayable POST with a distinctive payload.

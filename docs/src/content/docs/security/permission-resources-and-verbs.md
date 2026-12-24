@@ -119,10 +119,12 @@ apply whether the caller identifies the ToolSet by ID or by namespace and name.
 Internal OpenAPI source acquisition requires `toolsets:update` on the ToolSet's
 namespace and ID. For each declared fetch with a `fetchConnectionRef`, it also
 requires `connections:proxy` on the resolved connection's own namespace and ID.
-The actor's permissions and any JWT restrictions must allow each check. AuthProxy
-checks the entire fetch plan before requesting source documents. Fetches without
-a connection reference use direct HTTP attributed to the ToolSet's namespace and
-the caller. Both types of fetch stop at the first redirect response.
+The actor's permissions and any JWT restrictions must allow each check.
+Each referenced connection must be in the `configured` lifecycle state.
+AuthProxy checks the entire fetch plan before requesting source documents.
+Fetches without a connection reference use direct HTTP attributed to the
+ToolSet's namespace and the caller. Both types of fetch stop at the first
+redirect response.
 
 See [Authentication and Authorization](/security/authentication-and-authorization/)
 for namespace matching, resource ID restrictions, actor permissions, and JWT

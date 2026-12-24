@@ -116,10 +116,12 @@ func TestAcquireOpenAPIToolSetSourceRequiresUpdate(t *testing.T) {
 	require.Nil(t, acquired)
 }
 
-// TestAcquireOpenAPIToolSetSourceDeniesUnapprovedConnection covers an earlier
-// direct fetch followed by a reference the effective permissions do not allow.
-func TestAcquireOpenAPIToolSetSourceDeniesUnapprovedConnection(t *testing.T) {
-	connection := &database.Connection{Id: apid.New(apid.PrefixConnection), Namespace: "root.documents"}
+// TestAcquireOpenAPIToolSetSourceRejectsUnavailableConnection checks that a
+// denied or nonconfigured reference stops the entire plan before the first GET.
+func TestAcquireOpenAPIToolSetSourceRejectsUnavailableConnection(t *testing.T) {
+	connection := &database.Connection{
+		Id: apid.New(apid.PrefixConnection), Namespace: "root.documents", State: database.ConnectionStateDisabled,
+	}
 	connectionRef := connectionschema.NewConnectionReference(connection.Id)
 	toolSet := openAPISourceTestToolSet(&toolsetschema.OpenAPIDocument{
 		URL: util.ToPtr("https://documents.example.test/openapi.json"),
@@ -134,10 +136,11 @@ func TestAcquireOpenAPIToolSetSourceDeniesUnapprovedConnection(t *testing.T) {
 	wrongNamespace := authschema.PermissionsSingleWithResourceIds(toolSet.GetNamespace(), "connections", "proxy", connection.Id.String())
 
 	for _, tc := range []struct {
-		name  string
-		base  []authschema.Permission
-		jwt   []authschema.Permission
-		dbErr error
+		name             string
+		base             []authschema.Permission
+		jwt              []authschema.Permission
+		dbErr            error
+		unavailableState database.ConnectionState
 	}{
 		{name: "read alone", base: append(update, get...)},
 		{name: "wrong connection ID", base: append(update, wrongConnection...)},
@@ -145,26 +148,38 @@ func TestAcquireOpenAPIToolSetSourceDeniesUnapprovedConnection(t *testing.T) {
 		{name: "JWT excludes acquisition connection", base: append(update, proxy...), jwt: append(update, wrongConnection...)},
 		{name: "missing connection", base: append(update, proxy...), dbErr: database.ErrNotFound},
 		{name: "mismatched connection reference", base: append(update, proxy...), dbErr: fmt.Errorf("%w: private-query", database.ErrInvalidReference)},
+		{name: "setup connection", base: append(update, proxy...), unavailableState: database.ConnectionStateSetup},
+		{name: "disabled connection", base: append(update, proxy...), unavailableState: database.ConnectionStateDisabled},
+		{name: "disconnecting connection", base: append(update, proxy...), unavailableState: database.ConnectionStateDisconnecting},
+		{name: "disconnected connection", base: append(update, proxy...), unavailableState: database.ConnectionStateDisconnected},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s, db, _, _, _, _ := FullMockService(t, gomock.NewController(t))
 			ra := openAPISourceTestAuth(tc.base)
 			ra.SetPermissions(tc.jwt)
 			s.httpf = httpf.CreateFactory(nil, nil, openAPISourceTestTransport(func(_ httpf.RequestInfo, _ *http.Request) (*http.Response, error) {
-				t.Fatal("a denied connection must stop acquisition before any source request")
+				t.Fatal("an unusable connection must stop acquisition before any source request")
 				return nil, nil
 			}), nil)
 
 			// The source grant is based on the resolved row. Strict mocks permit
-			// that lookup but reject hydration after an opaque resolution failure
-			// or a denied grant.
-			row := connection
+			// that lookup but reject hydration for denied or nonconfigured rows.
+			row := util.ToPtr(*connection)
+			if tc.unavailableState != "" {
+				row.State = tc.unavailableState
+			}
 			if tc.dbErr != nil {
 				row = nil
 			}
 			db.EXPECT().ResolveConnectionReference(gomock.Any(), connectionRef).Return(row, tc.dbErr)
 			acquired, err := s.acquireOpenAPIToolSetSource(t.Context(), ra, toolSet, openAPISourceTestLimits())
-			require.ErrorIs(t, err, ErrNotFound)
+			if tc.unavailableState == "" {
+				// Permission refusals hide the disabled row's lifecycle state.
+				require.ErrorIs(t, err, ErrNotFound)
+			} else {
+				require.ErrorContains(t, err, "connection is unavailable")
+				require.ErrorContains(t, err, string(tc.unavailableState))
+			}
 			require.NotContains(t, err.Error(), "private-query")
 			require.Nil(t, acquired)
 		})
@@ -183,11 +198,11 @@ func TestAcquireOpenAPIToolSetSourceFetchesWithIndependentCredentials(t *testing
 		privateBytes = `{"type":"integer"}`
 	)
 	root := &database.Connection{
-		Id: apid.New(apid.PrefixConnection), Namespace: "root.documents",
+		Id: apid.New(apid.PrefixConnection), Namespace: "root.documents", State: database.ConnectionStateConfigured,
 		ConnectorId: apid.New(apid.PrefixConnector), ConnectorGeneration: 3,
 	}
 	private := &database.Connection{
-		Id: apid.New(apid.PrefixConnection), Namespace: "root.schemas",
+		Id: apid.New(apid.PrefixConnection), Namespace: "root.schemas", State: database.ConnectionStateConfigured,
 		ConnectorId: apid.New(apid.PrefixConnector), ConnectorGeneration: 2,
 	}
 	rootRef := connectionschema.NewConnectionReference(root.Id)
@@ -301,7 +316,7 @@ func TestAcquireOpenAPIToolSetSourceStopsAtRedirect(t *testing.T) {
 				// Exercise the configured proxy transport with a real connection
 				// view and an authenticator that needs no credential fixture.
 				connection := &database.Connection{
-					Id: apid.New(apid.PrefixConnection), Namespace: "root.documents",
+					Id: apid.New(apid.PrefixConnection), Namespace: "root.documents", State: database.ConnectionStateConfigured,
 					ConnectorId: apid.New(apid.PrefixConnector), ConnectorGeneration: 2,
 				}
 				connectionID = connection.Id
@@ -343,7 +358,7 @@ func TestAcquireOpenAPIToolSetSourceStopsAtRedirect(t *testing.T) {
 // same acquisition context also cancels connector definition decryption.
 func TestAcquireOpenAPIToolSetSourceBoundsConnectorHydration(t *testing.T) {
 	connection := &database.Connection{
-		Id: apid.New(apid.PrefixConnection), Namespace: "root.documents",
+		Id: apid.New(apid.PrefixConnection), Namespace: "root.documents", State: database.ConnectionStateConfigured,
 		ConnectorId: apid.New(apid.PrefixConnector), ConnectorGeneration: 4,
 	}
 	ref := connectionschema.NewConnectionReference(connection.Id)

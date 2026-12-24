@@ -110,8 +110,8 @@ func (s *service) prepareOpenAPISourceFetches(
 }
 
 // openAPISourceConnectionClient resolves a reference and checks effective
-// proxy access on the resulting connection before hydrating its definition or
-// creating a client capable of applying its credentials.
+// proxy access and configured lifecycle on the resulting connection before
+// hydrating its definition or creating a client that can apply credentials.
 func (s *service) openAPISourceConnectionClient(
 	ctx context.Context,
 	ra *authcore.RequestAuth,
@@ -128,6 +128,9 @@ func (s *service) openAPISourceConnectionClient(
 	}
 	if !ra.Allows(row.Namespace, "connections", "proxy", row.Id.String()) {
 		return nil, ErrNotFound
+	}
+	if row.State != database.ConnectionStateConfigured {
+		return nil, fmt.Errorf("OpenAPI source connection is unavailable in state %q", row.State)
 	}
 
 	connection, err := s.getConnectionForDb(ctx, row)

@@ -15,6 +15,7 @@ import (
 	"github.com/rmorlok/authproxy/integration_tests/helpers"
 	"github.com/rmorlok/authproxy/internal/apid"
 	"github.com/rmorlok/authproxy/internal/app_metrics"
+	"github.com/rmorlok/authproxy/internal/database"
 	sconfig "github.com/rmorlok/authproxy/internal/schema/config"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -89,7 +90,7 @@ func TestProxyRawBodyCapture_TeeDecision(t *testing.T) {
 			},
 		})
 		defer env.Cleanup()
-		conn := env.CreateConnection(t, connectorID, 1)
+		conn := env.CreateConnection(t, connectorID, 1, database.ConnectionStateConfigured)
 
 		body := []byte("hello world")
 		w := env.DoProxyRawRequest(t, conn, upstream.server.URL+"/echo", http.MethodPost, body, false, nil)
@@ -108,7 +109,7 @@ func TestProxyRawBodyCapture_TeeDecision(t *testing.T) {
 			},
 		})
 		defer env.Cleanup()
-		conn := env.CreateConnection(t, connectorID, 1)
+		conn := env.CreateConnection(t, connectorID, 1, database.ConnectionStateConfigured)
 
 		// Default max_request_size is 250 KiB — send 300 KiB. The
 		// load-bearing assertion is that the upstream still sees all
@@ -133,7 +134,7 @@ func TestProxyRawBodyCapture_TeeDecision(t *testing.T) {
 			},
 		})
 		defer env.Cleanup()
-		conn := env.CreateConnection(t, connectorID, 1)
+		conn := env.CreateConnection(t, connectorID, 1, database.ConnectionStateConfigured)
 
 		body := []byte("chunked-stream-body")
 		w := env.DoProxyRawRequest(t, conn, upstream.server.URL+"/echo", http.MethodPost, body, true, nil)

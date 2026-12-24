@@ -14,6 +14,7 @@ import (
 
 	"github.com/rmorlok/authproxy/integration_tests/helpers"
 	"github.com/rmorlok/authproxy/internal/apid"
+	"github.com/rmorlok/authproxy/internal/database"
 	sconfig "github.com/rmorlok/authproxy/internal/schema/config"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -96,7 +97,7 @@ func TestProxyRaw_SSEStreamingResponse(t *testing.T) {
 		StartHTTPServer: true,
 	})
 	defer env.Cleanup()
-	conn := env.CreateConnection(t, connectorID, 1)
+	conn := env.CreateConnection(t, connectorID, 1, database.ConnectionStateConfigured)
 
 	resp := env.DoProxyRawStreamingRequest(t, conn, upstream.server.URL+"/stream", http.MethodGet, nil, 0, nil)
 	require.NotNil(t, resp)

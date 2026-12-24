@@ -9,6 +9,10 @@ AuthProxy exposes two ways to send an HTTP request through a connection. Both au
 | `POST /api/v1/connections/{id}/_proxy` | JSON envelope; buffered | JSON envelope; buffered | Ordinary API calls and typed application code |
 | `ANY /api/v1/connections/{id}/_proxyRaw` | Original body streams through | Original response streams through | Large files, chunked bodies, and server-sent events |
 
+Both endpoints require the connection's lifecycle state to be `configured`.
+An authorized request for a connection in any other state returns
+`409 Conflict` with [`notSent`](#target-send-evidence).
+
 In both cases, the `Authorization` credential presented to AuthProxy identifies the AuthProxy caller. AuthProxy does not forward that credential upstream; it applies authentication from the selected connection.
 
 Proxy URLs always use the immutable connection ID. A connection name is useful

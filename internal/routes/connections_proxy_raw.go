@@ -12,6 +12,7 @@ import (
 	"github.com/rmorlok/authproxy/internal/apgin"
 	"github.com/rmorlok/authproxy/internal/apid"
 	"github.com/rmorlok/authproxy/internal/core/iface"
+	"github.com/rmorlok/authproxy/internal/database"
 	"github.com/rmorlok/authproxy/internal/httperr"
 	"github.com/rmorlok/authproxy/internal/httpf"
 )
@@ -66,6 +67,7 @@ var (
 // @Failure 401 {object} ErrorResponse
 // @Failure 403 {object} ErrorResponse
 // @Failure 404 {object} ErrorResponse
+// @Failure 409 {object} ErrorResponse "Connection is unavailable"
 // @Failure 429 {string} string "Local rate limit or upstream response"
 // @Failure 500 {object} ErrorResponse
 // @Header all {string} X-AuthProxy-Send-Evidence "notSent | mayHaveSent | sent; cumulative target-send evidence, fixed before the response body"
@@ -102,6 +104,10 @@ func (r *ConnectionsProxyRoutes) proxyRaw(gctx *gin.Context) {
 
 	if httpErr := val.ValidateHttpStatusError(conn); httpErr != nil {
 		apgin.WriteError(gctx, r.logger, httpErr)
+		return
+	}
+	if conn.GetState() != database.ConnectionStateConfigured {
+		apgin.WriteError(gctx, r.logger, httperr.Conflict("connection is unavailable: proxying requires a configured connection"))
 		return
 	}
 
