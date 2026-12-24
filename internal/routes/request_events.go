@@ -163,12 +163,14 @@ func validateMetricsQueriesWithoutScope(
 			return err
 		}
 	}
+
 	for _, query := range resourceQueries {
 		query.NamespaceMatchers = nil
 		if err := query.Validate(); err != nil {
 			return err
 		}
 	}
+
 	return nil
 }
 
@@ -787,12 +789,17 @@ func (r *RequestEventsRoutes) queryMetrics(gctx *gin.Context) {
 	// get no per-row permission check afterwards. A caller with no permitted
 	// namespace therefore gets no series without calling storage, once the query
 	// passes the checks storage would have made.
-	if len(effectiveNamespaceMatchers) == 0 || effectiveNamespaceMatchers[0] == namespace.NoMatchSentinel {
-		if err := validateMetricsQueriesWithoutScope(requestEventQueries, resourceQueries); err != nil {
+	if len(effectiveNamespaceMatchers) == 0 ||
+		effectiveNamespaceMatchers[0] == namespace.NoMatchSentinel {
+		if err := validateMetricsQueriesWithoutScope(
+			requestEventQueries,
+			resourceQueries,
+		); err != nil {
 			apgin.WriteError(gctx, nil, httperr.BadRequest("invalid metrics query", httperr.WithInternalErr(err)))
 			val.MarkErrorReturn()
 			return
 		}
+
 		val.MarkValidated()
 		apgin.APIJSON(gctx, http.StatusOK, metricsResponseFromAPIRequest(req, nil))
 		return
