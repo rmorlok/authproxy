@@ -1,9 +1,8 @@
-# OpenAPI source acquisition
+# OpenAPI source acquisition and normalization
 
 `Acquire` captures the root document and the additional documents declared for
 an OpenAPI import. It returns the document bytes, root retrieval URI, effective
-base URI, and reference documents keyed by their declared URIs. Parsing document
-versions and resolving references happen after acquisition.
+base URI, and reference documents keyed by their declared URIs.
 
 For example, an importer can acquire a private calendar specification and one
 public shared schema from these source settings.
@@ -38,3 +37,21 @@ and a timeout for the acquisition. An invalid declaration or failed fetch
 returns an error with no capture. The caller can pass the byte capture to the
 importer or private snapshot storage. Document addresses can contain private
 queries and belong in the private capture.
+
+## Normalize captured documents
+
+`Normalize` converts each captured JSON or UTF-8 YAML document to deterministic
+JSON. It recognizes Swagger `2.0`, OpenAPI `3.0.x`, `3.1.x`, and `3.2.0` through
+`3.2.1` from the root version field. The result records both that source version
+and `NormalizationVersion`, which identifies the conversion rules.
+
+For example, a captured YAML schema value `maximum: 9007199254740993` becomes
+`{"maximum":9007199254740993}` without rounding. A reference document containing
+`false` stays a boolean. A root `$ref` of `models.yaml#/Calendar` keeps its exact
+value and the base URI needed to resolve it during import.
+
+Use aggregate input and normalized output byte limits and per-document depth
+and value limits. YAML keys and expanded aliases count toward traversal work,
+including the scalar bytes repeated by each alias. Duplicate keys, additional
+YAML documents, and recursive aliases fail normalization. The normalized
+capture is ready for offline reference resolution and operation compilation.
