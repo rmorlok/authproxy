@@ -92,9 +92,10 @@ def create_meta_tools(
 ) -> list[StructuredTool]:
     """Build three async tools for progressive discovery without making requests.
 
-    Search returns one authorized compact page, describe returns a full
-    descriptor, and invoke requires an explicit Tool ID, expected revision,
-    and JSON arguments. Each request uses the client's current credentials.
+    Search returns one authorized compact page and includes unavailable Tools
+    by default. Describe returns a full descriptor, and invoke requires an
+    explicit Tool ID, expected revision, and JSON arguments. Each request
+    uses the client's current credentials.
     The caller can bind this fixed list to both the model and its ToolNode.
 
     Invocation shares native Tool rich result rendering and the same optional
@@ -108,8 +109,9 @@ def create_meta_tools(
     async def search(
         arguments: dict[str, Any], tool_call_id: str | None
     ) -> tuple[Any, dict[str, Any]]:
-        """Retrieve a single page using only the declared search parameters."""
-        document = await client.search(schema="compact", **arguments)
+        """Retrieve one page, including unavailable Tools unless explicitly filtered."""
+        options = {"include_unavailable": True, **arguments}
+        document = await client.search(schema="compact", **options)
         return _discovery_result(_SEARCH_NAME, tool_call_id, document)
 
     async def describe(
@@ -139,7 +141,8 @@ def create_meta_tools(
         _meta_tool(
             _SEARCH_NAME,
             "Find authorized AuthProxy Tools. Returns one page of compact descriptors "
-            "with Tool IDs, revisions, connection identities and readiness. Use "
+            "with Tool IDs, revisions, connection identities and readiness. Results include "
+            "unavailable Tools by default so you can report when a connection needs attention. Use "
             "authproxy_describe_tool for the full schema and usage. If the response "
             "has metadata.continue, pass it as continuation with the same search parameters "
             "to retrieve the next page.",
@@ -151,8 +154,8 @@ def create_meta_tools(
                 },
                 "tool_set_id": {"type": "string", "description": "Restrict results to a ToolSet ID (tls_...)."},
                 "include_unavailable": {
-                    "type": "boolean", "default": False,
-                    "description": "Include authorized Tools that are not currently available.",
+                    "type": "boolean", "default": True,
+                    "description": "Set to false to return only ready Tools.",
                 },
                 "limit": {"type": "integer", "minimum": 1, "maximum": 100, "default": 5},
                 "order_by": {

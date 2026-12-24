@@ -50,19 +50,25 @@ class MetaToolTests(unittest.IsolatedAsyncioTestCase):
     """Exercise progressive discovery, scoped credentials, and rich execution."""
 
     async def test_search_and_describe_have_static_schemas_and_explicit_paging(self):
-        compact = descriptor(schema="compact", readiness={"state": "ready"})
+        compact = descriptor(schema="compact")
         del compact["usage"], compact["examples"]
         full = descriptor()
         first = page(compact, continuation=CURSOR)
+        unavailable = page(compact)
         empty = page()
         requests = []
-        tokens = iter(["search-token", "page-token", "describe-token", "default-token"])
+        tokens = iter([
+            "search-token", "page-token", "describe-token", "default-token", "ready-token",
+        ])
 
         def handle(request):
             requests.append(request)
             self.assertEqual(request.method, "GET")
             if request.url.path.endswith(f"/agent/tools/{TOOL_ID}"):
                 return httpx.Response(200, json=full)
+            if request.url.params.get("query") == "calendar":
+                result = unavailable if request.url.params.get("includeUnavailable") == "true" else empty
+                return httpx.Response(200, json=result)
             return httpx.Response(200, json=(first if len(requests) == 1 else empty))
 
         async with AuthProxyClient(
@@ -79,6 +85,8 @@ class MetaToolTests(unittest.IsolatedAsyncioTestCase):
                     SEARCH: set(), DESCRIBE: {"tool_id"},
                     INVOKE: {"tool_id", "expected_revision", "arguments"},
                 }[tool.name])
+                if tool.name == SEARCH:
+                    self.assertIs(schema["properties"]["include_unavailable"]["default"], True)
             # Meta-tools need no discovery at creation or refresh and do not
             # gain or lose model functions as individual descriptors change.
             refreshed = await refresh_tools(tools)
@@ -115,24 +123,35 @@ class MetaToolTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(described.status, "success")
             self.assertEqual(described.artifact, full)
             self.assertEqual(json.loads(text_content(described.content)), full)
-            await call(tools, SEARCH, {})
+
+            # Normal discovery exposes why the calendar Tool is unavailable
+            # to the model. An explicit opt-out searches only ready Tools.
+            default = await call(tools, SEARCH, {"query": "calendar"})
+            self.assertEqual(default.artifact, unavailable)
+            self.assertEqual(json.loads(text_content(default.content)), unavailable)
+            ready = await call(tools, SEARCH, {"query": "calendar", "include_unavailable": False})
+            self.assertEqual(ready.artifact, empty)
 
         params = {
             "schema": "compact", "limit": "2", "query": filters["query"],
             "labelSelector": filters["label_selector"], "toolSetId": TOOL_SET_ID,
             "includeUnavailable": "true", "orderBy": "created_at desc",
         }
-        self.assertEqual(len(requests), 4)
+        self.assertEqual(len(requests), 5)
         self.assertEqual([request.headers["Authorization"] for request in requests], [
             "Bearer search-token", "Bearer page-token", "Bearer describe-token", "Bearer default-token",
+            "Bearer ready-token",
         ])
         self.assertEqual(dict(requests[0].url.params), params)
         self.assertEqual(dict(requests[1].url.params), {**params, "continue": CURSOR})
         self.assertEqual(dict(requests[2].url.params), {"schema": "full"})
-        self.assertEqual(dict(requests[3].url.params), {"schema": "compact", "limit": "5"})
+        default_params = {"schema": "compact", "limit": "5", "query": "calendar"}
+        self.assertEqual(dict(requests[3].url.params), {**default_params, "includeUnavailable": "true"})
+        self.assertEqual(dict(requests[4].url.params), default_params)
         self.assertEqual([request.url.path for request in requests], [
             "/mounted/api/v1/agent/tools", "/mounted/api/v1/agent/tools",
-            f"/mounted/api/v1/agent/tools/{TOOL_ID}", "/mounted/api/v1/agent/tools",
+            f"/mounted/api/v1/agent/tools/{TOOL_ID}",
+            "/mounted/api/v1/agent/tools", "/mounted/api/v1/agent/tools",
         ])
 
     async def test_invocation_conflict_requires_an_explicit_describe_and_retry(self):

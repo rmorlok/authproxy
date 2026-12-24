@@ -277,13 +277,14 @@ then decide to invoke it through a sequence of separate tool calls.
    and arguments, for example
    `{"tool_id": "tol_01example0000001", "expected_revision": 7, "arguments": {"calendar": "engineering"}}`.
 
-Search returns one page of up to five ready Tools by default. The model can
-supply an optional `query`, `label_selector`, `tool_set_id`, `include_unavailable`,
-`limit`, and `order_by`. For subsequent pages, pass the exact opaque token from
-`metadata.continue` as `continuation` and repeat the same query, filters, order,
-and page size. Search filters narrow discovery results. AuthProxy checks the
-client's current JWT permissions separately for every search, description,
-and invocation.
+Search returns one page of up to five Tools by default, including unavailable
+Tools. Their readiness fields can tell the model why a Tool is unavailable.
+Pass `include_unavailable: false` to search only ready Tools. The model can
+also supply `query`, `label_selector`, `tool_set_id`, `limit`, and `order_by`.
+For subsequent pages, pass the exact opaque token from `metadata.continue` as
+`continuation` and repeat the same query, filters, order, and page size.
+AuthProxy checks the client's current JWT permissions separately for every
+search, description, and invocation.
 
 Search and describe calls return model-facing JSON with the complete response
 in the message artifact. Invoke requires a positive `expected_revision` and
