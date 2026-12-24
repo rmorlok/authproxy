@@ -18,13 +18,14 @@ if (
 ):
     raise unittest.SkipTest("LangChain integration extra is not installed")
 
+from langchain_core.callbacks import BaseCallbackHandler
 from langchain_core.messages import AIMessage, ToolMessage
 from langchain_core.tools import StructuredTool, ToolException
 from langchain_core.utils.function_calling import convert_to_openai_tool
 from langgraph.graph import END, START, MessagesState, StateGraph
 from langgraph.prebuilt import ToolNode
 
-from authproxy_tools.langchain import load_tools
+from authproxy_tools.langchain import load_tools, refresh_tools
 
 VERSION = "authproxy.net/v1alpha1"
 BASE_URL = "https://authproxy.example.test/mounted/"
@@ -341,6 +342,373 @@ class LoaderTests(unittest.IsolatedAsyncioTestCase):
             ):
                 with self.subTest(options=options), self.assertRaises(ValueError):
                     await load_tools(client, **options)
+
+
+class RefreshTests(unittest.IsolatedAsyncioTestCase):
+    """Exercise explicit revision refresh with complete replacement collections."""
+
+    async def test_selected_refresh_rebinds_model_schema_and_execution_together(self):
+        previous = descriptor()
+        latest = descriptor(
+            revision=8,
+            name="Upcoming events",
+            description="Find upcoming events in a date range.",
+            inputSchema={
+                "type": "object",
+                "properties": {"days": {"type": "integer"}},
+                "required": ["days"],
+                "additionalProperties": False,
+            },
+            usage="Supply the number of days to search.",
+            examples=[{"days": 3}],
+            readiness={"state": "ready"},
+        )
+        other = descriptor(toolId="tol_01example0000002")
+        result = outcome(latest, structuredContent={"events": ["one"]})
+        requests = []
+        tokens = iter(["list", "conflict", "describe", "fresh", "old"])
+
+        def handle(request):
+            requests.append(request)
+            if request.method == "GET":
+                if request.url.path.endswith("/agent/tools"):
+                    return httpx.Response(200, json=page(previous, other))
+                self.assertEqual(request.url.path, f"/mounted/api/v1/agent/tools/{TOOL_ID}")
+                self.assertEqual(dict(request.url.params), {"schema": "full"})
+                return httpx.Response(200, json=latest)
+            self.assertEqual(request.url.path, f"/mounted/api/v1/tools/{TOOL_ID}/_invoke")
+            if json.loads(request.content)["spec"]["expectedRevision"] == 7:
+                return httpx.Response(409)
+            return httpx.Response(200, json=action_response(result))
+
+        def local_time() -> str:
+            """Return a local calendar time."""
+            return "noon"
+
+        local = StructuredTool.from_function(local_time)
+        async with AuthProxyClient(
+            BASE_URL, lambda: next(tokens), transport=httpx.MockTransport(handle)
+        ) as client:
+            old, unselected = await load_tools(client)
+            # Framework model copies must retain the wrapper's client and
+            # private refresh identity without copying the live HTTP pool.
+            old = old.model_copy(deep=True)
+            tools = [local, old, unselected]
+            old_function = convert_to_openai_tool(old)["function"]
+
+            # The existing graph observes a pre-admission revision conflict.
+            stale_call = {"name": old.name, "args": {"calendar": "eng"}, "id": "stale"}
+            stale = (await run_node(tools, [stale_call]))[0]
+            self.assertEqual(stale.status, "error")
+            self.assertEqual(stale.artifact["code"], "TOOL_REVISION_CHANGED")
+            self.assertEqual(stale.artifact["executionState"], "notStarted")
+            self.assertEqual(len(requests), 2)
+
+            # Public metadata is mutable. The refresh target and selection must
+            # still use the wrapper's original identity, connection and client.
+            old.metadata["authproxy"].update({
+                "toolId": other["toolId"], "revision": 99,
+                "connection": {"id": "cxn_mutated", "name": "wrong account"},
+            })
+            refreshed = await refresh_tools(tools, tool_ids=iter([TOOL_ID, TOOL_ID]))
+            self.assertEqual(len(requests), 3)
+            self.assertIsNot(refreshed, tools)
+            self.assertEqual(len(refreshed), 3)
+            self.assertIs(refreshed[0], local)
+            self.assertIsNot(refreshed[1], old)
+            self.assertIs(refreshed[2], unselected)
+            self.assertIs(tools[1], old)
+            fresh = refreshed[1]
+
+            # Rebind both model-visible function definitions and ToolNode with
+            # the returned collection. The updated name and schema are usable.
+            function = convert_to_openai_tool(fresh)["function"]
+            self.assertNotEqual(function["name"], old_function["name"])
+            self.assertEqual(function["parameters"], latest["inputSchema"])
+            self.assertIn(latest["usage"], function["description"])
+            self.assertEqual(fresh.metadata["authproxy"]["revision"], 8)
+            self.assertEqual(fresh.metadata["authproxy"]["connection"], latest["connection"])
+            self.assertNotIn("_binding", fresh.model_dump())
+            success = (await run_node(refreshed, [{
+                "name": fresh.name, "args": {"days": 3}, "id": "fresh",
+            }]))[0]
+            self.assertEqual(success.status, "success")
+            self.assertEqual(success.tool_call_id, "fresh")
+            self.assertEqual(success.artifact, result)
+
+            # The original collection's wrappers keep their previous identity
+            # and schema. An explicit call through it still gets a conflict.
+            self.assertEqual(convert_to_openai_tool(old)["function"], old_function)
+            old_message = (await run_node(tools, [stale_call]))[0]
+            self.assertEqual(old_message.artifact["code"], "TOOL_REVISION_CHANGED")
+
+        self.assertEqual([request.method for request in requests], ["GET", "POST", "GET", "POST", "POST"])
+        self.assertEqual([request.headers["Authorization"] for request in requests], [
+            "Bearer list", "Bearer conflict", "Bearer describe", "Bearer fresh", "Bearer old",
+        ])
+        self.assertEqual([json.loads(request.content)["spec"] for request in requests[1::2]], [
+            {"expectedRevision": 7, "arguments": {"calendar": "eng"}},
+            {"expectedRevision": 8, "arguments": {"days": 3}},
+        ])
+        self.assertEqual(json.loads(requests[-1].content)["spec"]["expectedRevision"], 7)
+
+    async def test_default_refresh_uses_each_wrappers_client_and_image_policy(self):
+        requests = []
+        conversions = []
+
+        async def convert(mime_type, data, supported_types):
+            conversions.append((mime_type, data, supported_types))
+            return "image/tiff", b"converted"
+
+        def account_client(account, tool_id):
+            """Provide independent descriptors, transport and rotating credentials."""
+            item = descriptor(toolId=tool_id)
+            latest = descriptor(toolId=tool_id, revision=8)
+            tokens = iter(f"{account}-{stage}" for stage in ("load", "describe", "invoke"))
+            result = outcome(latest, content=[
+                {"type": "image", "data": "c3Zn", "mimeType": "image/svg+xml"},
+            ])
+
+            def handle(request):
+                requests.append(request)
+                if request.method == "POST":
+                    self.assertEqual(json.loads(request.content)["spec"]["expectedRevision"], 8)
+                    return httpx.Response(200, json=action_response(result))
+                if request.url.path.endswith("/agent/tools"):
+                    return httpx.Response(200, json=page(item))
+                self.assertEqual(request.url.path, f"/api/v1/agent/tools/{tool_id}")
+                self.assertEqual(dict(request.url.params), {"schema": "full"})
+                return httpx.Response(200, json=latest)
+
+            return AuthProxyClient(
+                f"https://{account}.example.test", lambda: next(tokens),
+                transport=httpx.MockTransport(handle),
+            )
+
+        async with (
+            account_client("first", TOOL_ID) as first,
+            account_client("second", "tol_01example0000002") as second,
+        ):
+            supported = ["image/tiff"]
+            tools = await load_tools(first, supported_image_types=supported, image_converter=convert)
+            tools += await load_tools(second, supported_image_types=["image/svg+xml"])
+            # The captured allowlist and converter survive even if the host's
+            # supplied list changes before an all-tools refresh.
+            supported[:] = ["image/png"]
+            unchanged = await refresh_tools(tools, tool_ids=[])
+            self.assertIsNot(unchanged, tools)
+            self.assertTrue(all(new is old for new, old in zip(unchanged, tools, strict=True)))
+            self.assertEqual(len(requests), 2)
+            refreshed = await refresh_tools(tools)
+            self.assertTrue(all(new is not old for new, old in zip(refreshed, tools, strict=True)))
+            self.assertEqual(len(requests), 4)
+            messages = await run_node(refreshed, [{
+                "name": tool.name, "args": {"calendar": "eng"}, "id": f"call-{index}",
+            } for index, tool in enumerate(refreshed)])
+
+        # Each wrapper retains its original HTTP client and independently
+        # captured image rendering policy, including original rich artifacts.
+        self.assertEqual(conversions, [("image/svg+xml", b"svg", frozenset({"image/tiff"}))])
+        self.assertEqual(messages[0].content, [{
+            "type": "image", "base64": base64.b64encode(b"converted").decode(), "mime_type": "image/tiff",
+        }])
+        self.assertEqual(messages[1].content, [{
+            "type": "image", "base64": "c3Zn", "mime_type": "image/svg+xml",
+        }])
+        for message in messages:
+            self.assertEqual(message.status, "success")
+            self.assertEqual(message.artifact["revision"], 8)
+            self.assertEqual(message.artifact["content"][0]["mimeType"], "image/svg+xml")
+        for account in ("first", "second"):
+            account_requests = [request for request in requests if request.url.host == f"{account}.example.test"]
+            self.assertEqual([request.method for request in account_requests], ["GET", "GET", "POST"])
+            self.assertEqual([request.headers["Authorization"] for request in account_requests], [
+                f"Bearer {account}-load", f"Bearer {account}-describe", f"Bearer {account}-invoke",
+            ])
+
+    async def test_invalid_selection_fails_before_describing_any_tool(self):
+        requests = []
+
+        def handle(request):
+            requests.append(request)
+            self.assertEqual(len(requests), 1)
+            return httpx.Response(200, json=page(descriptor()))
+
+        async with AuthProxyClient(
+            BASE_URL, lambda: TOKEN, transport=httpx.MockTransport(handle)
+        ) as client:
+            tools = await load_tools(client)
+            # Even when the first requested ID is valid, reject malformed or
+            # missing later IDs before issuing a request for any of them.
+            for selection in (TOOL_ID, b"tol_example", 123, [TOOL_ID, None], [TOOL_ID, "tol_unknown"]):
+                with self.subTest(selection=selection), self.assertRaises(ValueError):
+                    await refresh_tools(tools, tool_ids=selection)
+            with self.assertRaises(ValueError):
+                await refresh_tools(tools + tools)
+
+            def local_time() -> str:
+                """Return a local calendar time."""
+                return "noon"
+
+            local = StructuredTool.from_function(local_time)
+            # Validate the entire input before describing the first Tool,
+            # including duplicates among the tools that won't be refreshed.
+            for collection in (tools[0], "tool", b"tool", 123, tools + [object()], tools + [local, local]):
+                with self.subTest(collection=collection), self.assertRaises(ValueError):
+                    await refresh_tools(collection)
+        self.assertEqual(len(requests), 1)
+
+    async def test_refresh_preserves_host_tool_options_and_callbacks(self):
+        latest = descriptor(
+            revision=8,
+            toolSet={"id": "tls_01example0000002", "name": "updated-tools", "generation": 1},
+            readiness={"state": "ready"},
+        )
+        result = outcome(latest, structuredContent={"events": []})
+
+        class AuditHandler(BaseCallbackHandler):
+            """Record actual ToolNode executions and their monitoring context."""
+
+            def __init__(self):
+                self.starts = []
+                self.ends = []
+
+            def on_tool_start(self, serialized, input_str, *, tags=None, metadata=None, **kwargs):
+                """Capture tags and metadata supplied to the framework."""
+                self.starts.append((tags, metadata))
+
+            def on_tool_end(self, output, **kwargs):
+                """Capture the correlated outcome sent to the audit handler."""
+                self.ends.append(output)
+
+        def handle(request):
+            if request.method == "POST":
+                self.assertEqual(json.loads(request.content)["spec"]["expectedRevision"], 8)
+                return httpx.Response(200, json=action_response(result))
+            if request.url.path.endswith("/agent/tools"):
+                return httpx.Response(200, json=page(descriptor()))
+            return httpx.Response(200, json=latest)
+
+        audit = AuditHandler()
+        async with AuthProxyClient(
+            BASE_URL, lambda: TOKEN, transport=httpx.MockTransport(handle)
+        ) as client:
+            original = (await load_tools(client))[0]
+            # A host can set LangChain options on a loaded Tool between graph
+            # runs. Preserve these settings across a descriptor refresh.
+            original.callbacks = [audit]
+            original.return_direct = True
+            original.handle_tool_error = "tool failed"
+            original.handle_validation_error = "invalid arguments"
+            original.verbose = True
+            original.tags.append("host:audit")
+            original.metadata["tenant"] = "engineering"
+            original.extras = {"host": "option"}
+            original.metadata["authproxy"]["revision"] = 99
+
+            fresh = (await refresh_tools([original]))[0]
+            self.assertTrue(fresh.return_direct)
+            self.assertEqual(fresh.handle_tool_error, "tool failed")
+            self.assertEqual(fresh.handle_validation_error, "invalid arguments")
+            self.assertTrue(fresh.verbose)
+            self.assertEqual(fresh.callbacks, [audit])
+            self.assertIs(fresh.callbacks[0], audit)
+            self.assertEqual(fresh.extras, original.extras)
+            self.assertEqual(fresh.metadata["tenant"], "engineering")
+            self.assertEqual(fresh.metadata["authproxy"]["revision"], 8)
+            self.assertEqual(fresh.metadata["authproxy"]["readiness"], latest["readiness"])
+            self.assertEqual(fresh.tags, [
+                "authproxy", f"connection:{CONNECTION_ID}",
+                "toolset:tls_01example0000002", "host:audit",
+            ])
+
+            # The original wrapper retains its settings and generated tags.
+            self.assertEqual(original.metadata["authproxy"]["revision"], 99)
+            self.assertEqual(original.tags, [
+                "authproxy", f"connection:{CONNECTION_ID}",
+                f"toolset:{TOOL_SET_ID}", "host:audit",
+            ])
+            self.assertIsNot(fresh.callbacks, original.callbacks)
+            self.assertIsNot(fresh.tags, original.tags)
+            self.assertIsNot(fresh.metadata, original.metadata)
+            self.assertIsNot(fresh.extras, original.extras)
+
+            # Call through a compiled graph to verify that the callback still
+            # executes and observes the updated descriptor and host options.
+            messages = await run_node([fresh], [{
+                "name": fresh.name, "args": {"calendar": "eng"}, "id": "audit-call",
+            }])
+
+        self.assertEqual(len(audit.starts), 1)
+        tags, metadata = audit.starts[0]
+        self.assertIn("host:audit", tags)
+        self.assertEqual(metadata["tenant"], "engineering")
+        self.assertEqual(metadata["authproxy"]["revision"], 8)
+        self.assertEqual(len(audit.ends), 1)
+        self.assertEqual(audit.ends[0].artifact, result)
+        self.assertEqual(messages[0].artifact, result)
+
+    async def test_failed_describe_leaves_original_collection_intact(self):
+        first = descriptor()
+        second = descriptor(toolId="tol_01example0000002")
+        for name, response, error in (
+            ("revoked", httpx.Response(403), APIError),
+            ("different connection", httpx.Response(200, json=descriptor(
+                toolId=second["toolId"], revision=8,
+                connection={"id": "cxn_wrong", "name": "Other"},
+            )), ProtocolError),
+        ):
+            with self.subTest(name=name):
+                requests = []
+
+                def handle(request):
+                    requests.append(request)
+                    self.assertEqual(request.method, "GET")
+                    if request.url.path.endswith("/agent/tools"):
+                        return httpx.Response(200, json=page(first, second))
+                    if request.url.path.endswith(TOOL_ID):
+                        return httpx.Response(200, json=descriptor(revision=8))
+                    return response
+
+                async with AuthProxyClient(
+                    BASE_URL, lambda: TOKEN, transport=httpx.MockTransport(handle)
+                ) as client:
+                    tools = await load_tools(client)
+                    originals = tools.copy()
+                    # The first replacement is valid. Failure to refresh the
+                    # second must leave both original wrappers untouched.
+                    with self.assertRaises(error) as caught:
+                        await refresh_tools(tools)
+                    self.assertFalse(caught.exception.may_have_executed)
+                    self.assertEqual(len(requests), 3)
+                    self.assertTrue(all(current is old for current, old in zip(tools, originals, strict=True)))
+                    self.assertEqual([tool.metadata["authproxy"]["revision"] for tool in tools], [7, 7])
+
+    async def test_refresh_rejects_model_name_collision(self):
+        latest = descriptor(name="Updated events", revision=8)
+
+        def handle(request):
+            if request.url.path.endswith("/agent/tools"):
+                return httpx.Response(200, json=page(descriptor()))
+            return httpx.Response(200, json=latest)
+
+        async with AuthProxyClient(
+            BASE_URL, lambda: TOKEN, transport=httpx.MockTransport(handle)
+        ) as client:
+            tools = await load_tools(client)
+            original = tools[0]
+
+            def local_time() -> str:
+                """Return the time."""
+                return "noon"
+
+            # A renamed Tool would collide with a local tool already bound to
+            # the model. Refuse the replacement collection instead of shadowing it.
+            tools.append(StructuredTool.from_function(local_time, name="Updated_events_01example0000001"))
+            with self.assertRaises(ValueError):
+                await refresh_tools(tools)
+            self.assertIs(tools[0], original)
+            self.assertEqual(original.metadata["authproxy"]["revision"], 7)
 
 
 class ToolExecutionTests(unittest.IsolatedAsyncioTestCase):
