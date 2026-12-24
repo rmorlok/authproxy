@@ -56,8 +56,11 @@ func Acquire(
 	limits Limits,
 	fetch FetchDocument,
 ) (*Acquired, error) {
-	if limits.MaxDocumentBytes <= 0 || limits.MaxDocumentBytes == math.MaxInt64 ||
-		limits.MaxTotalBytes <= 0 || limits.MaxReferences < 0 || limits.Timeout <= 0 {
+	if limits.MaxDocumentBytes <= 0 ||
+		limits.MaxDocumentBytes == math.MaxInt64 ||
+		limits.MaxTotalBytes <= 0 ||
+		limits.MaxReferences < 0 ||
+		limits.Timeout <= 0 {
 		return nil, fmt.Errorf("invalid OpenAPI acquisition limits")
 	}
 
@@ -74,13 +77,18 @@ func Acquire(
 	// retains aliases to the authored resource.
 	document = document.Clone()
 	references = references.Clone()
-	result := &Acquired{References: make(map[string][]byte)}
+	result := &Acquired{
+		References: make(map[string][]byte),
+	}
+
 	if document.Inline != nil {
 		result.Document = *document.Inline
 	} else {
 		result.DocumentURI = *document.URL
 	}
+
 	result.BaseURI = result.DocumentURI
+
 	if references != nil {
 		if references.BaseURI != nil {
 			result.BaseURI = *references.BaseURI
@@ -95,19 +103,35 @@ func Acquire(
 			URL:                result.DocumentURI,
 			FetchConnectionRef: document.FetchConnectionRef,
 		}
-		result.Document, err = readDocument(ctx, fetch, entry, min(limits.MaxDocumentBytes, remaining), "document")
+
+		result.Document, err = readDocument(
+			ctx,
+			fetch,
+			entry,
+			min(limits.MaxDocumentBytes, remaining),
+			"document", // location
+		)
 		if err != nil {
 			return nil, err
 		}
+
 		remaining -= int64(len(result.Document))
 	}
+
 	if references != nil {
 		for index, entry := range references.Fetch {
 			location := fmt.Sprintf("references.fetch[%d]", index)
-			content, err := readDocument(ctx, fetch, entry, min(limits.MaxDocumentBytes, remaining), location)
+			content, err := readDocument(
+				ctx,
+				fetch,
+				entry,
+				min(limits.MaxDocumentBytes, remaining),
+				location,
+			)
 			if err != nil {
 				return nil, err
 			}
+
 			result.References[entry.URL] = content
 			remaining -= int64(len(content))
 		}
@@ -148,19 +172,24 @@ func validateInputs(
 			len(references.Fetch) > limits.MaxReferences-len(references.Bundle) {
 			return 0, fmt.Errorf("OpenAPI references exceed acquisition document limit")
 		}
+
 		for uri, content := range references.Bundle {
 			if err := ctx.Err(); err != nil {
 				return 0, err
 			}
+
 			size := int64(len(content))
 			if size > min(remaining, limits.MaxDocumentBytes) {
 				return 0, fmt.Errorf("OpenAPI reference bundle exceeds acquisition byte limit")
 			}
+
 			if isRootURI(uri, document, references) {
 				return 0, fmt.Errorf("OpenAPI reference bundle repeats the root document URI")
 			}
+
 			remaining -= size
 		}
+
 		for index, entry := range references.Fetch {
 			if isRootURI(entry.URL, document, references) {
 				return 0, fmt.Errorf("OpenAPI references.fetch[%d] repeats the root document URI", index)
@@ -185,7 +214,11 @@ func validateInputs(
 
 // isRootURI detects exact authored root identity collisions. Effective
 // OpenAPI and JSON Schema identifiers are resolved during document import.
-func isRootURI(uri string, document *toolsets.OpenAPIDocument, references *toolsets.OpenAPIReferenceConfig) bool {
+func isRootURI(
+	uri string,
+	document *toolsets.OpenAPIDocument,
+	references *toolsets.OpenAPIReferenceConfig,
+) bool {
 	return (document.URL != nil && *document.URL == uri) ||
 		(references.BaseURI != nil && *references.BaseURI == uri)
 }
@@ -217,6 +250,7 @@ func readDocument(
 	if err != nil || response == nil {
 		return nil, fmt.Errorf("OpenAPI %s fetch failed", location)
 	}
+
 	if response.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("OpenAPI %s fetch returned HTTP %d", location, response.StatusCode)
 	}
@@ -235,6 +269,7 @@ func readDocument(
 	if err != nil {
 		return nil, fmt.Errorf("OpenAPI %s response could not be read", location)
 	}
+
 	if int64(len(content)) > limit {
 		return nil, fmt.Errorf("OpenAPI %s exceeds acquisition byte limit", location)
 	}
