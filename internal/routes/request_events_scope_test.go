@@ -88,8 +88,9 @@ func TestMetricsQueryWithoutPermittedNamespace(t *testing.T) {
 	}
 
 	// query sends a request-event and a resource query using the session that
-	// login opened. An empty ns leaves the namespace filter out.
-	query := func(session *httptest.ResponseRecorder, ns, metric string) *httptest.ResponseRecorder {
+	// login opened. An empty ns leaves the namespace filter out, and each edit
+	// adjusts the otherwise valid body before it is sent.
+	query := func(session *httptest.ResponseRecorder, ns string, edits ...func(body map[string]any)) *httptest.ResponseRecorder {
 		t.Helper()
 		body := map[string]any{
 			"range": map[string]any{
@@ -98,12 +99,15 @@ func TestMetricsQueryWithoutPermittedNamespace(t *testing.T) {
 				"step":  "15m",
 			},
 			"queries": []map[string]any{
-				{"refId": "requests", "metric": metric, "aggregation": "count"},
+				{"refId": "requests", "metric": "request_events", "aggregation": "count"},
 				{"refId": "actors", "metric": "resources.actors", "aggregation": "count"},
 			},
 		}
 		if ns != "" {
 			body["namespace"] = ns
+		}
+		for _, edit := range edits {
+			edit(body)
 		}
 		data, err := json.Marshal(body)
 		require.NoError(t, err)
@@ -129,11 +133,11 @@ func TestMetricsQueryWithoutPermittedNamespace(t *testing.T) {
 	}
 
 	// A caller allowed to read the namespace sees both series, so the data is there.
-	require.Len(t, series(query(login("reader", "root.private"), "", "request_events")), 2)
+	require.Len(t, series(query(login("reader", "root.private"), "")), 2)
 
 	// Asking for a namespace outside the caller's scope yields the no-match sentinel.
 	session := login("moved", "root.old.**")
-	require.Empty(t, series(query(session, "root.private", "request_events")))
+	require.Empty(t, series(query(session, "root.private")))
 
 	// Move the actor's grant elsewhere. The open session is still restricted to
 	// root.old, so nothing is permitted, with or without a requested namespace.
@@ -143,9 +147,30 @@ func TestMetricsQueryWithoutPermittedNamespace(t *testing.T) {
 		Permissions: grant("root.new.**"),
 	})
 	require.NoError(t, err)
-	require.Empty(t, series(query(session, "", "request_events")))
-	require.Empty(t, series(query(session, "root.private", "request_events")))
+	require.Empty(t, series(query(session, "")))
+	require.Empty(t, series(query(session, "root.private")))
 
-	// A malformed query is still reported instead of being hidden by the empty scope.
-	require.Equal(t, http.StatusBadRequest, query(session, "", "nope").Code)
+	// Malformed queries get the same 400 whether or not a namespace is permitted,
+	// both for an empty scope and for the no-match sentinel. Each query kind has
+	// its own validation, so an empty refId is checked for both.
+	setQuery := func(index int, field, value string) func(map[string]any) {
+		return func(body map[string]any) {
+			body["queries"].([]map[string]any)[index][field] = value
+		}
+	}
+	reader := login("reader", "root.private")
+	for name, edit := range map[string]func(map[string]any){
+		"unknown metric":            setQuery(0, "metric", "nope"),
+		"empty request event refId": setQuery(0, "refId", ""),
+		"empty resource refId":      setQuery(1, "refId", ""),
+		"sub-millisecond step": func(body map[string]any) {
+			body["range"].(map[string]any)["step"] = "1.5ms"
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			require.Equal(t, http.StatusBadRequest, query(reader, "", edit).Code)
+			require.Equal(t, http.StatusBadRequest, query(session, "", edit).Code)
+			require.Equal(t, http.StatusBadRequest, query(reader, "root.other", edit).Code)
+		})
+	}
 }

@@ -149,6 +149,29 @@ func (q *ListRequestEventsQuery) ApplyToBuilder(
 	return b, nil
 }
 
+// validateMetricsQueriesWithoutScope applies the storage providers' validation to
+// queries that will not be sent to them because no namespace is permitted. The
+// matchers are dropped from each copy first, since the no-match sentinel is not a
+// valid matcher and must not be reported as the caller's mistake.
+func validateMetricsQueriesWithoutScope(
+	requestEventQueries []app_metrics.RequestEventMetricsQuery,
+	resourceQueries []app_metrics.ResourceMetricsQuery,
+) error {
+	for _, query := range requestEventQueries {
+		query.NamespaceMatchers = nil
+		if err := query.Validate(); err != nil {
+			return err
+		}
+	}
+	for _, query := range resourceQueries {
+		query.NamespaceMatchers = nil
+		if err := query.Validate(); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func metricsQueryToRequestEventQuery(
 	req sapi.MetricsQueryRequestJson,
 	ref sapi.MetricsQueryRefJson,
@@ -762,8 +785,14 @@ func (r *RequestEventsRoutes) queryMetrics(gctx *gin.Context) {
 
 	// An empty matcher list would select every namespace in storage, and aggregates
 	// get no per-row permission check afterwards. A caller with no permitted
-	// namespace therefore gets no series, once the query itself is known to be valid.
+	// namespace therefore gets no series without calling storage, once the query
+	// passes the checks storage would have made.
 	if len(effectiveNamespaceMatchers) == 0 || effectiveNamespaceMatchers[0] == namespace.NoMatchSentinel {
+		if err := validateMetricsQueriesWithoutScope(requestEventQueries, resourceQueries); err != nil {
+			apgin.WriteError(gctx, nil, httperr.BadRequest("invalid metrics query", httperr.WithInternalErr(err)))
+			val.MarkErrorReturn()
+			return
+		}
 		val.MarkValidated()
 		apgin.APIJSON(gctx, http.StatusOK, metricsResponseFromAPIRequest(req, nil))
 		return
