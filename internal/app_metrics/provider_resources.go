@@ -1135,7 +1135,11 @@ func fetchRateLimitResourceSamples(
 	return samples, rows.Err()
 }
 
-func applyResourceSampleQuery(builder sq.SelectBuilder, provider config.DatabaseProvider, query ResourceSampleQuery) (sq.SelectBuilder, error) {
+func applyResourceSampleQuery(
+	builder sq.SelectBuilder,
+	provider config.DatabaseProvider,
+	query ResourceSampleQuery,
+) (sq.SelectBuilder, error) {
 	if query.Start != nil {
 		builder = builder.Where(sq.GtOrEq{"sampled_at_ms": query.Start.UnixMilli()})
 	}
@@ -1172,7 +1176,11 @@ func applyResourceSampleQuery(builder sq.SelectBuilder, provider config.Database
 	return builder, nil
 }
 
-func queryResourceSamples(ctx context.Context, db *sql.DB, builder sq.SelectBuilder) (*sql.Rows, error) {
+func queryResourceSamples(
+	ctx context.Context,
+	db *sql.DB,
+	builder sq.SelectBuilder,
+) (*sql.Rows, error) {
 	sqlQuery, args, err := builder.ToSql()
 	if err != nil {
 		return nil, fmt.Errorf("failed to build resource sample query: %w", err)
@@ -1184,7 +1192,9 @@ func queryResourceSamples(ctx context.Context, db *sql.DB, builder sq.SelectBuil
 	return rows, nil
 }
 
-func scanConnectionResourceSample(row interface{ Scan(dest ...any) error }) (*ConnectionResourceSample, error) {
+func scanConnectionResourceSample(
+	row interface{ Scan(dest ...any) error },
+) (*ConnectionResourceSample, error) {
 	var sampledAtMs, createdAtMs, updatedAtMs int64
 	var deletedAtMs sql.NullInt64
 	var resourceID, connectorID string
@@ -1404,7 +1414,10 @@ func resourceSampleTableName(table string, provider config.DatabaseProvider) str
 // sibling namespaces the caller may not read.
 //
 // Callers must not pass an empty list, which matches no rows.
-func namespaceMatcherExpr(matchers []string, provider config.DatabaseProvider) sq.Sqlizer {
+func namespaceMatcherExpr(
+	matchers []string,
+	provider config.DatabaseProvider,
+) sq.Sqlizer {
 	or := sq.Or{}
 	for _, matcher := range matchers {
 		base, recursive := strings.CutSuffix(matcher, namespace.WildcardSuffix)
@@ -1423,6 +1436,7 @@ func namespaceMatcherExpr(matchers []string, provider config.DatabaseProvider) s
 			or = append(or, sq.Expr("substr(namespace, 1, ?) = ?", len(prefix), prefix))
 		}
 	}
+
 	return or
 }
 
