@@ -186,8 +186,12 @@ func (r *ResourceEventsRoutes) list(gctx *gin.Context) {
 		// The query already applied the caller's grants. An event that fails
 		// the authoritative check means the two disagree, so it is withheld.
 		if err := val.ValidateNamespaceResourceId(event.Namespace, string(event.ResourceId)); err != nil {
-			r.logger.ErrorContext(ctx, "resource event query returned an event the caller may not see",
-				"sequence", event.Sequence, "error", err)
+			r.logger.ErrorContext(
+				ctx,
+				"resource event query returned an event the caller may not see",
+				"sequence", event.Sequence,
+				"error", err,
+			)
 			continue
 		}
 		items = append(items, resourceEventToJson(event))
@@ -245,16 +249,19 @@ func (r *ResourceEventsRoutes) startPosition(
 		if err != nil {
 			return position, httperr.BadRequest("from must be 'latest' or an RFC 3339 time", httperr.WithInternalErr(err))
 		}
+
 		first, found, err := r.db.FirstResourceEventSince(ctx, since)
 		if err != nil {
 			return position, httperr.InternalServerError(httperr.WithInternalErr(err))
 		}
+
 		// With no event that recent, start at the head. It was read first, so an
 		// event published since then is still ahead of it.
 		position.After = bounds.Head
 		if found {
 			position.After = min(first-1, bounds.Head)
 		}
+
 		return position, nil
 	}
 
@@ -263,6 +270,7 @@ func (r *ResourceEventsRoutes) startPosition(
 	if position.After == 0 {
 		position.After = bounds.Oldest - 1
 	}
+
 	return position, nil
 }
 
@@ -319,10 +327,12 @@ func resourceEventToJson(event database.ResourceEvent) schemaapi.ResourceEventJs
 		Resource: resource,
 		Changes:  changes,
 	}
+
 	if !event.ActorId.IsNil() {
 		actor := idObjectReference(actorschema.ActorKind, event.ActorId.String())
 		result.Actor = &actor
 	}
+
 	return result
 }
 
@@ -335,6 +345,7 @@ func NewResourceEventsRoutes(
 	if logger == nil {
 		logger = slog.Default()
 	}
+
 	return &ResourceEventsRoutes{
 		authService: authService,
 		db:          db,
