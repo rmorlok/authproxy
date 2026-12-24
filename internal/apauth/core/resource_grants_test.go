@@ -26,63 +26,152 @@ func TestGetResourceGrants(t *testing.T) {
 		expected     []ResourceGrant
 	}{
 		{
-			name:        "permissions for other resources or verbs grant nothing",
-			permissions: []aschema.Permission{{Namespace: "root.**", Resources: []string{"connections"}, Verbs: []string{"list"}}, {Namespace: "root.**", Resources: []string{"resource-events"}, Verbs: []string{"get"}}},
+			name: "permissions for other resources or verbs grant nothing",
+			permissions: []aschema.Permission{
+				{
+					Namespace: "root.**",
+					Resources: []string{"connections"},
+					Verbs:     []string{"list"}},
+				{
+					Namespace: "root.**",
+					Resources: []string{"resource-events"},
+					Verbs:     []string{"get"}, // should be list
+				},
+			},
 		},
 		{
 			name:        "wildcard resources and verbs apply",
 			permissions: aschema.AllPermissions(),
-			expected:    []ResourceGrant{{NamespaceMatcher: "root.**"}},
+			expected: []ResourceGrant{
+				{
+					NamespaceMatcher: "root.**",
+				},
+			},
 		},
 		{
-			name:        "ids are sorted and deduplicated",
-			permissions: []aschema.Permission{eventPermission("root.a", "cxn_2", "cxn_1", "cxn_2")},
-			expected:    []ResourceGrant{{NamespaceMatcher: "root.a", ResourceIds: []string{"cxn_1", "cxn_2"}}},
+			name: "ids are sorted and deduplicated",
+			permissions: []aschema.Permission{
+				eventPermission("root.a", "cxn_2", "cxn_1", "cxn_2"),
+			},
+			expected: []ResourceGrant{
+				{
+					NamespaceMatcher: "root.a",
+					ResourceIds:      []string{"cxn_1", "cxn_2"},
+				},
+			},
 		},
 		{
-			name:        "grants inside a broader one are dropped",
-			permissions: []aschema.Permission{eventPermission("root.a.b"), eventPermission("root.a.**"), eventPermission("root.a", "cxn_1"), eventPermission("root.a.**")},
-			expected:    []ResourceGrant{{NamespaceMatcher: "root.a.**"}},
+			name: "grants inside a broader one are dropped",
+			permissions: []aschema.Permission{
+				eventPermission("root.a.b"),
+				eventPermission("root.a.**"),
+				eventPermission("root.a", "cxn_1"),
+				eventPermission("root.a.**"),
+			},
+			expected: []ResourceGrant{
+				{
+					NamespaceMatcher: "root.a.**",
+				},
+			},
 		},
 		{
-			name:        "ids granted separately on one matcher are merged",
-			permissions: []aschema.Permission{eventPermission("root.a", "cxn_2"), eventPermission("root.a", "cxn_1"), eventPermission("root.a.**", "cxn_1")},
-			expected:    []ResourceGrant{{NamespaceMatcher: "root.a", ResourceIds: []string{"cxn_1", "cxn_2"}}, {NamespaceMatcher: "root.a.**", ResourceIds: []string{"cxn_1"}}},
+			name: "ids granted separately on one matcher are merged",
+			permissions: []aschema.Permission{
+				eventPermission("root.a", "cxn_2"),
+				eventPermission("root.a", "cxn_1"),
+				eventPermission("root.a.**", "cxn_1"),
+			},
+			expected: []ResourceGrant{
+				{
+					NamespaceMatcher: "root.a",
+					ResourceIds:      []string{"cxn_1", "cxn_2"},
+				},
+				{
+					NamespaceMatcher: "root.a.**",
+					ResourceIds:      []string{"cxn_1"},
+				},
+			},
 		},
 		{
-			name:        "an unlimited grant absorbs ids on the same matcher",
-			permissions: []aschema.Permission{eventPermission("root.a", "cxn_1"), eventPermission("root.a")},
-			expected:    []ResourceGrant{{NamespaceMatcher: "root.a"}},
+			name: "an unlimited grant absorbs ids on the same matcher",
+			permissions: []aschema.Permission{
+				eventPermission("root.a", "cxn_1"),
+				eventPermission("root.a"),
+			},
+			expected: []ResourceGrant{
+				{
+					NamespaceMatcher: "root.a",
+				},
+			},
 		},
 		{
-			name:        "a wider namespace limited to ids does not absorb an unlimited one",
-			permissions: []aschema.Permission{eventPermission("root.**", "cxn_1"), eventPermission("root.a")},
-			expected:    []ResourceGrant{{NamespaceMatcher: "root.**", ResourceIds: []string{"cxn_1"}}, {NamespaceMatcher: "root.a"}},
+			name: "a wider namespace limited to ids does not absorb an unlimited one",
+			permissions: []aschema.Permission{
+				eventPermission("root.**", "cxn_1"),
+				eventPermission("root.a"),
+			},
+			expected: []ResourceGrant{
+				{
+					NamespaceMatcher: "root.**",
+					ResourceIds:      []string{"cxn_1"},
+				},
+				{
+					NamespaceMatcher: "root.a",
+				},
+			},
 		},
 		{
-			name:         "a restriction narrows the namespace and the ids",
-			permissions:  []aschema.Permission{eventPermission("root.a.**", "cxn_1", "cxn_2")},
-			restrictions: []aschema.Permission{eventPermission("root.a.b", "cxn_2", "cxn_3")},
-			expected:     []ResourceGrant{{NamespaceMatcher: "root.a.b", ResourceIds: []string{"cxn_2"}}},
+			name: "a restriction narrows the namespace and the ids",
+			permissions: []aschema.Permission{
+				eventPermission("root.a.**", "cxn_1", "cxn_2"),
+			},
+			restrictions: []aschema.Permission{
+				eventPermission("root.a.b", "cxn_2", "cxn_3"),
+			},
+			expected: []ResourceGrant{
+				{
+					NamespaceMatcher: "root.a.b",
+					ResourceIds:      []string{"cxn_2"},
+				},
+			},
 		},
 		{
-			name:         "disjoint ids grant nothing rather than every id",
-			permissions:  []aschema.Permission{eventPermission("root.a", "cxn_1")},
-			restrictions: []aschema.Permission{eventPermission("root.a", "cxn_2")},
+			name: "disjoint ids grant nothing rather than every id",
+			permissions: []aschema.Permission{
+				eventPermission("root.a", "cxn_1"),
+			},
+			restrictions: []aschema.Permission{
+				eventPermission("root.a", "cxn_2"),
+			},
 		},
 		{
-			name:         "a restriction for another resource grants nothing",
-			permissions:  aschema.AllPermissions(),
-			restrictions: []aschema.Permission{{Namespace: "root.**", Resources: []string{"connections"}, Verbs: []string{"list"}}},
+			name:        "a restriction for another resource grants nothing",
+			permissions: aschema.AllPermissions(),
+			restrictions: []aschema.Permission{
+				{
+					Namespace: "root.**",
+					Resources: []string{"connections"},
+					Verbs:     []string{"list"},
+				},
+			},
 		},
 		{
-			name:        "templated namespaces render, and unrenderable ones grant nothing",
-			permissions: []aschema.Permission{eventPermission("root.{{labels.team}}"), eventPermission("root.{{labels.missing}}.**")},
-			expected:    []ResourceGrant{{NamespaceMatcher: "root.a"}},
+			name: "templated namespaces render, and unrenderable ones grant nothing",
+			permissions: []aschema.Permission{
+				eventPermission("root.{{labels.team}}"),
+				eventPermission("root.{{labels.missing}}.**"),
+			},
+			expected: []ResourceGrant{
+				{
+					NamespaceMatcher: "root.a",
+				},
+			},
 		},
 		{
-			name:        "an invalid empty id does not widen the grant",
-			permissions: []aschema.Permission{eventPermission("root.a", "")},
+			name: "an invalid empty id does not widen the grant",
+			permissions: []aschema.Permission{
+				eventPermission("root.a", ""),
+			},
 		},
 	}
 	for _, tt := range tests {
