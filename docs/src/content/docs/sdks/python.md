@@ -200,8 +200,8 @@ match returns an empty list. An invalid selector raises an error.
 
 Each wrapper captures the Tool ID and revision, while the model supplies the
 arguments. Authorization and argument validation take place on the server at
-invocation. If AuthProxy reports a revision conflict, reload the Tools and bind
-the updated list to the model and its ToolNode before invoking again.
+invocation. If AuthProxy reports a revision conflict, refresh the affected
+wrapper before invoking again.
 
 An invocation through a model tool call returns a `ToolMessage`. Its content
 contains model-facing text, supported image blocks, and structured JSON when
@@ -216,6 +216,36 @@ returns its model-facing content and raises `ToolException` for a formed Tool
 error. Use a full model tool call or the REST client's `invoke()` method to
 access the complete result. Keep the async client open while its wrappers are
 in use.
+
+### Refresh native Tools
+
+When a Tool changes after loading, an invocation pinned to its old revision
+can return `TOOL_REVISION_CHANGED`. Use `refresh_tools()` to retrieve its
+current descriptor and create an updated wrapper with the new schema and
+revision.
+
+```python
+from authproxy_tools.langchain import refresh_tools
+
+tools = await refresh_tools(tools, tool_ids=["tol_01example0000001"])
+model_with_tools = model.bind_tools(tools)
+tool_node = ToolNode(tools)
+```
+
+Perform refreshes between graph executions. Build and compile the graph again
+with the new model binding and ToolNode so the model sees the same schema
+that the execution node uses. Refreshing Tools does not replay an invocation.
+
+Omit `tool_ids` to refresh all AuthProxy wrappers in the list. An empty
+collection of IDs refreshes none. Each selected wrapper uses its original
+client's current credentials to request the full descriptor, checks that the
+Tool still refers to the same connection, and retains its image rendering
+settings. Unselected wrappers and ordinary LangChain tools in the list are
+reused. The function returns a new list and raises an error if any requested
+refresh fails, leaving the original list and wrappers intact.
+
+Call `load_tools()` again instead to reapply a label selector or discover
+newly available Tools.
 
 ### Configure model-facing images
 
