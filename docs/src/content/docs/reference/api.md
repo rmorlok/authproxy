@@ -224,6 +224,11 @@ To read the stream reliably:
    with it.
 4. Repeat until `metadata.caughtUp` is `true`, then poll again later.
 
+`from=<time>` starts at the lowest retained sequence published at or after that
+time, or at the current head if no event qualifies. The time sets the starting
+position once. Events then follow sequence order, so later events can have
+earlier publication times. A future time does not delay delivery until then.
+
 If you stop between processing and saving, you receive those events again, so
 use `metadata.sequence` to remove duplicates.
 

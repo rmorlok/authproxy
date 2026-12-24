@@ -229,7 +229,7 @@ items:
 |---|---|
 | `continue` | Resume from a previous response. All other parameters except `limit` and `wait` are taken from it and must not be repeated. |
 | `after` | Start after this sequence. `0` means the oldest retained event. |
-| `from` | Start at `latest` (only events published after this request) or at a timestamp (`publishedAt >= from`). |
+| `from` | Start at `latest` (only events published after this request) or at a timestamp: the lowest retained sequence published at or after it, or the current head if no event qualifies. |
 | `kind` | Resource kinds to include, repeatable: `Connection`, `Connector`, `ToolSet` and so on, as in `resource.kind`, ignoring case. |
 | `changes` | Include only events with at least one of these aspects, repeatable. |
 | `namespace` | A namespace matcher, intersected with the caller's allowed namespaces, as on other lists. |
@@ -240,6 +240,15 @@ items:
 
 `after` and `from` are mutually exclusive, and a request without either
 starts at the oldest retained event.
+
+A `from` timestamp sets the starting position once; it is not a filter. Events
+then follow sequence order, so later events can have earlier publication times,
+because two relays overlapping during a handover can number and timestamp their
+batches in opposite orders. A future timestamp does not delay delivery until
+that time.
+
+A parameter that is present but empty, such as `namespace=`, is an error rather
+than the same as leaving it out.
 
 Every filter becomes a `WHERE` clause on `resource_events`. `kind` and
 `changes` are the main tools for a host that only cares about, say,

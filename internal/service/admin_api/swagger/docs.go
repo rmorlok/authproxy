@@ -5641,7 +5641,7 @@ const docTemplateadmin_api = `{
                     },
                     {
                         "type": "string",
-                        "description": "Start at 'latest', for only events published from now on, or at an RFC 3339 publish time. Cannot be combined with after",
+                        "description": "Start at 'latest', for only events published from now on, or at an RFC 3339 time: the lowest retained sequence published at or after it, or the current head if there is none. The time only sets the starting position. Events then follow sequence order, so later ones can have earlier publication times, and a future time does not delay delivery. Cannot be combined with after",
                         "name": "from",
                         "in": "query"
                     },

@@ -60,16 +60,20 @@ var resourceEventAspects = []struct {
 // resourceEventFilters are the caller's filters in their public form. They can
 // only narrow what the caller's permissions allow.
 type resourceEventFilters struct {
-	Kinds       []string `json:"kinds,omitempty"`
-	Changes     []string `json:"changes,omitempty"`
-	Namespace   string   `json:"namespace,omitempty"`
+	Kinds   []string `json:"kinds,omitempty"`
+	Changes []string `json:"changes,omitempty"`
+
+	// Namespace is nil when omitted. A supplied empty value is invalid rather
+	// than the same as omitted, which would select every permitted namespace.
+	Namespace *string `json:"namespace,omitempty"`
+
 	ResourceIds []string `json:"resourceIds,omitempty"`
 	ActorIds    []string `json:"actorIds,omitempty"`
 }
 
 // isEmpty reports whether no filter is set.
 func (f resourceEventFilters) isEmpty() bool {
-	return len(f.Kinds) == 0 && len(f.Changes) == 0 && f.Namespace == "" &&
+	return len(f.Kinds) == 0 && len(f.Changes) == 0 && f.Namespace == nil &&
 		len(f.ResourceIds) == 0 && len(f.ActorIds) == 0
 }
 
@@ -109,8 +113,8 @@ func (f resourceEventFilters) query() (database.ResourceEventQuery, error) {
 		}
 	}
 
-	if f.Namespace != "" {
-		if err := namespaceschema.ValidateMatcher(f.Namespace); err != nil {
+	if f.Namespace != nil {
+		if err := namespaceschema.ValidateMatcher(*f.Namespace); err != nil {
 			return q, fmt.Errorf("invalid namespace: %w", err)
 		}
 	}
@@ -136,7 +140,8 @@ func (f resourceEventFilters) query() (database.ResourceEventQuery, error) {
 	}
 	for _, value := range f.ActorIds {
 		id, err := apid.Parse(value)
-		if err != nil || id.ValidatePrefix(apid.PrefixActor) != nil {
+		// An empty id parses and passes the prefix check, but matches nothing.
+		if err != nil || id.IsNil() || id.ValidatePrefix(apid.PrefixActor) != nil {
 			return q, fmt.Errorf("invalid actorId %q", value)
 		}
 		q.ActorIds = append(q.ActorIds, id)

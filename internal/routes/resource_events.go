@@ -45,7 +45,7 @@ type ListResourceEventsRequestQueryParams struct {
 	From        *string  `form:"from"`
 	Kinds       []string `form:"kind"`
 	Changes     []string `form:"changes"`
-	Namespace   string   `form:"namespace"`
+	Namespace   *string  `form:"namespace"`
 	ResourceIds []string `form:"resourceId"`
 	ActorIds    []string `form:"actorId"`
 	Limit       *int     `form:"limit"`
@@ -76,7 +76,7 @@ type ResourceEventsRoutes struct {
 // @Produce		json
 // @Param			continue	query		string		false	"metadata.continue from an earlier response. Carries its position and filters, so only limit can be combined with it"
 // @Param			after		query		string		false	"Start after this sequence. 0, the default, starts at the oldest retained event"
-// @Param			from		query		string		false	"Start at 'latest', for only events published from now on, or at an RFC 3339 publish time. Cannot be combined with after"
+// @Param			from		query		string		false	"Start at 'latest', for only events published from now on, or at an RFC 3339 time: the lowest retained sequence published at or after it, or the current head if there is none. The time only sets the starting position. Events then follow sequence order, so later ones can have earlier publication times, and a future time does not delay delivery. Cannot be combined with after"
 // @Param			kind		query		[]string	false	"Resource kinds to include, such as Connection"	collectionFormat(multi)
 // @Param			changes		query		[]string	false	"Include events with at least one of these changes: created, state, labels, spec, deleted, annotations, membership"	collectionFormat(multi)
 // @Param			namespace	query		string		false	"Namespace matcher"
@@ -144,14 +144,10 @@ func (r *ResourceEventsRoutes) list(gctx *gin.Context) {
 	through := min(position.After+r.window, bounds.Head)
 	var events []database.ResourceEvent
 	if position.After < through {
-		var namespaceFilter *string
-		if position.Filters.Namespace != "" {
-			namespaceFilter = &position.Filters.Namespace
-		}
 		query.After = position.After
 		query.Through = through
 		query.Limit = limit
-		query.Grants = val.GetEffectiveResourceGrants(namespaceFilter)
+		query.Grants = val.GetEffectiveResourceGrants(position.Filters.Namespace)
 
 		if events, err = r.db.ListResourceEvents(ctx, query); err != nil {
 			fail(httperr.InternalServerError(httperr.WithInternalErr(err)))
