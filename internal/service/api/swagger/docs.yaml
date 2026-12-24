@@ -4323,6 +4323,10 @@ paths:
           description: Not Found
           schema:
             $ref: '#/definitions/routes.ErrorResponse'
+        "409":
+          description: Connection is unavailable
+          schema:
+            $ref: '#/definitions/routes.ErrorResponse'
         "500":
           description: Internal Server Error
           schema:
@@ -4409,6 +4413,15 @@ paths:
             $ref: '#/definitions/routes.ErrorResponse'
         "404":
           description: Not Found
+          headers:
+            X-AuthProxy-Send-Evidence:
+              description: notSent | mayHaveSent | sent; cumulative target-send evidence,
+                fixed before the response body
+              type: string
+          schema:
+            $ref: '#/definitions/routes.ErrorResponse'
+        "409":
+          description: Connection is unavailable
           headers:
             X-AuthProxy-Send-Evidence:
               description: notSent | mayHaveSent | sent; cumulative target-send evidence,
@@ -4531,6 +4544,15 @@ paths:
               type: string
           schema:
             $ref: '#/definitions/routes.ErrorResponse'
+        "409":
+          description: Connection is unavailable
+          headers:
+            X-AuthProxy-Send-Evidence:
+              description: notSent | mayHaveSent | sent; cumulative target-send evidence,
+                fixed before the response body
+              type: string
+          schema:
+            $ref: '#/definitions/routes.ErrorResponse'
         "429":
           description: Local rate limit or upstream response
           headers:
@@ -4639,6 +4661,15 @@ paths:
             $ref: '#/definitions/routes.ErrorResponse'
         "404":
           description: Not Found
+          headers:
+            X-AuthProxy-Send-Evidence:
+              description: notSent | mayHaveSent | sent; cumulative target-send evidence,
+                fixed before the response body
+              type: string
+          schema:
+            $ref: '#/definitions/routes.ErrorResponse'
+        "409":
+          description: Connection is unavailable
           headers:
             X-AuthProxy-Send-Evidence:
               description: notSent | mayHaveSent | sent; cumulative target-send evidence,
@@ -4761,6 +4792,15 @@ paths:
               type: string
           schema:
             $ref: '#/definitions/routes.ErrorResponse'
+        "409":
+          description: Connection is unavailable
+          headers:
+            X-AuthProxy-Send-Evidence:
+              description: notSent | mayHaveSent | sent; cumulative target-send evidence,
+                fixed before the response body
+              type: string
+          schema:
+            $ref: '#/definitions/routes.ErrorResponse'
         "429":
           description: Local rate limit or upstream response
           headers:
@@ -4869,6 +4909,15 @@ paths:
             $ref: '#/definitions/routes.ErrorResponse'
         "404":
           description: Not Found
+          headers:
+            X-AuthProxy-Send-Evidence:
+              description: notSent | mayHaveSent | sent; cumulative target-send evidence,
+                fixed before the response body
+              type: string
+          schema:
+            $ref: '#/definitions/routes.ErrorResponse'
+        "409":
+          description: Connection is unavailable
           headers:
             X-AuthProxy-Send-Evidence:
               description: notSent | mayHaveSent | sent; cumulative target-send evidence,
@@ -4991,6 +5040,15 @@ paths:
               type: string
           schema:
             $ref: '#/definitions/routes.ErrorResponse'
+        "409":
+          description: Connection is unavailable
+          headers:
+            X-AuthProxy-Send-Evidence:
+              description: notSent | mayHaveSent | sent; cumulative target-send evidence,
+                fixed before the response body
+              type: string
+          schema:
+            $ref: '#/definitions/routes.ErrorResponse'
         "429":
           description: Local rate limit or upstream response
           headers:
@@ -5099,6 +5157,15 @@ paths:
             $ref: '#/definitions/routes.ErrorResponse'
         "404":
           description: Not Found
+          headers:
+            X-AuthProxy-Send-Evidence:
+              description: notSent | mayHaveSent | sent; cumulative target-send evidence,
+                fixed before the response body
+              type: string
+          schema:
+            $ref: '#/definitions/routes.ErrorResponse'
+        "409":
+          description: Connection is unavailable
           headers:
             X-AuthProxy-Send-Evidence:
               description: notSent | mayHaveSent | sent; cumulative target-send evidence,

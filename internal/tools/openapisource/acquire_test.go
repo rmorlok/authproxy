@@ -23,6 +23,13 @@ func acquisitionLimits() Limits {
 	return Limits{MaxDocumentBytes: 1024, MaxTotalBytes: 4096, MaxReferences: 5, Timeout: time.Minute}
 }
 
+// prepareTestFetcher supplies a fixed transport to tests concerned with reads.
+func prepareTestFetcher(fetch FetchDocument) PrepareFetches {
+	return func(context.Context, []toolsets.OpenAPIReferenceFetch) (FetchDocument, error) {
+		return fetch, nil
+	}
+}
+
 // observedBody records read and close operations on a fetcher's response body.
 type observedBody struct {
 	io.Reader
@@ -113,7 +120,7 @@ func TestAcquireFetchesOnlyDeclaredDocuments(t *testing.T) {
 	// own reference value, including the unauthenticated external document.
 	var responses []*observedBody
 	limits := acquisitionLimits()
-	result, err := Acquire(t.Context(), document, references, limits, func(ctx context.Context, request toolsets.OpenAPIReferenceFetch) (*http.Response, error) {
+	fetch := func(ctx context.Context, request toolsets.OpenAPIReferenceFetch) (*http.Response, error) {
 		require.Less(t, len(responses), len(requests), "only authored addresses may be fetched")
 		expected := requests[len(responses)]
 		require.Equal(t, expected.url, request.URL)
@@ -129,11 +136,30 @@ func TestAcquireFetchesOnlyDeclaredDocuments(t *testing.T) {
 		body := &observedBody{Reader: strings.NewReader(expected.content)}
 		responses = append(responses, body)
 		return &http.Response{StatusCode: http.StatusOK, Body: body}, nil
-	})
+	}
+	preparations := 0
+	prepare := func(ctx context.Context, entries []toolsets.OpenAPIReferenceFetch) (FetchDocument, error) {
+		// The whole input plan is available under the acquisition deadline
+		// before the transport sends a single request.
+		preparations++
+		require.Empty(t, responses)
+		_, hasDeadline := ctx.Deadline()
+		require.True(t, hasDeadline)
+		require.Equal(t, []toolsets.OpenAPIReferenceFetch{
+			{URL: rootURL, FetchConnectionRef: &root},
+			{URL: externalURL},
+			{URL: privateURL, FetchConnectionRef: &private},
+		}, entries)
+		require.NotSame(t, &root, entries[0].FetchConnectionRef)
+		require.NotSame(t, &private, entries[2].FetchConnectionRef)
+		return fetch, nil
+	}
+	result, err := Acquire(t.Context(), document, references, limits, prepare)
 
 	// Raw YAML and JSON are retained for later normalization, with no extra
 	// retrieval or changes to the original source configuration.
 	require.NoError(t, err)
+	require.Equal(t, 1, preparations)
 	require.Len(t, responses, len(requests))
 	require.Equal(t, rootURL, result.DocumentURI)
 	require.Equal(t, rootURL, result.BaseURI)
@@ -211,8 +237,8 @@ func TestAcquireRejectsInvalidPlansBeforeFetching(t *testing.T) {
 
 			// Locally detectable errors never invoke the transport or disclose
 			// private URI or document content in the returned error.
-			result, err := Acquire(t.Context(), document, references, limits, func(context.Context, toolsets.OpenAPIReferenceFetch) (*http.Response, error) {
-				t.Fatal("invalid acquisition requested a fetch")
+			result, err := Acquire(t.Context(), document, references, limits, func(context.Context, []toolsets.OpenAPIReferenceFetch) (FetchDocument, error) {
+				t.Fatal("invalid acquisition requested preparation")
 				return nil, nil
 			})
 			require.Nil(t, result)
@@ -227,6 +253,37 @@ func TestAcquireRejectsInvalidPlansBeforeFetching(t *testing.T) {
 	result, err := Acquire(t.Context(), &toolsets.OpenAPIDocument{URL: util.ToPtr(rootURL)}, nil, acquisitionLimits(), nil)
 	require.Error(t, err)
 	require.Nil(t, result)
+}
+
+// TestAcquirePreparationError checks that no source request is sent if the
+// caller refuses to prepare any entry in the validated acquisition plan.
+func TestAcquirePreparationError(t *testing.T) {
+	rootURL := "https://provider.example/openapi.json"
+	referenceURL := "https://provider.example/private.json"
+	document := &toolsets.OpenAPIDocument{URL: &rootURL}
+	references := &toolsets.OpenAPIReferenceConfig{
+		Fetch: []toolsets.OpenAPIReferenceFetch{{URL: referenceURL}},
+	}
+	denied := errors.New("acquisition denied")
+
+	// Preparation can reject a later entry even after accepting the root. A
+	// transport returned alongside an error is never used for either request.
+	result, err := Acquire(t.Context(), document, references, acquisitionLimits(), func(_ context.Context, entries []toolsets.OpenAPIReferenceFetch) (FetchDocument, error) {
+		require.Equal(t, []toolsets.OpenAPIReferenceFetch{{URL: rootURL}, {URL: referenceURL}}, entries)
+		return func(context.Context, toolsets.OpenAPIReferenceFetch) (*http.Response, error) {
+			t.Fatal("failed preparation dispatched a source request")
+			return nil, nil
+		}, denied
+	})
+	require.Nil(t, result)
+	require.Same(t, denied, err)
+
+	// A missing transport is also rejected before dispatch.
+	result, err = Acquire(t.Context(), document, references, acquisitionLimits(), func(context.Context, []toolsets.OpenAPIReferenceFetch) (FetchDocument, error) {
+		return nil, nil
+	})
+	require.Nil(t, result)
+	require.ErrorContains(t, err, "requires a document fetcher")
 }
 
 // TestAcquireClosesFailedResponseBodies exercises failure ownership for
@@ -255,9 +312,9 @@ func TestAcquireClosesFailedResponseBodies(t *testing.T) {
 
 			// Reject any unsuccessful or unusable response, keeping response
 			// details out of diagnostics and closing the body exactly once.
-			result, err := Acquire(t.Context(), document, nil, limits, func(context.Context, toolsets.OpenAPIReferenceFetch) (*http.Response, error) {
+			result, err := Acquire(t.Context(), document, nil, limits, prepareTestFetcher(func(context.Context, toolsets.OpenAPIReferenceFetch) (*http.Response, error) {
 				return &http.Response{StatusCode: test.status, Body: body, ContentLength: -1}, test.fetchError
-			})
+			}))
 			require.Nil(t, result)
 			require.Error(t, err)
 			require.NotContains(t, err.Error(), "private-")
@@ -287,13 +344,13 @@ func TestAcquireSharesTotalBudgetAcrossDocuments(t *testing.T) {
 
 	// Ten bytes are used before the second fetch. Its two-byte response
 	// exceeds the one byte left and aborts the whole acquisition.
-	result, err := Acquire(t.Context(), document, references, limits, func(_ context.Context, request toolsets.OpenAPIReferenceFetch) (*http.Response, error) {
+	result, err := Acquire(t.Context(), document, references, limits, prepareTestFetcher(func(_ context.Context, request toolsets.OpenAPIReferenceFetch) (*http.Response, error) {
 		require.Less(t, calls, 2, "no request follows the failed budget check")
 		require.Equal(t, references.Fetch[calls].URL, request.URL)
 		body := []*observedBody{first, second}[calls]
 		calls++
 		return &http.Response{StatusCode: http.StatusOK, Body: body}, nil
-	})
+	}))
 	require.Error(t, err)
 	require.Nil(t, result)
 	require.Equal(t, 2, calls)
@@ -310,8 +367,8 @@ func TestAcquireContext(t *testing.T) {
 	cancel()
 
 	// Reject cancellation before opening a response body.
-	result, err := Acquire(ctx, document, nil, acquisitionLimits(), func(context.Context, toolsets.OpenAPIReferenceFetch) (*http.Response, error) {
-		t.Fatal("canceled acquisition requested a fetch")
+	result, err := Acquire(ctx, document, nil, acquisitionLimits(), func(context.Context, []toolsets.OpenAPIReferenceFetch) (FetchDocument, error) {
+		t.Fatal("canceled acquisition requested preparation")
 		return nil, nil
 	})
 	require.ErrorIs(t, err, context.Canceled)
@@ -323,13 +380,13 @@ func TestAcquireContext(t *testing.T) {
 		limits := acquisitionLimits()
 		limits.Timeout = time.Second
 		var body *observedBody
-		result, err := Acquire(t.Context(), document, nil, limits, func(ctx context.Context, _ toolsets.OpenAPIReferenceFetch) (*http.Response, error) {
+		result, err := Acquire(t.Context(), document, nil, limits, prepareTestFetcher(func(ctx context.Context, _ toolsets.OpenAPIReferenceFetch) (*http.Response, error) {
 			body = &observedBody{Reader: bodyReader(func([]byte) (int, error) {
 				<-ctx.Done()
 				return 0, ctx.Err()
 			})}
 			return &http.Response{StatusCode: http.StatusOK, Body: body}, nil
-		})
+		}))
 		require.ErrorIs(t, err, context.DeadlineExceeded)
 		require.Nil(t, result)
 		require.NotNil(t, body)

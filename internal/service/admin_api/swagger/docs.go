@@ -1676,6 +1676,12 @@ const docTemplateadmin_api = `{
                             "$ref": "#/definitions/routes.ErrorResponse"
                         }
                     },
+                    "409": {
+                        "description": "Connection is unavailable",
+                        "schema": {
+                            "$ref": "#/definitions/routes.ErrorResponse"
+                        }
+                    },
                     "500": {
                         "description": "Internal Server Error",
                         "schema": {
@@ -1782,6 +1788,18 @@ const docTemplateadmin_api = `{
                     },
                     "404": {
                         "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/routes.ErrorResponse"
+                        },
+                        "headers": {
+                            "X-AuthProxy-Send-Evidence": {
+                                "type": "string",
+                                "description": "notSent | mayHaveSent | sent; cumulative target-send evidence, fixed before the response body"
+                            }
+                        }
+                    },
+                    "409": {
+                        "description": "Connection is unavailable",
                         "schema": {
                             "$ref": "#/definitions/routes.ErrorResponse"
                         },
@@ -1936,6 +1954,18 @@ const docTemplateadmin_api = `{
                             }
                         }
                     },
+                    "409": {
+                        "description": "Connection is unavailable",
+                        "schema": {
+                            "$ref": "#/definitions/routes.ErrorResponse"
+                        },
+                        "headers": {
+                            "X-AuthProxy-Send-Evidence": {
+                                "type": "string",
+                                "description": "notSent | mayHaveSent | sent; cumulative target-send evidence, fixed before the response body"
+                            }
+                        }
+                    },
                     "429": {
                         "description": "Local rate limit or upstream response",
                         "schema": {
@@ -2070,6 +2100,18 @@ const docTemplateadmin_api = `{
                     },
                     "404": {
                         "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/routes.ErrorResponse"
+                        },
+                        "headers": {
+                            "X-AuthProxy-Send-Evidence": {
+                                "type": "string",
+                                "description": "notSent | mayHaveSent | sent; cumulative target-send evidence, fixed before the response body"
+                            }
+                        }
+                    },
+                    "409": {
+                        "description": "Connection is unavailable",
                         "schema": {
                             "$ref": "#/definitions/routes.ErrorResponse"
                         },
@@ -2224,6 +2266,18 @@ const docTemplateadmin_api = `{
                             }
                         }
                     },
+                    "409": {
+                        "description": "Connection is unavailable",
+                        "schema": {
+                            "$ref": "#/definitions/routes.ErrorResponse"
+                        },
+                        "headers": {
+                            "X-AuthProxy-Send-Evidence": {
+                                "type": "string",
+                                "description": "notSent | mayHaveSent | sent; cumulative target-send evidence, fixed before the response body"
+                            }
+                        }
+                    },
                     "429": {
                         "description": "Local rate limit or upstream response",
                         "schema": {
@@ -2358,6 +2412,18 @@ const docTemplateadmin_api = `{
                     },
                     "404": {
                         "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/routes.ErrorResponse"
+                        },
+                        "headers": {
+                            "X-AuthProxy-Send-Evidence": {
+                                "type": "string",
+                                "description": "notSent | mayHaveSent | sent; cumulative target-send evidence, fixed before the response body"
+                            }
+                        }
+                    },
+                    "409": {
+                        "description": "Connection is unavailable",
                         "schema": {
                             "$ref": "#/definitions/routes.ErrorResponse"
                         },
@@ -2512,6 +2578,18 @@ const docTemplateadmin_api = `{
                             }
                         }
                     },
+                    "409": {
+                        "description": "Connection is unavailable",
+                        "schema": {
+                            "$ref": "#/definitions/routes.ErrorResponse"
+                        },
+                        "headers": {
+                            "X-AuthProxy-Send-Evidence": {
+                                "type": "string",
+                                "description": "notSent | mayHaveSent | sent; cumulative target-send evidence, fixed before the response body"
+                            }
+                        }
+                    },
                     "429": {
                         "description": "Local rate limit or upstream response",
                         "schema": {
@@ -2646,6 +2724,18 @@ const docTemplateadmin_api = `{
                     },
                     "404": {
                         "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/routes.ErrorResponse"
+                        },
+                        "headers": {
+                            "X-AuthProxy-Send-Evidence": {
+                                "type": "string",
+                                "description": "notSent | mayHaveSent | sent; cumulative target-send evidence, fixed before the response body"
+                            }
+                        }
+                    },
+                    "409": {
+                        "description": "Connection is unavailable",
                         "schema": {
                             "$ref": "#/definitions/routes.ErrorResponse"
                         },

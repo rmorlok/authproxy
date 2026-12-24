@@ -17,6 +17,7 @@ import (
 	"github.com/rmorlok/authproxy/integration_tests/helpers"
 	"github.com/rmorlok/authproxy/internal/apid"
 	"github.com/rmorlok/authproxy/internal/app_metrics"
+	"github.com/rmorlok/authproxy/internal/database"
 	sconfig "github.com/rmorlok/authproxy/internal/schema/config"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -70,7 +71,7 @@ func TestProxyRaw_S3LargeUpload(t *testing.T) {
 		StartHTTPServer: true,
 	})
 	defer env.Cleanup()
-	conn := env.CreateConnection(t, connectorID, 1)
+	conn := env.CreateConnection(t, connectorID, 1, database.ConnectionStateConfigured)
 
 	objectName := fmt.Sprintf("upload-%d.bin", time.Now().UnixNano())
 	upstream := fmt.Sprintf("%s/%s/%s", s3BaseURL(), s3StreamingBucket, objectName)

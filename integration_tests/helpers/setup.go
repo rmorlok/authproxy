@@ -671,8 +671,8 @@ func (env *IntegrationTestEnv) DoProxyRawStreamingRequest(
 	return resp
 }
 
-// CreateConnection creates a connection directly in the database.
-func (env *IntegrationTestEnv) CreateConnection(t *testing.T, connectorID apid.ID, connectorGeneration uint64) string {
+// CreateConnection inserts a test connection with the scenario's lifecycle state.
+func (env *IntegrationTestEnv) CreateConnection(t *testing.T, connectorID apid.ID, connectorGeneration uint64, state database.ConnectionState) string {
 	t.Helper()
 
 	id := apid.New(apid.PrefixConnection)
@@ -682,7 +682,7 @@ func (env *IntegrationTestEnv) CreateConnection(t *testing.T, connectorID apid.I
 		Namespace:           sconfig.RootNamespace,
 		ConnectorId:         connectorID,
 		ConnectorGeneration: connectorGeneration,
-		State:               database.ConnectionStateSetup,
+		State:               state,
 	})
 	require.NoError(t, err)
 

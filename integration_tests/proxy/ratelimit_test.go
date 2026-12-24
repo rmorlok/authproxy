@@ -11,6 +11,7 @@ import (
 
 	"github.com/rmorlok/authproxy/integration_tests/helpers"
 	"github.com/rmorlok/authproxy/internal/apid"
+	"github.com/rmorlok/authproxy/internal/database"
 	"github.com/rmorlok/authproxy/internal/schema/common"
 	sconfig "github.com/rmorlok/authproxy/internal/schema/config"
 	"github.com/rmorlok/authproxy/internal/schema/resources/connectors"
@@ -54,7 +55,7 @@ func TestRateLimiting429(t *testing.T) {
 		})
 		defer env.Cleanup()
 
-		connectionID := env.CreateConnection(t, connectorID, 1)
+		connectionID := env.CreateConnection(t, connectorID, 1, database.ConnectionStateConfigured)
 
 		// Step 1: Normal requests should succeed and reach the upstream
 		w := env.DoProxyRequest(t, connectionID, ts.BaseURL+"/test", "GET")
@@ -113,8 +114,8 @@ func TestRateLimiting429(t *testing.T) {
 		})
 		defer env.Cleanup()
 
-		conn1 := env.CreateConnection(t, connectorID, 1)
-		conn2 := env.CreateConnection(t, connectorID, 1)
+		conn1 := env.CreateConnection(t, connectorID, 1, database.ConnectionStateConfigured)
+		conn2 := env.CreateConnection(t, connectorID, 1, database.ConnectionStateConfigured)
 
 		// Trigger 429 on connection 1
 		ts.SetReturn429("5")
@@ -156,7 +157,7 @@ func TestRateLimiting429(t *testing.T) {
 		})
 		defer env.Cleanup()
 
-		connectionID := env.CreateConnection(t, connectorID, 1)
+		connectionID := env.CreateConnection(t, connectorID, 1, database.ConnectionStateConfigured)
 
 		// Set upstream to return 429 with short Retry-After (1 second)
 		ts.SetReturn429("1")
@@ -193,7 +194,7 @@ func TestRateLimiting429(t *testing.T) {
 		})
 		defer env.Cleanup()
 
-		connectionID := env.CreateConnection(t, connectorID, 1)
+		connectionID := env.CreateConnection(t, connectorID, 1, database.ConnectionStateConfigured)
 
 		// Set upstream to return 429
 		ts.SetReturn429("2")

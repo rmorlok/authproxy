@@ -23,6 +23,7 @@ import (
 	"github.com/rmorlok/authproxy/integration_tests/helpers"
 	"github.com/rmorlok/authproxy/internal/apid"
 	"github.com/rmorlok/authproxy/internal/cli/apply"
+	"github.com/rmorlok/authproxy/internal/database"
 	"github.com/stretchr/testify/require"
 	"gopkg.in/yaml.v3"
 )
@@ -450,7 +451,7 @@ func (c cli) lifecycles(t *testing.T) {
 			if tc.kind == "Connector" {
 				connectorID, err := apid.Parse(metadata(resource)["id"].(string))
 				require.NoError(t, err)
-				connectionID := c.env.CreateConnection(t, connectorID, 1)
+				connectionID := c.env.CreateConnection(t, connectorID, 1, database.ConnectionStateSetup)
 				connection := manifest("Connection", "", "", object{})
 				metadata(connection)["id"] = connectionID
 				metadata(connection)["labels"] = object{"managed": "yes"}

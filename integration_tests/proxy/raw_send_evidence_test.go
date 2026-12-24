@@ -18,6 +18,7 @@ import (
 	"github.com/rmorlok/authproxy/integration_tests/helpers"
 	"github.com/rmorlok/authproxy/internal/apid"
 	"github.com/rmorlok/authproxy/internal/app_metrics"
+	"github.com/rmorlok/authproxy/internal/database"
 	aschema "github.com/rmorlok/authproxy/internal/schema/auth"
 	sconfig "github.com/rmorlok/authproxy/internal/schema/config"
 	"github.com/stretchr/testify/assert"
@@ -632,7 +633,7 @@ func TestRawProxySendEvidence_CORS(t *testing.T) {
 		},
 	})
 	t.Cleanup(env.Cleanup)
-	connection := env.CreateConnection(t, id, 1)
+	connection := env.CreateConnection(t, id, 1, database.ConnectionStateConfigured)
 	upstream := helpers.NewControlledUpstream(t)
 	upstream.Configure("/cors", helpers.ControlledResponse{
 		Headers: http.Header{"Access-Control-Expose-Headers": {"X-Upstream-Only"}, "X-Upstream-Only": {"retained"}},

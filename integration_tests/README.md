@@ -340,7 +340,7 @@ defer env.Cleanup()
 
 For in-process proxy testing:
 ```go
-connectionID := env.CreateConnection(t, connectorID, 1)
+connectionID := env.CreateConnection(t, connectorID, 1, database.ConnectionStateConfigured)
 w := env.DoProxyRequest(t, connectionID, "http://target/path", "GET")
 ```
 

@@ -74,7 +74,10 @@ func TestUpdateConnectorValidationErrors(t *testing.T) {
 					} else {
 						db.EXPECT().ListConnectorsBuilder().Return(&connectorValidationListBuilder{connector: existing})
 					}
-					e.EXPECT().DecryptString(gomock.Any(), existing.EncryptedDefinition).Return(`{"display_name":"Existing"}`, nil)
+					// A canceled generation read stops before decrypting the definition.
+					if !generation || !tt.canceled {
+						e.EXPECT().DecryptString(gomock.Any(), existing.EncryptedDefinition).Return(`{"display_name":"Existing"}`, nil)
+					}
 
 					// A label change would persist even without a definition, unless cancellation wins.
 					patch := cschema.NewConnectorPatch()

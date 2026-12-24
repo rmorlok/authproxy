@@ -41,6 +41,7 @@ type ConnectionsProxyRoutes struct {
 // @Failure		401		{object}	ErrorResponse
 // @Failure		403		{object}	ErrorResponse
 // @Failure		404		{object}	ErrorResponse
+// @Failure		409		{object}	ErrorResponse	"Connection is unavailable"
 // @Failure		500		{object}	ErrorResponse
 // @Security		BearerAuth
 // @Router			/connections/{id}/_proxy [post]
@@ -77,6 +78,10 @@ func (r *ConnectionsProxyRoutes) proxy(gctx *gin.Context) {
 
 	if httpErr := val.ValidateHttpStatusError(conn); httpErr != nil {
 		apgin.WriteError(gctx, r.logger, httpErr)
+		return
+	}
+	if conn.GetState() != database.ConnectionStateConfigured {
+		apgin.WriteError(gctx, r.logger, httperr.Conflict("connection is unavailable: proxying requires a configured connection"))
 		return
 	}
 
