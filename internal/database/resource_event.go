@@ -149,7 +149,11 @@ func (s *service) publishResourceChangesTx(
 	rows, err := s.sq.
 		Update(ResourceChangesTable).
 		Set("published_at", publishedAt).
-		Where(sq.Eq{"id": ids, "claim_token": claim.Token, "published_at": nil}).
+		Where(sq.Eq{
+			"id":           ids,
+			"claim_token":  claim.Token,
+			"published_at": nil,
+		}).
 		Suffix("RETURNING " + strings.Join(new(ResourceChange).cols(), ", ")).
 		RunWith(tx).
 		QueryContext(ctx)
@@ -216,7 +220,10 @@ func (s *service) publishResourceChangesTx(
 // in increasing sequence order and at most q.Limit of them. Sequences become
 // visible in order, so a caller that resumes after the last sequence returned
 // never skips an event.
-func (s *service) ListResourceEvents(ctx context.Context, q ResourceEventQuery) ([]ResourceEvent, error) {
+func (s *service) ListResourceEvents(
+	ctx context.Context,
+	q ResourceEventQuery,
+) ([]ResourceEvent, error) {
 	if q.Limit <= 0 || q.Limit > MaxResourceEventListLimit {
 		return nil, fmt.Errorf("resource event limit must be between 1 and %d, got %d", MaxResourceEventListLimit, q.Limit)
 	}
@@ -259,7 +266,9 @@ func (s *service) ListResourceEvents(ctx context.Context, q ResourceEventQuery) 
 // retained one. The head is read first, so every event up to it was already
 // committed and none of them can be missing from the stream except by
 // retention.
-func (s *service) GetResourceEventBounds(ctx context.Context) (*ResourceEventBounds, error) {
+func (s *service) GetResourceEventBounds(
+	ctx context.Context,
+) (*ResourceEventBounds, error) {
 	var next int64
 	err := s.sq.
 		Select("next").
@@ -299,7 +308,10 @@ func (s *service) GetResourceEventBounds(ctx context.Context) (*ResourceEventBou
 // event published before before, and returns how many it removed. It deletes
 // by sequence rather than by PublishedAt, which isn't strictly ordered with
 // Sequence, so retention never leaves a gap inside the retained range.
-func (s *service) PurgeResourceEvents(ctx context.Context, before time.Time) (int64, error) {
+func (s *service) PurgeResourceEvents(
+	ctx context.Context,
+	before time.Time,
+) (int64, error) {
 	// The subquery keeps relative placeholders; the outer DELETE numbers every
 	// parameter for the provider.
 	cutoff := s.sq.
@@ -316,5 +328,6 @@ func (s *service) PurgeResourceEvents(ctx context.Context, before time.Time) (in
 	if err != nil {
 		return 0, fmt.Errorf("failed to purge resource events: %w", err)
 	}
+
 	return result.RowsAffected()
 }
