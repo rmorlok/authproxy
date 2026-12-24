@@ -1,5 +1,6 @@
 """Load AuthProxy Tools as asynchronous LangChain tools for use in LangGraph."""
 
+from collections.abc import Iterable
 from copy import deepcopy
 from hashlib import sha256
 import json
@@ -14,12 +15,19 @@ except ModuleNotFoundError as error:
         raise ImportError("Install authproxy-tools[langchain] to load LangChain Tools") from None
     raise
 
-from ._langchain_result import diagnostic_content, failure_diagnostic, result_content
+from ._langchain_result import (
+    DEFAULT_SUPPORTED_IMAGE_TYPES,
+    ImageConverter,
+    diagnostic_content,
+    failure_diagnostic,
+    normalize_supported_image_types,
+    result_content,
+)
 from ._protocol import describe_request
 from .client import AuthProxyClient
 from .errors import AuthProxyError, ProtocolError
 
-__all__ = ["load_tools"]
+__all__ = ["DEFAULT_SUPPORTED_IMAGE_TYPES", "ImageConverter", "load_tools"]
 
 _PAGE_SIZE = 5
 _MAX_NAME_LENGTH = 64
@@ -159,7 +167,11 @@ def _description(descriptor: dict[str, Any], metadata: dict[str, Any]) -> str:
 
 
 def _wrap_tool(
-    client: AuthProxyClient, descriptor: dict[str, Any]
+    client: AuthProxyClient,
+    descriptor: dict[str, Any],
+    *,
+    supported_image_types: frozenset[str],
+    image_converter: ImageConverter | None,
 ) -> StructuredTool:
     """Capture a Tool revision, bound connection, and client in a native wrapper."""
     tool_id = descriptor["toolId"]
@@ -200,7 +212,11 @@ def _wrap_tool(
                 status="error",
             ), diagnostic
 
-        content = result_content(result)
+        content = await result_content(
+            result,
+            supported_image_types=supported_image_types,
+            image_converter=image_converter,
+        )
         if tool_call_id is None:
             # LangChain's direct dict invocation returns content without an
             # artifact. Preserve its error semantics for direct callers too.
@@ -231,7 +247,11 @@ def _wrap_tool(
 
 
 async def load_tools(
-    client: AuthProxyClient, *, label_selector: str | None = None
+    client: AuthProxyClient,
+    *,
+    label_selector: str | None = None,
+    supported_image_types: Iterable[str] | None = None,
+    image_converter: ImageConverter | None = None,
 ) -> list[StructuredTool]:
     """Load every authorized Tool, including temporarily unavailable Tools.
 
@@ -239,7 +259,19 @@ async def load_tools(
     The returned native tools capture the discovered revision and use the
     client's current credentials for invocation. Discovery failures raise
     without returning a partial collection or invoking any Tool.
+
+    ``supported_image_types`` replaces the default JPEG, PNG, GIF, and WebP
+    allowlist when supplied. Capture an immutable copy for these wrappers.
+    ``image_converter`` receives the normalized source MIME type, decoded
+    image bytes, and immutable set of supported types. The sync or async hook
+    returns a supported MIME type and converted bytes, or None to decline.
+    Failed or declined conversion yields a text reference to the original
+    result artifact.
     """
+    image_types = normalize_supported_image_types(supported_image_types)
+    if image_converter is not None and not callable(image_converter):
+        raise ValueError("image_converter must be callable")
+
     tools: list[StructuredTool] = []
     seen_ids: set[str] = set()
     seen_names: set[str] = set()
@@ -258,7 +290,12 @@ async def load_tools(
             tool_id = descriptor["toolId"]
             if tool_id in seen_ids:
                 raise ProtocolError("Tool discovery returned a duplicate Tool ID")
-            tool = _wrap_tool(client, descriptor)
+            tool = _wrap_tool(
+                client,
+                descriptor,
+                supported_image_types=image_types,
+                image_converter=image_converter,
+            )
             if tool.name in seen_names:
                 raise ProtocolError("Tool discovery returned a duplicate function name")
             seen_ids.add(tool_id)

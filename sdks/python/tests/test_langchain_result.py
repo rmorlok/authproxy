@@ -1,5 +1,7 @@
 """Verify model-visible result mapping without requiring the optional framework."""
 
+import asyncio
+import base64
 import copy
 import json
 import unittest
@@ -7,16 +9,18 @@ from unittest.mock import patch
 
 from authproxy_tools import APIError, CredentialError, ProtocolError, TransportError
 from authproxy_tools._langchain_result import (
+    DEFAULT_SUPPORTED_IMAGE_TYPES,
     diagnostic_content,
     failure_diagnostic,
+    normalize_supported_image_types,
     result_content,
 )
 
 
-class ResultContentTests(unittest.TestCase):
+class ResultContentTests(unittest.IsolatedAsyncioTestCase):
     """Verify that rendering preserves information without modifying the artifact."""
 
-    def test_ordered_content_blocks_and_explicit_fallbacks(self):
+    async def test_ordered_content_blocks_and_explicit_fallbacks(self):
         result = {
             "isError": False,
             "content": [
@@ -33,7 +37,7 @@ class ResultContentTests(unittest.TestCase):
 
         # Image content uses the framework representation. Other blocks either
         # show their text/reference or point explicitly to the full artifact.
-        blocks = result_content(result)
+        blocks = await result_content(result)
         self.assertEqual(len(blocks), 7)
         self.assertEqual(blocks[0], {"type": "text", "text": "Ordered text"})
         self.assertEqual(
@@ -53,7 +57,7 @@ class ResultContentTests(unittest.TestCase):
         self.assertNotIn("future-provider-data", rendered)
         self.assertEqual(result, original)
 
-    def test_malformed_blocks_get_a_reference(self):
+    async def test_malformed_blocks_get_a_reference(self):
         # Invalid payload shapes must never become an apparently usable image
         # or resource, but the host can still inspect the original artifact.
         content = [
@@ -65,13 +69,13 @@ class ResultContentTests(unittest.TestCase):
             {"type": "resource", "resource": {"uri": "custom:x"}},
             {"type": "resource", "resource": {"uri": "custom:x", "text": "t", "blob": "b"}},
         ]
-        blocks = result_content({"isError": False, "content": content})
+        blocks = await result_content({"isError": False, "content": content})
         self.assertEqual(len(blocks), len(content))
         for block in blocks:
             self.assertEqual(block["type"], "text")
             self.assertIn("ToolResult artifact", block["text"])
 
-    def test_structured_content_is_visible_even_when_empty(self):
+    async def test_structured_content_is_visible_even_when_empty(self):
         # A JSON-only result, including explicitly null/empty values, remains
         # visible. No structuredContent field means the result is genuinely empty.
         for structured, expected in (
@@ -85,7 +89,7 @@ class ResultContentTests(unittest.TestCase):
         ):
             with self.subTest(structured=structured):
                 self.assertEqual(
-                    result_content({
+                    await result_content({
                         "isError": False,
                         "content": [],
                         "structuredContent": structured,
@@ -93,11 +97,11 @@ class ResultContentTests(unittest.TestCase):
                     [{"type": "text", "text": expected}],
                 )
         self.assertEqual(
-            result_content({"isError": False, "content": []}),
+            await result_content({"isError": False, "content": []}),
             [{"type": "text", "text": "Tool completed with no content."}],
         )
 
-    def test_equivalent_json_text_not_duplicated(self):
+    async def test_equivalent_json_text_not_duplicated(self):
         for text, structured in (
             ('{"b": [1, 2], "a": false}', {"a": False, "b": [1, 2]}),
             ("null", None),
@@ -108,7 +112,7 @@ class ResultContentTests(unittest.TestCase):
             with self.subTest(text=text):
                 original_block = {"type": "text", "text": text}
                 self.assertEqual(
-                    result_content({
+                    await result_content({
                         "isError": False,
                         "content": [original_block],
                         "structuredContent": structured,
@@ -120,7 +124,7 @@ class ResultContentTests(unittest.TestCase):
         # and excessively nested JSON text also do not represent this value.
         for text in ("false", "ordinary prose", "[" * 2000 + "0" + "]" * 2000):
             with self.subTest(text=text[:20]):
-                blocks = result_content({
+                blocks = await result_content({
                     "isError": False,
                     "content": [{"type": "text", "text": text}],
                     "structuredContent": 0,
@@ -128,21 +132,21 @@ class ResultContentTests(unittest.TestCase):
                 self.assertEqual(len(blocks), 2)
                 self.assertEqual(blocks[-1]["text"], "0")
 
-    def test_unrenderable_structured_content_has_an_artifact_reference(self):
+    async def test_unrenderable_structured_content_has_an_artifact_reference(self):
         # Python versions have different JSON encoder recursion limits. Model
         # an encoder failure directly to verify the fallback on all versions.
         with patch(
             "authproxy_tools._langchain_result._canonical_json",
             side_effect=RecursionError,
         ):
-            blocks = result_content({
+            blocks = await result_content({
                 "isError": False, "content": [], "structuredContent": [[None]],
             })
         self.assertEqual(len(blocks), 1)
         self.assertIn("Structured JSON content", blocks[0]["text"])
         self.assertIn("ToolResult artifact", blocks[0]["text"])
 
-    def test_formed_error_leads_with_execution_state(self):
+    async def test_formed_error_leads_with_execution_state(self):
         # Partial content on a Tool error remains available, while the model
         # sees the public error and execution evidence first.
         result = {
@@ -154,7 +158,7 @@ class ResultContentTests(unittest.TestCase):
             "content": [{"type": "text", "text": "Partial progress"}],
             "structuredContent": {"partial": True},
         }
-        blocks = result_content(result)
+        blocks = await result_content(result)
         self.assertEqual(
             blocks[0]["text"],
             "UPSTREAM_FAILURE: Unable to finish\nExecution state: mayHaveExecuted",
@@ -162,6 +166,249 @@ class ResultContentTests(unittest.TestCase):
         self.assertEqual(blocks[1]["text"], "Partial progress")
         self.assertEqual(blocks[2]["text"], '{"partial":true}')
         self.assertNotIn("artifact-only", json.dumps(blocks))
+
+
+class ImagePolicyTests(unittest.TestCase):
+    """Verify that each loader captures a concrete, normalized image allowlist."""
+
+    def test_defaults_and_overrides_are_immutable(self):
+        self.assertEqual(
+            normalize_supported_image_types(None),
+            {"image/jpeg", "image/png", "image/gif", "image/webp"},
+        )
+        # Explicit empty configuration disables model-visible images.
+        self.assertEqual(normalize_supported_image_types([]), frozenset())
+        configured = [" IMAGE/TIFF; name=a.tif ", "image/tiff", "image/png"]
+        supported = normalize_supported_image_types(configured)
+        configured.clear()
+        self.assertIsInstance(supported, frozenset)
+        self.assertEqual(supported, {"image/tiff", "image/png"})
+
+    def test_invalid_image_type_overrides_are_rejected(self):
+        for invalid in (
+            "image/png",
+            b"image/png",
+            42,
+            [None],
+            ["text/plain"],
+            ["image/*"],
+            ["image/"],
+            ["image/p ng"],
+            ["image/png/invalid"],
+        ):
+            with self.subTest(invalid=invalid):
+                with self.assertRaises(ValueError):
+                    normalize_supported_image_types(invalid)
+
+
+class ImageRenderingTests(unittest.IsolatedAsyncioTestCase):
+    """Exercise image conversion without modifying the original Tool result."""
+
+    async def test_supported_images_use_normalized_media_types(self):
+        result = {
+            "isError": False,
+            "content": [
+                {"type": "image", "data": "YQ==", "mimeType": media_type}
+                for media_type in (
+                    " IMAGE/JPEG ; name=a.jpeg",
+                    "image/png; profile=sRGB",
+                    "image/gif",
+                    "Image/WebP",
+                    "image/svg+xml",
+                    "image/tiff",
+                )
+            ],
+        }
+        original = copy.deepcopy(result)
+        # The default formats are passed to the model with parameters removed.
+        blocks = await result_content(result)
+        self.assertEqual(
+            blocks[:4],
+            [
+                {"type": "image", "base64": "YQ==", "mime_type": media_type}
+                for media_type in ("image/jpeg", "image/png", "image/gif", "image/webp")
+            ],
+        )
+        for block in blocks[4:]:
+            self.assertIn("Unsupported image content", block["text"])
+            self.assertIn("ToolResult artifact", block["text"])
+
+        # A replacement allowlist opts into otherwise unsupported types.
+        override = normalize_supported_image_types(["image/svg+xml"])
+        blocks = await result_content(result, supported_image_types=override)
+        self.assertEqual(
+            blocks[4],
+            {"type": "image", "base64": "YQ==", "mime_type": "image/svg+xml"},
+        )
+        for index in (0, 1, 2, 3, 5):
+            self.assertEqual(blocks[index]["type"], "text")
+        self.assertEqual(result, original)
+
+    async def test_sync_converter_receives_source_bytes_and_allowlist(self):
+        supported = normalize_supported_image_types(["image/png"])
+        result = {
+            "isError": False,
+            "content": [
+                {"type": "text", "text": "before"},
+                {"type": "image", "mimeType": "IMAGE/PNG; name=a.png", "data": "YQ=="},
+                {"type": "image", "mimeType": " IMAGE/SVG+XML ; charset=utf-8", "data": "YWJj\r\nZA=="},
+                {"type": "text", "text": "after"},
+            ],
+        }
+        original = copy.deepcopy(result)
+        calls = []
+
+        def converter(media_type, data, target_types):
+            calls.append((media_type, data, target_types))
+            return " IMAGE/PNG; name=converted.png ", b"converted"
+
+        # Only the unsupported block is converted and the block order survives.
+        blocks = await result_content(
+            result, supported_image_types=supported, image_converter=converter
+        )
+        self.assertEqual(calls, [("image/svg+xml", b"abcd", supported)])
+        self.assertEqual(
+            blocks,
+            [
+                {"type": "text", "text": "before"},
+                {"type": "image", "mime_type": "image/png", "base64": "YQ=="},
+                {
+                    "type": "image",
+                    "mime_type": "image/png",
+                    "base64": base64.b64encode(b"converted").decode("ascii"),
+                },
+                {"type": "text", "text": "after"},
+            ],
+        )
+        self.assertEqual(result, original)
+
+    async def test_async_converter_can_convert_or_decline(self):
+        result = {
+            "isError": False,
+            "content": [
+                {"type": "image", "mimeType": "image/svg+xml", "data": "YQ=="},
+                {"type": "image", "mimeType": "image/tiff", "data": "Yg=="},
+            ],
+        }
+        original = copy.deepcopy(result)
+        calls = []
+
+        async def converter(media_type, data, target_types):
+            await asyncio.sleep(0)
+            calls.append((media_type, data, target_types))
+            if media_type == "image/svg+xml":
+                return "image/webp", b"c"
+            return None
+
+        blocks = await result_content(result, image_converter=converter)
+        self.assertEqual(
+            calls,
+            [
+                ("image/svg+xml", b"a", DEFAULT_SUPPORTED_IMAGE_TYPES),
+                ("image/tiff", b"b", DEFAULT_SUPPORTED_IMAGE_TYPES),
+            ],
+        )
+        self.assertEqual(
+            blocks[0], {"type": "image", "mime_type": "image/webp", "base64": "Yw=="}
+        )
+        self.assertIn("Unsupported image content", blocks[1]["text"])
+        self.assertIn("ToolResult artifact", blocks[1]["text"])
+        self.assertEqual(result, original)
+
+    async def test_unsuccessful_conversions_fall_back_to_artifact_reference(self):
+        result = {
+            "isError": False,
+            "content": [
+                {"type": "image", "mimeType": "image/svg+xml", "data": "YQ=="}
+            ],
+        }
+        supported = normalize_supported_image_types(["image/png"])
+        original = copy.deepcopy(result)
+        for replacement in (
+            None,
+            ("image/webp", b"converted"),
+            ("image/*", b"converted"),
+            ("text/plain", b"converted"),
+            ("image/png", b""),
+            ("image/png", "converted"),
+            ("image/png",),
+            "converted",
+        ):
+            with self.subTest(replacement=replacement):
+                blocks = await result_content(
+                    result,
+                    supported_image_types=supported,
+                    image_converter=lambda *_: replacement,
+                )
+                self.assertIn("Unsupported image content", blocks[0]["text"])
+                self.assertIn("ToolResult artifact", blocks[0]["text"])
+
+        async def failed_conversion(*_):
+            raise RuntimeError("private codec diagnostic")
+
+        failed = await result_content(
+            result, supported_image_types=supported, image_converter=failed_conversion
+        )
+        self.assertIn("Unsupported image content", failed[0]["text"])
+        self.assertNotIn("private codec diagnostic", failed[0]["text"])
+
+        # A converter cannot re-enable image rendering with an empty allowlist.
+        calls = []
+        disabled = await result_content(
+            result,
+            supported_image_types=normalize_supported_image_types([]),
+            image_converter=lambda *args: calls.append(args),
+        )
+        self.assertIn("ToolResult artifact", disabled[0]["text"])
+        self.assertEqual(calls, [])
+        self.assertEqual(result, original)
+
+    async def test_hook_skips_invalid_payloads_and_supported_images(self):
+        content = [
+            {"type": "image", "mimeType": "image/svg+xml", "data": "Y!Q=="},
+            {"type": "image", "mimeType": "image/svg+xml", "data": "YQ"},
+            {"type": "image", "mimeType": "image/svg+xml", "data": ""},
+            {"type": "image", "mimeType": "image/", "data": "YQ=="},
+            {"type": "image", "mimeType": "image/*", "data": "YQ=="},
+            {"type": "image", "mimeType": "image/svg+xml", "data": None},
+            {"type": "image", "mimeType": "image/png", "data": ""},
+            {"type": "image", "mimeType": "image/png", "data": "\r\n"},
+            {"type": "image", "mimeType": "image/png", "data": "YQ=="},
+        ]
+        calls = []
+
+        def converter(*args):
+            calls.append(args)
+            return ("image/png", b"converted")
+
+        blocks = await result_content(
+            {"isError": False, "content": content}, image_converter=converter
+        )
+        self.assertEqual(calls, [])
+        for block in blocks[:-1]:
+            self.assertIn("ToolResult artifact", block["text"])
+        self.assertEqual(
+            blocks[-1], {"type": "image", "mime_type": "image/png", "base64": "YQ=="}
+        )
+
+    async def test_cancellation_propagates_through_converter(self):
+        started = asyncio.Event()
+
+        async def converter(*_):
+            started.set()
+            await asyncio.Future()
+
+        result = {
+            "isError": False,
+            "content": [
+                {"type": "image", "mimeType": "image/svg+xml", "data": "YQ=="}
+            ],
+        }
+        task = asyncio.create_task(result_content(result, image_converter=converter))
+        await started.wait()
+        task.cancel()
+        with self.assertRaises(asyncio.CancelledError):
+            await task
 
 
 class FailureDiagnosticTests(unittest.TestCase):

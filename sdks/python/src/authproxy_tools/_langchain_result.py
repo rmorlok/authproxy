@@ -1,9 +1,28 @@
 """Translate public AuthProxy outcomes to model-visible tool content."""
 
+import base64
+from collections.abc import Awaitable, Callable, Iterable
+from inspect import isawaitable
 import json
+import re
 from typing import Any
 
 from .errors import APIError, AuthProxyError, CredentialError, ProtocolError, TransportError
+
+DEFAULT_SUPPORTED_IMAGE_TYPES = frozenset(
+    {"image/jpeg", "image/png", "image/gif", "image/webp"}
+)
+ImageConversionResult = tuple[str, bytes] | None
+# A host converter receives a source MIME type, decoded bytes and accepted
+# target types. Returning None declines conversion for that image.
+ImageConverter = Callable[
+    [str, bytes, frozenset[str]],
+    ImageConversionResult | Awaitable[ImageConversionResult],
+]
+
+# A concrete MIME type has two tokens. Wildcards are valid in media ranges,
+# but cannot identify an image format for rendering.
+_MEDIA_TYPE = re.compile(r"[a-z0-9!#$%&'+.^_`|~-]+/[a-z0-9!#$%&'+.^_`|~-]+")
 
 _API_ERROR_CODES = {
     400: "invalid_request",
@@ -13,6 +32,34 @@ _API_ERROR_CODES = {
     409: "TOOL_REVISION_CHANGED",
     413: "request_too_large",
 }
+
+
+def _normalize_media_type(value: object) -> str | None:
+    """Return the concrete MIME type without parameters, if valid."""
+    if not isinstance(value, str):
+        return None
+    media_type = value.partition(";")[0].strip().lower()
+    return media_type if _MEDIA_TYPE.fullmatch(media_type) else None
+
+
+def normalize_supported_image_types(types: Iterable[str] | None) -> frozenset[str]:
+    """Capture the loader's normalized supported image types or its defaults."""
+    if types is None:
+        return DEFAULT_SUPPORTED_IMAGE_TYPES
+    if isinstance(types, (str, bytes)):
+        raise ValueError("supported_image_types must be an iterable of image media types")
+    try:
+        values = iter(types)
+    except TypeError:
+        raise ValueError("supported_image_types must be an iterable of image media types") from None
+
+    supported = set()
+    for value in values:
+        media_type = _normalize_media_type(value)
+        if media_type is None or not media_type.startswith("image/"):
+            raise ValueError("supported_image_types must contain concrete image media types")
+        supported.add(media_type)
+    return frozenset(supported)
 
 
 def _text_block(text: str) -> dict[str, Any]:
@@ -27,7 +74,55 @@ def _fallback(description: str) -> dict[str, Any]:
     )
 
 
-def _render_block(block: Any) -> dict[str, Any]:
+async def _render_image(
+    block: dict[str, Any],
+    supported_image_types: frozenset[str],
+    image_converter: ImageConverter | None,
+) -> dict[str, Any]:
+    """Render a supported image or attempt the loader's conversion hook."""
+    media_type = _normalize_media_type(block.get("mimeType"))
+    data = block.get("data")
+    if media_type is None or not isinstance(data, str) or not data.strip("\r\n"):
+        return _fallback("Unsupported image content")
+    if media_type in supported_image_types:
+        return {"type": "image", "base64": data, "mime_type": media_type}
+    if image_converter is not None and supported_image_types:
+        try:
+            # The server accepts padded base64 with CR/LF line breaks.
+            original = base64.b64decode(
+                data.replace("\r", "").replace("\n", ""), validate=True
+            )
+            if not original:
+                return _fallback("Unsupported image content")
+            converted = image_converter(media_type, original, supported_image_types)
+            if isawaitable(converted):
+                converted = await converted
+        except Exception:
+            # A local conversion failure must not discard an executed Tool's
+            # result. Cancellation still propagates through this await.
+            return _fallback("Unsupported image content")
+
+        if isinstance(converted, tuple) and len(converted) == 2:
+            output_type = _normalize_media_type(converted[0])
+            output_data = converted[1]
+            if (
+                output_type in supported_image_types
+                and isinstance(output_data, bytes)
+                and output_data
+            ):
+                return {
+                    "type": "image",
+                    "base64": base64.b64encode(output_data).decode("ascii"),
+                    "mime_type": output_type,
+                }
+    return _fallback("Unsupported image content")
+
+
+async def _render_block(
+    block: Any,
+    supported_image_types: frozenset[str],
+    image_converter: ImageConverter | None,
+) -> dict[str, Any]:
     """Translate a public content block without dereferencing any resource URI."""
     if not isinstance(block, dict):
         return _fallback("Malformed content block")
@@ -37,14 +132,7 @@ def _render_block(block: Any) -> dict[str, Any]:
             return _text_block(block["text"])
         return _fallback("Malformed text content")
     if kind == "image":
-        mime_type = block.get("mimeType")
-        if (
-            isinstance(block.get("data"), str)
-            and isinstance(mime_type, str)
-            and mime_type.lower().startswith("image/")
-        ):
-            return {"type": "image", "base64": block["data"], "mime_type": mime_type}
-        return _fallback("Unsupported image content")
+        return await _render_image(block, supported_image_types, image_converter)
     if kind == "audio":
         # The pinned ToolNode does not accept audio content blocks. Keep audio
         # out of text model context and let the host access it via the artifact.
@@ -102,13 +190,21 @@ def diagnostic_content(diagnostic: dict[str, Any]) -> list[dict[str, Any]]:
     ]
 
 
-def result_content(result: dict[str, Any]) -> list[dict[str, Any]]:
+async def result_content(
+    result: dict[str, Any],
+    *,
+    supported_image_types: frozenset[str] = DEFAULT_SUPPORTED_IMAGE_TYPES,
+    image_converter: ImageConverter | None = None,
+) -> list[dict[str, Any]]:
     """Render ordered result blocks and JSON content, retaining no hidden state.
 
     The caller keeps the full result as the ToolMessage artifact, including all
     original content blocks, provider extensions, and execution evidence.
     """
-    blocks = [_render_block(block) for block in result["content"]]
+    blocks = [
+        await _render_block(block, supported_image_types, image_converter)
+        for block in result["content"]
+    ]
     if "structuredContent" in result:
         value = result["structuredContent"]
         try:

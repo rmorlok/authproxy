@@ -105,8 +105,9 @@ if continuation:
 Repeat the same query, filters, order and page size with the opaque continuation
 token to retrieve each subsequent page. Use `include_unavailable=True` to
 include Tools that cannot currently be invoked. Discovery defaults to ready Tools
-and compact schemas. `describe(tool_id)` defaults to the full descriptor, including
-the input JSON Schema and any usage guidance. See the
+and compact schemas. `describe(tool_id)` defaults to the full descriptor. Both
+search and describe include the full input JSON Schema and any authored usage
+guidance or examples when `schema="full"` is requested. See the
 [discovery API reference](/reference/api/#agent-tool-discovery) for available
 filters and schema options.
 
@@ -177,11 +178,12 @@ async def run_agent(model, prompt):
         return await graph.compile().ainvoke({"messages": [("user", prompt)]})
 ```
 
-`load_tools(client, *, label_selector=None)` loads every Tool the JWT permits
+`load_tools(client)` loads every Tool the JWT permits
 across all connections and ToolSets. It follows every discovery continuation,
-requesting pages of five Tools with full input schemas and including permitted
-Tools that are currently unavailable. Unavailable Tools carry their readiness
-metadata. If a page or schema cannot be loaded, the loader raises an error.
+requesting pages of five full descriptors with input schemas, authored usage
+guidance and examples, including permitted Tools that are currently unavailable.
+Unavailable Tools carry their readiness metadata. If a page or schema cannot be
+loaded, the loader raises an error.
 
 Use a Tool label selector to narrow the authorized set. For example, select a
 single connection using its identity label.
@@ -214,3 +216,43 @@ returns its model-facing content and raises `ToolException` for a formed Tool
 error. Use a full model tool call or the REST client's `invoke()` method to
 access the complete result. Keep the async client open while its wrappers are
 in use.
+
+### Configure model-facing images
+
+By default, the adapter sends JPEG, PNG, GIF, and WebP images as model-facing
+image blocks. Use `supported_image_types` to supply the media types accepted by
+your model. Passing `None` uses `DEFAULT_SUPPORTED_IMAGE_TYPES`, exported by
+`authproxy_tools.langchain`. An empty collection keeps all images in the artifact
+with text references in the model-facing content.
+
+Provide an `image_converter` callback to convert an image whose media type is
+unsupported. The callback receives the normalized source MIME type, decoded
+image bytes, and the immutable set of supported image types. Return a tuple of
+the converted MIME type and bytes, or `None` to decline. For example, a host
+with Pillow installed can convert TIFF images for a model that accepts PNG and
+JPEG.
+
+```python
+from io import BytesIO
+from PIL import Image
+
+
+def convert_image(mime_type, data, supported_types):
+    if mime_type != "image/tiff" or "image/png" not in supported_types:
+        return None
+    with Image.open(BytesIO(data)) as source, BytesIO() as output:
+        source.convert("RGBA").save(output, format="PNG")
+        return "image/png", output.getvalue()
+
+
+tools = await load_tools(
+    client,
+    supported_image_types={"image/png", "image/jpeg"},
+    image_converter=convert_image,
+)
+```
+
+The callback can also be asynchronous. A declined or failed conversion, or an
+unsupported converted MIME type, produces the normal text reference. The full
+original ToolResult, including its original image data and MIME type, stays in
+the message artifact.

@@ -1,6 +1,7 @@
 """Exercise discovered Tools through the optional LangChain and LangGraph APIs."""
 
 import asyncio
+import base64
 import importlib.util
 import json
 import os
@@ -326,6 +327,21 @@ class LoaderTests(unittest.IsolatedAsyncioTestCase):
                         await load_tools(client)
                 self.assertEqual(len(requests), 2)
 
+    async def test_invalid_image_options_fail_before_discovery(self):
+        def handle(request):
+            self.fail("invalid image options triggered an HTTP request")
+
+        async with AuthProxyClient(
+            BASE_URL, lambda: TOKEN, transport=httpx.MockTransport(handle)
+        ) as client:
+            for options in (
+                {"supported_image_types": "image/png"},
+                {"supported_image_types": ["text/plain"]},
+                {"image_converter": object()},
+            ):
+                with self.subTest(options=options), self.assertRaises(ValueError):
+                    await load_tools(client, **options)
+
 
 class ToolExecutionTests(unittest.IsolatedAsyncioTestCase):
     """Verify the real framework invocation path and captured execution metadata."""
@@ -542,6 +558,158 @@ class ToolExecutionTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("Audio content", message.content[2]["text"])
         self.assertIn("ToolResult artifact", message.content[2]["text"])
         self.assertIn("custom:report", message.content[3]["text"])
+
+    async def test_image_allowlists_are_captured_per_loader(self):
+        item = descriptor()
+        result = outcome(item, content=[
+            {"type": "image", "data": "cG5n", "mimeType": "IMAGE/PNG; name=report.png"},
+            {"type": "image", "data": "c3Zn", "mimeType": "image/svg+xml"},
+            {"type": "image", "data": "dGlmZg==", "mimeType": "image/tiff"},
+        ])
+        requests = []
+
+        def handle(request):
+            requests.append(request)
+            document = page(item) if request.method == "GET" else action_response(result)
+            return httpx.Response(200, json=document)
+
+        async with AuthProxyClient(
+            BASE_URL, lambda: TOKEN, transport=httpx.MockTransport(handle)
+        ) as client:
+            # Each loader captures its own allowlist. Mutating the host's list
+            # after loading only affects wrappers created by a subsequent load.
+            types = ["image/svg+xml", "image/tiff"]
+            default = await load_tools(client)
+            custom = await load_tools(client, supported_image_types=types)
+            types[:] = ["image/png"]
+            changed = await load_tools(client, supported_image_types=types)
+            empty = await load_tools(client, supported_image_types=[])
+
+            async def invoke(tools, name):
+                return (await run_node(tools, [{
+                    "name": tools[0].name, "args": {"calendar": "eng"}, "id": name,
+                }]))[0]
+
+            messages = await asyncio.gather(*(
+                invoke(tools, name) for tools, name in (
+                    (default, "default"), (custom, "custom"),
+                    (changed, "changed"), (empty, "empty"),
+                )
+            ))
+
+        self.assertEqual([request.method for request in requests].count("GET"), 4)
+        self.assertEqual([request.method for request in requests].count("POST"), 4)
+        for message, name, mime_types in zip(
+            messages, ("default", "custom", "changed", "empty"),
+            (("image/png", None, None), (None, "image/svg+xml", "image/tiff"),
+             ("image/png", None, None), (None, None, None)),
+            strict=True,
+        ):
+            self.assertEqual(message.tool_call_id, name)
+            self.assertEqual(message.status, "success")
+            self.assertEqual(message.artifact, result)
+            self.assertEqual(len(message.content), 3)
+            for content, original, mime_type in zip(
+                message.content, result["content"], mime_types, strict=True
+            ):
+                if mime_type is None:
+                    self.assertEqual(content["type"], "text")
+                    self.assertIn("ToolResult artifact", content["text"])
+                    self.assertNotIn(original["data"], content["text"])
+                else:
+                    self.assertEqual(content, {
+                        "type": "image", "base64": original["data"], "mime_type": mime_type,
+                    })
+
+    async def test_image_conversion_hooks_preserve_artifacts_and_execution_status(self):
+        item = descriptor()
+        content = [
+            {"type": "image", "data": "cG5n", "mimeType": "image/png"},
+            {"type": "image", "data": "c3Zn", "mimeType": "IMAGE/SVG+XML; charset=utf-8"},
+            {"type": "image", "data": "dGlmZg==", "mimeType": "image/tiff"},
+            {"type": "image", "data": "aGVpYw==", "mimeType": "image/heic"},
+            {"type": "image", "data": "Ym1w", "mimeType": "image/bmp"},
+        ]
+        success = outcome(item, content=content)
+        failure = outcome(item, content=content, isError=True, error={
+            "code": "PARTIAL_FAILURE", "message": "Report incomplete.",
+            "retryable": False, "executionState": "mayHaveExecuted",
+        })
+
+        async def invoke(account, result, target_mime):
+            requests = []
+            conversions = []
+            types = ["image/png", target_mime]
+
+            def convert(mime_type, data, supported_types):
+                conversions.append((mime_type, data, supported_types))
+                if mime_type == "image/svg+xml":
+                    return target_mime.upper() + "; name=converted", account.encode()
+                if mime_type == "image/tiff":
+                    return None
+                if mime_type == "image/heic":
+                    return "image/svg+xml", b"still-unsupported"
+                raise RuntimeError("conversion failed")
+
+            async def async_convert(mime_type, data, supported_types):
+                await asyncio.sleep(0)
+                return convert(mime_type, data, supported_types)
+
+            def handle(request):
+                requests.append(request)
+                document = page(item) if request.method == "GET" else action_response(result)
+                return httpx.Response(200, json=document)
+
+            async with AuthProxyClient(
+                f"https://{account}.example.test", lambda: TOKEN,
+                transport=httpx.MockTransport(handle),
+            ) as client:
+                tools = await load_tools(
+                    client, supported_image_types=types,
+                    image_converter=convert if account == "sync" else async_convert,
+                )
+                message = (await run_node(tools, [{
+                    "name": tools[0].name, "args": {"calendar": "eng"}, "id": account,
+                }]))[0]
+            return message, requests, conversions
+
+        # Real concurrent ToolNodes use the converter and allowlist captured by
+        # their own client. Conversion affects only the model-visible blocks.
+        runs = await asyncio.gather(
+            invoke("sync", success, "image/jpeg"),
+            invoke("async", failure, "image/webp"),
+        )
+        for (message, requests, conversions), account, result, target_mime in zip(
+            runs, ("sync", "async"), (success, failure), ("image/jpeg", "image/webp"),
+            strict=True,
+        ):
+            self.assertEqual([request.method for request in requests], ["GET", "POST"])
+            self.assertEqual(message.tool_call_id, account)
+            self.assertEqual(message.status, "error" if result["isError"] else "success")
+            self.assertEqual(message.artifact, result)
+            supported = frozenset(("image/png", target_mime))
+            self.assertEqual(conversions, [
+                ("image/svg+xml", b"svg", supported),
+                ("image/tiff", b"tiff", supported),
+                ("image/heic", b"heic", supported),
+                ("image/bmp", b"bmp", supported),
+            ])
+            blocks = message.content
+            if result["isError"]:
+                self.assertIn("mayHaveExecuted", blocks[0]["text"])
+                blocks = blocks[1:]
+            self.assertEqual(len(blocks), len(content))
+            self.assertEqual(blocks[0], {
+                "type": "image", "base64": content[0]["data"], "mime_type": "image/png",
+            })
+            self.assertEqual(blocks[1], {
+                "type": "image", "base64": base64.b64encode(account.encode()).decode(),
+                "mime_type": target_mime,
+            })
+            for block, original in zip(blocks[2:], content[2:], strict=True):
+                self.assertEqual(block["type"], "text")
+                self.assertIn("ToolResult artifact", block["text"])
+                self.assertNotIn(original["data"], block["text"])
 
     async def test_revision_conflict_requires_refresh_without_replay(self):
         requests = []
