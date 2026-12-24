@@ -357,21 +357,29 @@ an in-memory filter could discard every row of every page. This endpoint puts
 both into SQL:</p>
 <ul>
 <li>Each grant becomes a clause: the namespace matcher, plus
-<code dir="auto">resource_id in (...)</code> when the grant lists IDs. The actor’s grants are the
-<code dir="auto">OR</code> of their clauses.</li>
-<li>Request restrictions produce a second <code dir="auto">OR</code> of clauses, and the query
-requires both: <code dir="auto">(actor clauses) AND (restriction clauses)</code>.</li>
-<li>The caller’s own <code dir="auto">namespace</code>, <code dir="auto">resourceId</code> and other filters are <code dir="auto">AND</code>ed on
-top. They can only narrow the result.</li>
+<code dir="auto">resource_id in (...)</code> when the grant lists IDs. The query takes the <code dir="auto">OR</code> of
+the clauses, and with no clauses it matches nothing. Grants on the same
+matcher are merged into one clause, and the <code dir="auto">OR</code> is built as a balanced tree,
+because SQLite rejects expressions more than 1,000 levels deep.</li>
+<li>Request restrictions are intersected with the actor’s grants before the
+query is built. Overlapping namespace matchers are always nested, so each
+pair of a grant and a restriction gives at most one narrower clause.</li>
+<li>The caller’s own <code dir="auto">namespace</code>, <code dir="auto">resourceId</code> and other filters can only narrow
+the result. <code dir="auto">namespace</code> is intersected with the clauses in the same way, and
+the others are <code dir="auto">AND</code>ed on top.</li>
+<li>Namespaces are compared as literal prefixes, not with <code dir="auto">LIKE</code>. Namespace
+names can contain <code dir="auto">_</code>, which <code dir="auto">LIKE</code> treats as a wildcard, and SQLite’s <code dir="auto">LIKE</code>
+ignores case. Either could let a grant reach a sibling namespace.</li>
 </ul>
-<p>This needs one new helper on the permission validator. It returns the
-matching grants as (namespace matcher, resource IDs) pairs for the route’s
-resource and verb, for both the actor and the request restriction, instead of
-only the namespaces <code dir="auto">GetEffectiveNamespaceMatchers</code> returns today. As a second
-check, the route validates every returned event in memory with the existing
-<code dir="auto">ValidateNamespaceResourceId</code>, which costs no reads. A row that fails that
-check indicates a bug in the SQL predicates, so the route logs an error and
-drops it.</p>
+<p><code dir="auto">GetEffectiveResourceGrants</code> on the permission validator returns these clauses
+as (namespace matcher, resource IDs) pairs for the route’s resource and verbs,
+instead of only the namespaces that <code dir="auto">GetEffectiveNamespaceMatchers</code> returns.</p>
+<p>As a second check, the route validates every returned event in memory with the
+existing <code dir="auto">ValidateNamespaceResourceId</code>, which costs no reads. A row that fails
+that check indicates a bug in the SQL predicates, so the route logs an error
+and drops it. The in-memory check is looser in one case: it treats an empty
+resource ID as a check that isn’t about one resource, so it passes a namespace
+event for a grant limited to IDs. The SQL never returns that event.</p>
 <p>The permission reference
 (<code dir="auto">docs/src/content/docs/security/permission-resources-and-verbs.md</code>) gains
 the <code dir="auto">resource-events</code> row when the endpoint ships.</p>
@@ -482,4 +490,4 @@ retention.</li>
 <li><strong>Server-side positions.</strong> Named subscriptions that store their position in
 AuthProxy, for hosts that don’t want to store <code dir="auto">continue</code> themselves.</li>
 </ul>
-</div><footer class="sl-flex astro-nntpd7kr"><div class="meta sl-flex astro-nntpd7kr"><a href="https://github.com/rmorlok/authproxy/edit/main/docs/src/content/docs/development/design/resource-event-api.md" class="sl-flex print:hidden astro-56gmmyul"><svg aria-hidden="true" class="astro-56gmmyul astro-qa7dmyhc" width="16" height="16" viewBox="0 0 24 24" fill="currentColor" style="--sl-icon-size: 1.2em;"><path d="M22 7.24a1 1 0 0 0-.29-.71l-4.24-4.24a1 1 0 0 0-1.1-.22 1 1 0 0 0-.32.22l-2.83 2.83L2.29 16.05a1 1 0 0 0-.29.71V21a1 1 0 0 0 1 1h4.24a1 1 0 0 0 .76-.29l10.87-10.93L21.71 8c.1-.1.17-.2.22-.33a1 1 0 0 0 0-.24v-.14l.07-.05ZM6.83 20H4v-2.83l9.93-9.93 2.83 2.83L6.83 20ZM18.17 8.66l-2.83-2.83 1.42-1.41 2.82 2.82-1.41 1.42Z"/></svg>Edit page</a><p>Last updated: <time datetime="2026-12-19T13:05:43.000Z">Dec 19, 2026</time></p></div><div class="pagination-links print:hidden astro-anvk7qgk" dir="ltr"><a href="/development/design/resource-change-events/" rel="prev" class="astro-anvk7qgk"><svg aria-hidden="true" class="astro-anvk7qgk astro-qa7dmyhc" width="16" height="16" viewBox="0 0 24 24" fill="currentColor" style="--sl-icon-size: 1.5rem;"><path d="M17 11H9.41l3.3-3.29a1.004 1.004 0 1 0-1.42-1.42l-5 5a1 1 0 0 0-.21.33 1 1 0 0 0 0 .76 1 1 0 0 0 .21.33l5 5a1.002 1.002 0 0 0 1.639-.325 1 1 0 0 0-.219-1.095L9.41 13H17a1 1 0 0 0 0-2Z"/></svg><span class="astro-anvk7qgk">Previous<br class="astro-anvk7qgk"><span class="link-title astro-anvk7qgk">Resource change events</span></span></a><a href="/reference/" rel="next" class="astro-anvk7qgk"><svg aria-hidden="true" class="astro-anvk7qgk astro-qa7dmyhc" width="16" height="16" viewBox="0 0 24 24" fill="currentColor" style="--sl-icon-size: 1.5rem;"><path d="M17.92 11.62a1.001 1.001 0 0 0-.21-.33l-5-5a1.003 1.003 0 1 0-1.42 1.42l3.3 3.29H7a1 1 0 0 0 0 2h7.59l-3.3 3.29a1.002 1.002 0 0 0 .325 1.639 1 1 0 0 0 1.095-.219l5-5a1 1 0 0 0 .21-.33 1 1 0 0 0 0-.76Z"/></svg><span class="astro-anvk7qgk">Next<br class="astro-anvk7qgk"><span class="link-title astro-anvk7qgk">Reference</span></span></a></div></footer></div></div></main></div></div></div></div></body></html>
+</div><footer class="sl-flex astro-nntpd7kr"><div class="meta sl-flex astro-nntpd7kr"><a href="https://github.com/rmorlok/authproxy/edit/main/docs/src/content/docs/development/design/resource-event-api.md" class="sl-flex print:hidden astro-56gmmyul"><svg aria-hidden="true" class="astro-56gmmyul astro-qa7dmyhc" width="16" height="16" viewBox="0 0 24 24" fill="currentColor" style="--sl-icon-size: 1.2em;"><path d="M22 7.24a1 1 0 0 0-.29-.71l-4.24-4.24a1 1 0 0 0-1.1-.22 1 1 0 0 0-.32.22l-2.83 2.83L2.29 16.05a1 1 0 0 0-.29.71V21a1 1 0 0 0 1 1h4.24a1 1 0 0 0 .76-.29l10.87-10.93L21.71 8c.1-.1.17-.2.22-.33a1 1 0 0 0 0-.24v-.14l.07-.05ZM6.83 20H4v-2.83l9.93-9.93 2.83 2.83L6.83 20ZM18.17 8.66l-2.83-2.83 1.42-1.41 2.82 2.82-1.41 1.42Z"/></svg>Edit page</a><p>Last updated: <time datetime="2026-12-24T14:12:40.000Z">Dec 24, 2026</time></p></div><div class="pagination-links print:hidden astro-anvk7qgk" dir="ltr"><a href="/development/design/resource-change-events/" rel="prev" class="astro-anvk7qgk"><svg aria-hidden="true" class="astro-anvk7qgk astro-qa7dmyhc" width="16" height="16" viewBox="0 0 24 24" fill="currentColor" style="--sl-icon-size: 1.5rem;"><path d="M17 11H9.41l3.3-3.29a1.004 1.004 0 1 0-1.42-1.42l-5 5a1 1 0 0 0-.21.33 1 1 0 0 0 0 .76 1 1 0 0 0 .21.33l5 5a1.002 1.002 0 0 0 1.639-.325 1 1 0 0 0-.219-1.095L9.41 13H17a1 1 0 0 0 0-2Z"/></svg><span class="astro-anvk7qgk">Previous<br class="astro-anvk7qgk"><span class="link-title astro-anvk7qgk">Resource change events</span></span></a><a href="/reference/" rel="next" class="astro-anvk7qgk"><svg aria-hidden="true" class="astro-anvk7qgk astro-qa7dmyhc" width="16" height="16" viewBox="0 0 24 24" fill="currentColor" style="--sl-icon-size: 1.5rem;"><path d="M17.92 11.62a1.001 1.001 0 0 0-.21-.33l-5-5a1.003 1.003 0 1 0-1.42 1.42l3.3 3.29H7a1 1 0 0 0 0 2h7.59l-3.3 3.29a1.002 1.002 0 0 0 .325 1.639 1 1 0 0 0 1.095-.219l5-5a1 1 0 0 0 .21-.33 1 1 0 0 0 0-.76Z"/></svg><span class="astro-anvk7qgk">Next<br class="astro-anvk7qgk"><span class="link-title astro-anvk7qgk">Reference</span></span></a></div></footer></div></div></main></div></div></div></div></body></html>
