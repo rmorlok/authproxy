@@ -18,6 +18,7 @@ if (
 ):
     raise unittest.SkipTest("LangChain integration extra is not installed")
 
+from langchain_core.callbacks import BaseCallbackHandler
 from langchain_core.messages import AIMessage, ToolMessage
 from langchain_core.tools import StructuredTool, ToolException
 from langchain_core.utils.function_calling import convert_to_openai_tool
@@ -539,12 +540,113 @@ class RefreshTests(unittest.IsolatedAsyncioTestCase):
             tools = await load_tools(client)
             # Even when the first requested ID is valid, reject malformed or
             # missing later IDs before issuing a request for any of them.
-            for selection in (TOOL_ID, b"tol_example", [TOOL_ID, None], [TOOL_ID, "tol_unknown"]):
+            for selection in (TOOL_ID, b"tol_example", 123, [TOOL_ID, None], [TOOL_ID, "tol_unknown"]):
                 with self.subTest(selection=selection), self.assertRaises(ValueError):
                     await refresh_tools(tools, tool_ids=selection)
             with self.assertRaises(ValueError):
                 await refresh_tools(tools + tools)
+
+            def local_time() -> str:
+                """Return a local calendar time."""
+                return "noon"
+
+            local = StructuredTool.from_function(local_time)
+            # Validate the entire input before describing the first Tool,
+            # including duplicates among the tools that won't be refreshed.
+            for collection in (tools[0], "tool", b"tool", 123, tools + [object()], tools + [local, local]):
+                with self.subTest(collection=collection), self.assertRaises(ValueError):
+                    await refresh_tools(collection)
         self.assertEqual(len(requests), 1)
+
+    async def test_refresh_preserves_host_tool_options_and_callbacks(self):
+        latest = descriptor(
+            revision=8,
+            toolSet={"id": "tls_01example0000002", "name": "updated-tools", "generation": 1},
+            readiness={"state": "ready"},
+        )
+        result = outcome(latest, structuredContent={"events": []})
+
+        class AuditHandler(BaseCallbackHandler):
+            """Record actual ToolNode executions and their monitoring context."""
+
+            def __init__(self):
+                self.starts = []
+                self.ends = []
+
+            def on_tool_start(self, serialized, input_str, *, tags=None, metadata=None, **kwargs):
+                """Capture tags and metadata supplied to the framework."""
+                self.starts.append((tags, metadata))
+
+            def on_tool_end(self, output, **kwargs):
+                """Capture the correlated outcome sent to the audit handler."""
+                self.ends.append(output)
+
+        def handle(request):
+            if request.method == "POST":
+                self.assertEqual(json.loads(request.content)["spec"]["expectedRevision"], 8)
+                return httpx.Response(200, json=action_response(result))
+            if request.url.path.endswith("/agent/tools"):
+                return httpx.Response(200, json=page(descriptor()))
+            return httpx.Response(200, json=latest)
+
+        audit = AuditHandler()
+        async with AuthProxyClient(
+            BASE_URL, lambda: TOKEN, transport=httpx.MockTransport(handle)
+        ) as client:
+            original = (await load_tools(client))[0]
+            # A host can set LangChain options on a loaded Tool between graph
+            # runs. Preserve these settings across a descriptor refresh.
+            original.callbacks = [audit]
+            original.return_direct = True
+            original.handle_tool_error = "tool failed"
+            original.handle_validation_error = "invalid arguments"
+            original.verbose = True
+            original.tags.append("host:audit")
+            original.metadata["tenant"] = "engineering"
+            original.extras = {"host": "option"}
+            original.metadata["authproxy"]["revision"] = 99
+
+            fresh = (await refresh_tools([original]))[0]
+            self.assertTrue(fresh.return_direct)
+            self.assertEqual(fresh.handle_tool_error, "tool failed")
+            self.assertEqual(fresh.handle_validation_error, "invalid arguments")
+            self.assertTrue(fresh.verbose)
+            self.assertEqual(fresh.callbacks, [audit])
+            self.assertIs(fresh.callbacks[0], audit)
+            self.assertEqual(fresh.extras, original.extras)
+            self.assertEqual(fresh.metadata["tenant"], "engineering")
+            self.assertEqual(fresh.metadata["authproxy"]["revision"], 8)
+            self.assertEqual(fresh.metadata["authproxy"]["readiness"], latest["readiness"])
+            self.assertEqual(fresh.tags, [
+                "authproxy", f"connection:{CONNECTION_ID}",
+                "toolset:tls_01example0000002", "host:audit",
+            ])
+
+            # The original wrapper retains its settings and generated tags.
+            self.assertEqual(original.metadata["authproxy"]["revision"], 99)
+            self.assertEqual(original.tags, [
+                "authproxy", f"connection:{CONNECTION_ID}",
+                f"toolset:{TOOL_SET_ID}", "host:audit",
+            ])
+            self.assertIsNot(fresh.callbacks, original.callbacks)
+            self.assertIsNot(fresh.tags, original.tags)
+            self.assertIsNot(fresh.metadata, original.metadata)
+            self.assertIsNot(fresh.extras, original.extras)
+
+            # Call through a compiled graph to verify that the callback still
+            # executes and observes the updated descriptor and host options.
+            messages = await run_node([fresh], [{
+                "name": fresh.name, "args": {"calendar": "eng"}, "id": "audit-call",
+            }])
+
+        self.assertEqual(len(audit.starts), 1)
+        tags, metadata = audit.starts[0]
+        self.assertIn("host:audit", tags)
+        self.assertEqual(metadata["tenant"], "engineering")
+        self.assertEqual(metadata["authproxy"]["revision"], 8)
+        self.assertEqual(len(audit.ends), 1)
+        self.assertEqual(audit.ends[0].artifact, result)
+        self.assertEqual(messages[0].artifact, result)
 
     async def test_failed_describe_leaves_original_collection_intact(self):
         first = descriptor()

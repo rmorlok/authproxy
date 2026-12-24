@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from hashlib import sha256
 import json
 import re
-from typing import Any
+from typing import Any, TypeVar, cast
 
 try:
     from langchain_core.messages import ToolMessage
@@ -33,6 +33,7 @@ __all__ = ["DEFAULT_SUPPORTED_IMAGE_TYPES", "ImageConverter", "load_tools", "ref
 
 _PAGE_SIZE = 5
 _MAX_NAME_LENGTH = 64
+_ToolT = TypeVar("_ToolT", StructuredTool, BaseTool)
 
 
 @dataclass(frozen=True)
@@ -49,6 +50,8 @@ class _ToolBinding:
     connection_id: str
     supported_image_types: frozenset[str]
     image_converter: ImageConverter | None
+    # Capture generated tags so refresh can replace them while retaining host tags.
+    generated_tags: tuple[str, ...]
 
     def __deepcopy__(self, memo: dict[int, Any]) -> "_ToolBinding":
         """Keep the captured client and policy shared when LangChain copies a tool.
@@ -201,7 +204,7 @@ def _wrap_tool(
     *,
     supported_image_types: frozenset[str],
     image_converter: ImageConverter | None,
-) -> StructuredTool:
+) -> _AuthProxyStructuredTool:
     """Capture a Tool revision, bound connection, and client in a native wrapper."""
     tool_id = descriptor["toolId"]
     try:
@@ -212,6 +215,10 @@ def _wrap_tool(
 
     metadata = _metadata(descriptor)
     connection_id = metadata["connection"]["id"]
+    name = _tool_name(descriptor["name"], tool_id)
+    tags = ["authproxy", f"connection:{connection_id}"]
+    if "toolSet" in metadata:
+        tags.append(f"toolset:{metadata['toolSet']['id']}")
     binding = _ToolBinding(
         client=client,
         tool_id=tool_id,
@@ -219,11 +226,8 @@ def _wrap_tool(
         connection_id=connection_id,
         supported_image_types=supported_image_types,
         image_converter=image_converter,
+        generated_tags=tuple(tags),
     )
-    name = _tool_name(descriptor["name"], tool_id)
-    tags = ["authproxy", f"connection:{connection_id}"]
-    if "toolSet" in metadata:
-        tags.append(f"toolset:{metadata['toolSet']['id']}")
 
     async def execute(
         arguments: dict[str, Any], tool_call_id: str | None
@@ -284,6 +288,30 @@ def _wrap_tool(
     )
     tool._binding = binding
     return tool
+
+
+def _copy_host_options(
+    original: _AuthProxyStructuredTool, replacement: _AuthProxyStructuredTool
+) -> None:
+    """Carry LangChain settings to a refreshed wrapper without changing either binding.
+
+    Keep callback handlers and host metadata values shared, but copy their
+    containers. AuthProxy-generated tags and metadata describe the new revision.
+    """
+    replacement.return_direct = original.return_direct
+    replacement.verbose = original.verbose
+    replacement.handle_tool_error = original.handle_tool_error
+    replacement.handle_validation_error = original.handle_validation_error
+    replacement.callbacks = (
+        original.callbacks.copy() if isinstance(original.callbacks, list) else original.callbacks
+    )
+    if original.extras is not None:
+        replacement.extras = original.extras.copy()
+    host_tags = [
+        tag for tag in original.tags or [] if tag not in original._binding.generated_tags
+    ]
+    replacement.tags = list(dict.fromkeys([*(replacement.tags or []), *host_tags]))
+    replacement.metadata = {**(original.metadata or {}), **(replacement.metadata or {})}
 
 
 async def load_tools(
@@ -351,8 +379,8 @@ async def load_tools(
 
 
 async def refresh_tools(
-    tools: Sequence[BaseTool], *, tool_ids: Iterable[str] | None = None
-) -> list[BaseTool]:
+    tools: Sequence[_ToolT], *, tool_ids: Iterable[str] | None = None
+) -> list[_ToolT]:
     """Return a new collection with selected AuthProxy wrappers refreshed.
 
     By default refresh every native AuthProxy wrapper in the collection. An
@@ -362,17 +390,25 @@ async def refresh_tools(
 
     Each refresh describes the Tool using its original client and current
     credentials, checks the bound connection, and builds a new wrapper with
-    the current revision and schema and the original image policy. Failures
-    leave the supplied collection intact. Use the returned list for both the
-    model binding and the execution registry at a safe point in the graph.
+    the current revision and schema, original image policy, and host LangChain
+    settings. Failures leave the supplied collection intact. Use the returned
+    list for both the model binding and the execution registry at a safe point
+    in the graph.
     Refresh never invokes a Tool or automatically retries a failed invocation.
     To re-evaluate discovery filters and membership, call load_tools instead.
     """
     # Snapshot the collection before awaiting network requests, and validate
     # selection using the captured bindings rather than public metadata.
-    originals = list(tools)
+    if isinstance(tools, (str, bytes, BaseTool)):
+        raise ValueError("tools must be a collection of LangChain BaseTool instances")
+    try:
+        originals: list[BaseTool] = list(tools)
+    except TypeError:
+        raise ValueError("tools must be a collection of LangChain BaseTool instances") from None
     available: set[str] = set()
     for tool in originals:
+        if not isinstance(tool, BaseTool):
+            raise ValueError("tools must contain only LangChain BaseTool instances")
         if isinstance(tool, _AuthProxyStructuredTool):
             tool_id = tool._binding.tool_id
             if tool_id in available:
@@ -384,31 +420,46 @@ async def refresh_tools(
     else:
         if isinstance(tool_ids, (str, bytes)):
             raise ValueError("tool_ids must be an iterable of Tool IDs")
+        try:
+            ids = iter(tool_ids)
+        except TypeError:
+            raise ValueError("tool_ids must be an iterable of Tool IDs") from None
         selected = set()
-        for tool_id in tool_ids:
+        for tool_id in ids:
             if not isinstance(tool_id, str) or tool_id not in available:
                 raise ValueError("tool_ids must identify AuthProxy wrappers in the collection")
             selected.add(tool_id)
 
-    refreshed: list[BaseTool] = []
+    # Detect collisions in the tools that will retain their names before
+    # any network request. Selected tools may be renamed by the server.
     names: set[str] = set()
+    for tool in originals:
+        if isinstance(tool, _AuthProxyStructuredTool) and tool._binding.tool_id in selected:
+            continue
+        if tool.name in names:
+            raise ValueError(f"duplicate function name in refreshed tools: {tool.name}")
+        names.add(tool.name)
+
+    refreshed: list[BaseTool] = []
     for tool in originals:
         if isinstance(tool, _AuthProxyStructuredTool) and tool._binding.tool_id in selected:
             binding = tool._binding
             descriptor = await binding.client.describe(binding.tool_id, schema="full")
             if descriptor["connection"]["id"] != binding.connection_id:
                 raise ProtocolError("Tool refresh returned a different connection")
-            tool = _wrap_tool(
+            replacement = _wrap_tool(
                 binding.client,
                 descriptor,
                 supported_image_types=binding.supported_image_types,
                 image_converter=binding.image_converter,
             )
-
-        # A renamed Tool must not collide with an existing function name in
-        # the model's function list or the execution registry.
-        if tool.name in names:
-            raise ValueError(f"duplicate function name in refreshed tools: {tool.name}")
-        names.add(tool.name)
+            _copy_host_options(tool, replacement)
+            # A renamed Tool must not shadow any retained or refreshed tool.
+            if replacement.name in names:
+                raise ValueError(f"duplicate function name in refreshed tools: {replacement.name}")
+            names.add(replacement.name)
+            tool = replacement
         refreshed.append(tool)
-    return refreshed
+    # A StructuredTool collection stays homogeneous because all replacements
+    # are StructuredTools. Mixed collections retain the BaseTool return type.
+    return cast(list[_ToolT], refreshed)

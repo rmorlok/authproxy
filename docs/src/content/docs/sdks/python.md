@@ -240,9 +240,12 @@ Omit `tool_ids` to refresh all AuthProxy wrappers in the list. An empty
 collection of IDs refreshes none. Each selected wrapper uses its original
 client's current credentials to request the full descriptor, checks that the
 Tool still refers to the same connection, and retains its image rendering
-settings. Unselected wrappers and ordinary LangChain tools in the list are
-reused. The function returns a new list and raises an error if any requested
-refresh fails, leaving the original list and wrappers intact.
+settings. Host-set LangChain options such as callbacks, `return_direct`, error
+handlers, extra tags, and metadata are retained. The refreshed descriptor
+supplies the Tool's new schema, description, and AuthProxy tags and metadata.
+Unselected wrappers and ordinary LangChain tools in the list are reused. The
+function returns a new list and raises an error if any requested refresh fails,
+leaving the original list and wrappers intact.
 
 Call `load_tools()` again instead to reapply a label selector or discover
 newly available Tools.
