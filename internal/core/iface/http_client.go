@@ -161,7 +161,8 @@ func (a HTTPClientActor) Agrees(contextActor authcore.IActorData) bool {
 // HTTPClientOptions configures one reusable connection HTTP client. Options are
 // captured at construction, so separate clients can attribute traffic differently
 // without changing their shared connection. Actor is required; the remaining
-// zero values select proxy traffic with no extra labels.
+// zero values select proxy traffic with no extra labels and the factory's
+// redirect policy.
 type HTTPClientOptions struct {
 	// RequestType classifies traffic for middleware and probe acceleration.
 	// Empty defaults to httpf.RequestTypeProxy.
@@ -174,6 +175,11 @@ type HTTPClientOptions struct {
 	// Actor attributes every request. Use ActingAs or WithoutActor; the zero
 	// value fails construction with ErrHTTPClientActorRequired.
 	Actor HTTPClientActor
+
+	// DisableRedirects returns the original redirect response and prevents a
+	// request to its Location, including after a credential retry. The caller
+	// owns the returned body.
+	DisableRedirects bool
 }
 
 // Normalize validates the options and returns a detached copy with the

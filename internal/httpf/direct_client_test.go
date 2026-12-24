@@ -4,9 +4,11 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"net/http/cookiejar"
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/rmorlok/authproxy/internal/apid"
 	aphttp "github.com/rmorlok/authproxy/internal/apjs/http"
@@ -182,20 +184,24 @@ func TestDirectClientSendEvidence(t *testing.T) {
 	}
 }
 
-// directNilFactory models a trusted factory that cannot supply a client.
-type directNilFactory struct{ F }
+// directFixedClientFactory models a trusted factory that returns the same
+// configured client for each capability, or nil when it cannot supply one.
+type directFixedClientFactory struct {
+	F
+	client *http.Client
+}
 
-// ForRequestInfo retains the nil-client fixture through attribution setup.
-func (f directNilFactory) ForRequestInfo(RequestInfo) F { return f }
+// ForRequestInfo retains the fixed-client fixture through attribution setup.
+func (f directFixedClientFactory) ForRequestInfo(RequestInfo) F { return f }
 
-// ForActor retains the nil-client fixture through actor setup.
-func (f directNilFactory) ForActor(Actor) F { return f }
+// ForActor retains the fixed-client fixture through actor setup.
+func (f directFixedClientFactory) ForActor(Actor) F { return f }
 
-// ForLabels retains the nil-client fixture through label setup.
-func (f directNilFactory) ForLabels(map[string]string) F { return f }
+// ForLabels retains the fixed-client fixture through label setup.
+func (f directFixedClientFactory) ForLabels(map[string]string) F { return f }
 
-// NewHTTPClient deliberately refuses to construct a transport capability.
-func (directNilFactory) NewHTTPClient() *http.Client { return nil }
+// NewHTTPClient returns the fixture's original client without copying it.
+func (f directFixedClientFactory) NewHTTPClient() *http.Client { return f.client }
 
 // directUpload records ownership release when local validation rejects a call.
 type directUpload struct {
@@ -217,7 +223,7 @@ func TestDirectClientInvalidInput(t *testing.T) {
 		{"factory", nil, DirectClientOptions{Namespace: "root", RequestType: RequestTypeGlobal}},
 		{"namespace", newTestFactory(), DirectClientOptions{RequestType: RequestTypeGlobal}},
 		{"type", newTestFactory(), DirectClientOptions{Namespace: "root", RequestType: "private-invalid"}},
-		{"client", directNilFactory{}, DirectClientOptions{Namespace: "root", RequestType: RequestTypeGlobal}},
+		{"client", directFixedClientFactory{}, DirectClientOptions{Namespace: "root", RequestType: RequestTypeGlobal}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			// Invalid attribution never reaches client dispatch or leaks its values.
@@ -266,4 +272,108 @@ func TestDirectClientPreservesResponseOnRedirectError(t *testing.T) {
 	require.NotNil(t, response)
 	require.Equal(t, http.StatusFound, response.StatusCode)
 	require.NoError(t, response.Body.Close())
+}
+
+// TestDirectClientCanStopAtRedirect checks that redirect stopping preserves
+// target send evidence and returns the first response body to the caller.
+func TestDirectClientCanStopAtRedirect(t *testing.T) {
+	const source = "https://example.test/source"
+	const destination = "https://elsewhere.test/destination"
+	var requests []string
+	var redirectBody *directUpload
+	target := directTarget{transport: sendEvidenceRoundTripper(func(req *http.Request) (*http.Response, error) {
+		requests = append(requests, req.URL.String())
+		if req.URL.String() != source {
+			return directResponse(req, http.StatusOK), nil
+		}
+		response := directResponse(req, http.StatusFound)
+		response.Header.Set("Location", destination)
+		redirectBody = &directUpload{Reader: strings.NewReader("redirect details")}
+		response.Body = redirectBody
+		return response, nil
+	})}
+	underlying := CreateFactory(nil, nil, target, nil).NewHTTPClient()
+	jar, err := cookiejar.New(nil)
+	require.NoError(t, err)
+	underlying.Jar = jar
+	underlying.Timeout = time.Second
+	var policyCalls int
+	underlying.CheckRedirect = func(*http.Request, []*http.Request) error {
+		policyCalls++
+		return nil
+	}
+	factory := directFixedClientFactory{client: underlying}
+	options := DirectClientOptions{Namespace: "root", RequestType: RequestTypeGlobal, DisableRedirects: true}
+	client, err := NewDirectClient(factory, options)
+	require.NoError(t, err)
+	require.Same(t, underlying.Transport, client.client.Transport)
+	require.Same(t, jar, client.client.Jar)
+	require.Equal(t, underlying.Timeout, client.client.Timeout)
+
+	// The opt-in client returns the live first response without following the
+	// destination or calling the original client policy.
+	response, state, err := client.Do(newRequest(t, http.MethodGet, source, ""))
+	require.NoError(t, err)
+	require.Equal(t, aphttp.SendStateSent, state)
+	require.Equal(t, http.StatusFound, response.StatusCode)
+	require.Equal(t, destination, response.Header.Get("Location"))
+	require.Equal(t, []string{source}, requests)
+	require.Zero(t, policyCalls)
+	require.False(t, redirectBody.closed)
+	content, err := io.ReadAll(response.Body)
+	require.NoError(t, err)
+	require.Equal(t, "redirect details", string(content))
+	require.NoError(t, response.Body.Close())
+	require.True(t, redirectBody.closed)
+
+	// Another capability from the same factory keeps its caller-defined policy.
+	options.DisableRedirects = false
+	regular, err := NewDirectClient(factory, options)
+	require.NoError(t, err)
+	response, state, err = regular.Do(newRequest(t, http.MethodGet, source, ""))
+	require.NoError(t, err)
+	require.NoError(t, response.Body.Close())
+	require.Equal(t, http.StatusOK, response.StatusCode)
+	require.Equal(t, aphttp.SendStateSent, state)
+	require.Equal(t, []string{source, source, destination}, requests)
+	require.Equal(t, 1, policyCalls)
+}
+
+// TestDirectClientClosesUnusedRedirectBody covers a body-preserving redirect
+// for which net/http opens a replay reader before consulting the policy.
+func TestDirectClientClosesUnusedRedirectBody(t *testing.T) {
+	const source = "https://example.test/source"
+	var sends int
+	target := directTarget{transport: sendEvidenceRoundTripper(func(req *http.Request) (*http.Response, error) {
+		sends++
+		require.Equal(t, source, req.URL.String())
+		require.NoError(t, req.Body.Close())
+		response := directResponse(req, http.StatusTemporaryRedirect)
+		response.Header.Set("Location", "/next")
+		return response, nil
+	})}
+	client, err := NewDirectClient(CreateFactory(nil, nil, target, nil), DirectClientOptions{
+		Namespace:        "root",
+		RequestType:      RequestTypeGlobal,
+		DisableRedirects: true,
+	})
+	require.NoError(t, err)
+	request := newRequest(t, http.MethodPost, source, "upload")
+	var replay *directUpload
+	request.GetBody = func() (io.ReadCloser, error) {
+		replay = &directUpload{Reader: strings.NewReader("upload")}
+		return replay, nil
+	}
+
+	// The redirect is returned without another send. If a second upload
+	// reader was opened, the policy owns and closes that unused reader.
+	response, state, err := client.Do(request)
+	require.NoError(t, err)
+	require.Equal(t, aphttp.SendStateSent, state)
+	require.Equal(t, http.StatusTemporaryRedirect, response.StatusCode)
+	require.NoError(t, response.Body.Close())
+	require.Equal(t, 1, sends)
+	if replay != nil {
+		require.True(t, replay.closed)
+	}
 }

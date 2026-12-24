@@ -23,6 +23,10 @@ type DirectClientOptions struct {
 	// Labels supplies copied user labels. As with ForLabels, protected apxy/
 	// entries are ignored and cannot replace captured actor attribution.
 	Labels map[string]string
+
+	// DisableRedirects returns the original redirect response and prevents a
+	// request to its Location. The caller owns the returned body.
+	DisableRedirects bool
 }
 
 // DirectClient bridges the instrumented factory to the shared HTTP budget
@@ -58,6 +62,9 @@ func NewDirectClient(factory F, options DirectClientOptions) (*DirectClient, err
 
 	if client == nil {
 		return nil, aphttp.ErrInvalidInput
+	}
+	if options.DisableRedirects {
+		client = WithoutRedirects(client)
 	}
 
 	return &DirectClient{client: client}, nil

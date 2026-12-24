@@ -135,13 +135,19 @@ func TestConnectionHTTPClientOptionsAreDetached(t *testing.T) {
 	for _, test := range []struct {
 		name             string
 		configured, want httpf.RequestType
+		disableRedirects bool
 	}{
-		{"default request type", "", httpf.RequestTypeProxy},
-		{"explicit request type", httpf.RequestTypeProbe, httpf.RequestTypeProbe},
+		{"default options", "", httpf.RequestTypeProxy, false},
+		{"explicit options", httpf.RequestTypeProbe, httpf.RequestTypeProbe, true},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			labels := map[string]string{"team": "captured"}
-			options := iface.HTTPClientOptions{RequestType: test.configured, Labels: labels, Actor: iface.ActingAs(actor)}
+			options := iface.HTTPClientOptions{
+				RequestType:      test.configured,
+				Labels:           labels,
+				Actor:            iface.ActingAs(actor),
+				DisableRedirects: test.disableRedirects,
+			}
 			proxy := &connectionHTTPClientTestProxy{do: func(*http.Request) (*http.Response, error) {
 				return &http.Response{StatusCode: 200, Body: http.NoBody}, nil
 			}}
@@ -151,12 +157,14 @@ func TestConnectionHTTPClientOptionsAreDetached(t *testing.T) {
 			// Edits after construction are invisible to the lazily built client.
 			labels["team"] = "caller mutation"
 			options.RequestType = httpf.RequestTypeGlobal
+			options.DisableRedirects = !options.DisableRedirects
 			request, err := http.NewRequest(http.MethodGet, "https://provider.example/items", nil)
 			require.NoError(t, err)
 			response, err := client.Do(request)
 			require.NoError(t, err)
 			require.NoError(t, response.Body.Close())
 			require.Equal(t, test.want, proxy.options.RequestType)
+			require.Equal(t, test.disableRedirects, proxy.options.DisableRedirects)
 			require.Equal(t, map[string]string{"team": "captured"}, proxy.options.Labels)
 			require.Same(t, actor, proxy.options.Actor.Actor())
 		})
