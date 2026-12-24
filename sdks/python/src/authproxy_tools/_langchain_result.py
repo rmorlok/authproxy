@@ -225,30 +225,41 @@ async def result_content(
     return blocks or [_text_block("Tool completed with no content.")]
 
 
-def failure_diagnostic(error: AuthProxyError | ValueError) -> dict[str, Any]:
-    """Produce a safe diagnostic when the client did not receive a ToolResult."""
-    code = "invocation_failed"
-    message = "AuthProxy Tool invocation failed."
-    may_have_executed = False
-    if isinstance(error, AuthProxyError):
-        may_have_executed = error.may_have_executed
+def failure_diagnostic(
+    error: AuthProxyError | ValueError, *, invocation: bool = True
+) -> dict[str, Any]:
+    """Produce a safe diagnostic for a failed discovery or invocation request.
+
+    Invocation may have reached an upstream system. Discovery is read-only,
+    so its diagnostics always indicate that Tool execution has not started.
+    """
+    operation = "invocation" if invocation else "discovery"
+    code = f"{operation}_failed"
+    message = f"AuthProxy Tool {operation} failed."
+    may_have_executed = (
+        invocation and isinstance(error, AuthProxyError) and error.may_have_executed
+    )
     if isinstance(error, APIError):
         code = _API_ERROR_CODES.get(error.status_code, code)
         message = f"AuthProxy API returned HTTP {error.status_code}."
         if error.status_code == 409:
-            message = (
-                "Tool revision changed. Refresh the Tool descriptor before trying again."
-            )
+            if invocation:
+                message = (
+                    "Tool revision changed. Refresh the Tool descriptor before trying again."
+                )
+            else:
+                code = "discovery_conflict"
+                message = "AuthProxy Tool discovery returned a conflict."
     elif isinstance(error, CredentialError):
         code = "authentication_failed"
         message = "Could not obtain an AuthProxy bearer token."
     elif isinstance(error, TransportError):
-        message = "Could not transfer the AuthProxy invocation request or response."
+        message = f"Could not transfer the AuthProxy {operation} request or response."
     elif isinstance(error, ProtocolError):
-        message = "AuthProxy returned an unusable or mismatched invocation response."
+        message = f"AuthProxy returned an unusable or mismatched {operation} response."
     elif isinstance(error, ValueError):
         code = "local_error"
-        message = "Invalid Tool invocation arguments."
+        message = f"Invalid Tool {operation} arguments."
 
     diagnostic = {
         "code": code,
