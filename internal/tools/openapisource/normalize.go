@@ -33,12 +33,12 @@ type NormalizationLimits struct {
 // retrieval and base identities for offline reference resolution. Treat this
 // capture as private because its documents and addresses can contain secrets.
 type Normalized struct {
-	Document             common.RawJSON
-	DocumentURI          string
-	BaseURI              string
-	References           map[string]common.RawJSON
-	Version              string // The source's Swagger or OpenAPI version string.
-	NormalizationVersion int
+	Document             common.RawJSON            `json:"document"`
+	DocumentURI          string                    `json:"documentUri,omitempty"`
+	BaseURI              string                    `json:"baseUri,omitempty"`
+	References           map[string]common.RawJSON `json:"references,omitempty"`
+	Version              string                    `json:"sourceVersion"` // The declared Swagger or OpenAPI version.
+	NormalizationVersion int                       `json:"normalizationVersion"`
 }
 
 // Normalize decodes the captured root and reference documents as JSON or YAML.

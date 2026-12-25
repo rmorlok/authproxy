@@ -141,3 +141,22 @@ duplicate anchors within one resource are errors. Both `$anchor` and
 `$dynamicAnchor` can be the target of static lookup. The compiler handles
 dynamic scope and validation. See the
 [JSON Schema resource and anchor rules](https://json-schema.org/draft/2020-12/json-schema-core#section-8.2).
+
+## Prepare a source snapshot
+
+`EncodeSnapshot` packages a normalized capture into a versioned JSON payload
+and returns its content digest. The size limit includes the envelope, URIs,
+entry document, and reference bundle. The core snapshot adapter encrypts the
+payload with the ToolSet's namespace key for storage.
+
+For example, reordering properties or changing indentation in an OpenAPI
+document produces the same digest when the normalized capture is identical.
+Changing a bundled schema or its URI changes the digest. Import diagnostics
+belong to the generation's report, so a new report can accompany the same
+source content.
+
+After decryption, `DecodeSnapshot` checks the byte limit and digest, then
+restores the source and normalization versions and the captured documents.
+It keeps the configured base URI so offline lookup can apply a relative
+`$self` once when rebuilding the reference index. The payload, including URI
+queries, stays private.
