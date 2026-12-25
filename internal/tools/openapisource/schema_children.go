@@ -12,7 +12,10 @@ var schemaPointerTokenEscaper = strings.NewReplacer("~", "~0", "/", "~1")
 // JSON Schema 2020-12 vocabularies, in unspecified order. Each suffix is a
 // JSON Pointer relative to schema. Keyword containers and child values must
 // have the expected shape. Examples, defaults, and extension values are opaque.
-func visitSchemaChildren(schema map[string]any, visit func(pointerSuffix string, value any) error) error {
+func visitSchemaChildren(
+	schema map[string]any,
+	visit func(pointerSuffix string, value any) error,
+) error {
 	visitChild := func(pointerSuffix string, value any) error {
 		switch value.(type) {
 		case map[string]any, bool:
@@ -23,7 +26,13 @@ func visitSchemaChildren(schema map[string]any, visit func(pointerSuffix string,
 	}
 
 	// The standard metaschema retains definitions as a compatibility alias for $defs.
-	for _, keyword := range []string{"$defs", "definitions", "dependentSchemas", "patternProperties", "properties"} {
+	for _, keyword := range []string{
+		"$defs",
+		"definitions",
+		"dependentSchemas",
+		"patternProperties",
+		"properties",
+	} {
 		raw, present := schema[keyword]
 		if !present {
 			continue
@@ -57,8 +66,17 @@ func visitSchemaChildren(schema map[string]any, visit func(pointerSuffix string,
 
 	// In 2020-12, items is a single schema and prefixItems describes tuple positions.
 	for _, keyword := range []string{
-		"additionalProperties", "contains", "contentSchema", "else", "if", "items",
-		"not", "propertyNames", "then", "unevaluatedItems", "unevaluatedProperties",
+		"additionalProperties",
+		"contains",
+		"contentSchema",
+		"else",
+		"if",
+		"items",
+		"not",
+		"propertyNames",
+		"then",
+		"unevaluatedItems",
+		"unevaluatedProperties",
 	} {
 		if child, present := schema[keyword]; present {
 			if err := visitChild("/"+keyword, child); err != nil {
