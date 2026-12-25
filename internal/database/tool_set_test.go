@@ -427,17 +427,27 @@ func TestToolSetNamespaceLabelPropagation(t *testing.T) {
 // TestToolSetMigrationReversibility preserves unrelated namespace rows while
 // removing and recreating the new logical-resource table on either provider.
 func TestToolSetMigrationReversibility(t *testing.T) {
-	_, db := MustApplyBlankTestDbConfig(t, nil)
+	_, db, raw := MustApplyBlankTestDbConfigRaw(t, nil)
 	ctx := context.Background()
 	require.NoError(t, db.CreateNamespace(ctx, &Namespace{Path: "root.preserved"}))
 	before := toolSetForDatabaseTest("root.preserved", "before")
 	require.NoError(t, db.CreateToolSet(ctx, before))
 	migrateDatabaseToVersion(t, db.(*service), 16)
-	_, err := db.GetNamespace(ctx, "root.preserved")
-	require.NoError(t, err)
-	// Migrate past the outbox migrations so the write below can record its
-	// change.
+
+	// Version 16 predates deletion metadata. Check the live row using columns
+	// from that schema before reading it through the current model again.
+	var state NamespaceState
+	require.NoError(t, raw.QueryRowContext(ctx,
+		"SELECT state FROM namespaces WHERE path = 'root.preserved' AND deleted_at IS NULL",
+	).Scan(&state))
+	require.Equal(t, NamespaceStateActive, state)
+
 	migrateDatabaseToLatest(t, db.(*service))
+	ns, err := db.GetNamespace(ctx, "root.preserved")
+	require.NoError(t, err)
+	require.Nil(t, ns.DeletionID)
+	require.Nil(t, ns.DeletionRoot)
+	require.Nil(t, ns.DeletionDeadline)
 	_, err = db.GetToolSet(ctx, before.Id)
 	require.ErrorIs(t, err, ErrNotFound)
 	require.NoError(t, db.CreateToolSet(ctx, toolSetForDatabaseTest("root.preserved", "after")))

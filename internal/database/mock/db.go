@@ -289,6 +289,21 @@ func (mr *MockDBMockRecorder) BatchUpdateReEncryptedFields(ctx, updates interfac
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "BatchUpdateReEncryptedFields", reflect.TypeOf((*MockDB)(nil).BatchUpdateReEncryptedFields), ctx, updates)
 }
 
+// BeginNamespaceDeletion mocks base method.
+func (m *MockDB) BeginNamespaceDeletion(ctx context.Context, path string, grace time.Duration, validate func([]string) error) (*database.NamespaceDeletion, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "BeginNamespaceDeletion", ctx, path, grace, validate)
+	ret0, _ := ret[0].(*database.NamespaceDeletion)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// BeginNamespaceDeletion indicates an expected call of BeginNamespaceDeletion.
+func (mr *MockDBMockRecorder) BeginNamespaceDeletion(ctx, path, grace, validate interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "BeginNamespaceDeletion", reflect.TypeOf((*MockDB)(nil).BeginNamespaceDeletion), ctx, path, grace, validate)
+}
+
 // CheckNonceValidAndMarkUsed mocks base method.
 func (m *MockDB) CheckNonceValidAndMarkUsed(ctx context.Context, nonce apid.ID, retainRecordUntil time.Time) (bool, error) {
 	m.ctrl.T.Helper()
@@ -1606,6 +1621,36 @@ func (m *MockDB) ListKeysFromCursor(ctx context.Context, cursor string) (databas
 func (mr *MockDBMockRecorder) ListKeysFromCursor(ctx, cursor interface{}) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListKeysFromCursor", reflect.TypeOf((*MockDB)(nil).ListKeysFromCursor), ctx, cursor)
+}
+
+// ListNamespaceDeletionLeaves mocks base method.
+func (m *MockDB) ListNamespaceDeletionLeaves(ctx context.Context, deletionID, after string) ([]string, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "ListNamespaceDeletionLeaves", ctx, deletionID, after)
+	ret0, _ := ret[0].([]string)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// ListNamespaceDeletionLeaves indicates an expected call of ListNamespaceDeletionLeaves.
+func (mr *MockDBMockRecorder) ListNamespaceDeletionLeaves(ctx, deletionID, after interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListNamespaceDeletionLeaves", reflect.TypeOf((*MockDB)(nil).ListNamespaceDeletionLeaves), ctx, deletionID, after)
+}
+
+// ListNamespaceDeletionRoots mocks base method.
+func (m *MockDB) ListNamespaceDeletionRoots(ctx context.Context, under, after string) ([]database.NamespaceDeletion, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "ListNamespaceDeletionRoots", ctx, under, after)
+	ret0, _ := ret[0].([]database.NamespaceDeletion)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// ListNamespaceDeletionRoots indicates an expected call of ListNamespaceDeletionRoots.
+func (mr *MockDBMockRecorder) ListNamespaceDeletionRoots(ctx, under, after interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListNamespaceDeletionRoots", reflect.TypeOf((*MockDB)(nil).ListNamespaceDeletionRoots), ctx, under, after)
 }
 
 // ListNamespacesBuilder mocks base method.

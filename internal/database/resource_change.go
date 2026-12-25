@@ -460,7 +460,7 @@ func (s *service) updateLiveRowAndRecord(
 }
 
 // updateAndRecordEach runs update, which may match any number of rows of one
-// kind keyed by id, and records a change with aspects for every row it
+// kind, and records a change with aspects for every row it
 // updated. It returns how many rows were updated. It is for bulk writes, such
 // as retiring every Tool a ToolSet binding installed, where each changed row
 // is its own resource.
@@ -469,8 +469,13 @@ func (r *resourceChangeRecorder) updateAndRecordEach(
 	kind ResourceChangeKind,
 	aspects ResourceChangeAspects,
 ) (int, error) {
+	// Namespaces use their own path as identity and have no separate resource ID.
+	returning := "RETURNING id, namespace"
+	if kind == ResourceChangeKindNamespace {
+		returning = "RETURNING NULL, path"
+	}
 	rows, err := update.
-		Suffix("RETURNING id, namespace").
+		Suffix(returning).
 		RunWith(r.tx).
 		QueryContext(r.ctx)
 	if err != nil {

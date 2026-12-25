@@ -71,6 +71,15 @@ type DB interface {
 	GetNamespace(ctx context.Context, path string) (*Namespace, error)
 	CreateNamespace(ctx context.Context, ns *Namespace) error
 	EnsureNamespaceByPath(ctx context.Context, path string) error
+	// BeginNamespaceDeletion validates the complete locked scope before marking
+	// a subtree destroying or joining an existing operation.
+	BeginNamespaceDeletion(ctx context.Context, path string, grace time.Duration, validate func(paths []string) error) (*NamespaceDeletion, error)
+	// ListNamespaceDeletionRoots pages pending operations globally (under is
+	// empty) or strictly below under. Both listings resume after the last path.
+	ListNamespaceDeletionRoots(ctx context.Context, under, after string) ([]NamespaceDeletion, error)
+	// ListNamespaceDeletionLeaves pages paths with no live descendants, even
+	// descendants claimed by a different operation.
+	ListNamespaceDeletionLeaves(ctx context.Context, deletionID, after string) ([]string, error)
 	DeleteNamespace(ctx context.Context, path string) error
 	SetNamespaceState(ctx context.Context, path string, state NamespaceState) error
 	SetNamespaceKeyId(ctx context.Context, path string, ekId *apid.ID) (*Namespace, error)

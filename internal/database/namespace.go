@@ -22,7 +22,7 @@ import (
 
 const NamespacesTable = "namespaces"
 
-// Namespace is the grouping of resources within AuthProxy.
+// Namespace groups resources at one immutable path in the namespace tree.
 type Namespace struct {
 	Path                      string
 	depth                     uint64
@@ -34,12 +34,21 @@ type Namespace struct {
 	CreatedAt                 time.Time
 	UpdatedAt                 time.Time
 	DeletedAt                 *time.Time
+
+	// DeletionID identifies the operation that claimed this row. Legacy
+	// destroying rows without an ID do not authorize a cleanup workflow.
+	DeletionID *string
+	// DeletionRoot is the requested path shared by the operation's rows.
+	DeletionRoot *string
+	// DeletionDeadline is the absolute cutoff for graceful cleanup, including retries.
+	DeletionDeadline *time.Time
 }
 
 func (ns *Namespace) GetNamespace() string {
 	return ns.Path
 }
 
+// cols lists the stored columns in the order shared by fields and values.
 func (ns *Namespace) cols() []string {
 	return []string{
 		"path",
@@ -52,9 +61,13 @@ func (ns *Namespace) cols() []string {
 		"created_at",
 		"updated_at",
 		"deleted_at",
+		"deletion_id",
+		"deletion_root",
+		"deletion_deadline",
 	}
 }
 
+// fields returns scan destinations for a namespace selected with cols.
 func (ns *Namespace) fields() []any {
 	return []any{
 		&ns.Path,
@@ -67,9 +80,13 @@ func (ns *Namespace) fields() []any {
 		&ns.CreatedAt,
 		&ns.UpdatedAt,
 		&ns.DeletedAt,
+		&ns.DeletionID,
+		&ns.DeletionRoot,
+		&ns.DeletionDeadline,
 	}
 }
 
+// values returns the insert values corresponding to cols.
 func (ns *Namespace) values() []any {
 	return []any{
 		ns.Path,
@@ -82,6 +99,9 @@ func (ns *Namespace) values() []any {
 		ns.CreatedAt,
 		ns.UpdatedAt,
 		ns.DeletedAt,
+		ns.DeletionID,
+		ns.DeletionRoot,
+		ns.DeletionDeadline,
 	}
 }
 
@@ -249,7 +269,7 @@ func (s *service) readNamespaceByPath(
 			"deleted_at": nil,
 		}).
 		Suffix(lock).
-		RunWith(tx).QueryRow().
+		RunWith(tx).QueryRowContext(ctx).
 		Scan(result.fields()...)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
@@ -389,7 +409,13 @@ func (s *service) createNamespace(
 	)
 }
 
+// CreateNamespace inserts a namespace and records its creation. Only the
+// subtree deletion transaction may assign an operation to a namespace.
 func (s *service) CreateNamespace(ctx context.Context, ns *Namespace) error {
+	if ns.DeletionID != nil || ns.DeletionRoot != nil || ns.DeletionDeadline != nil {
+		return errors.New("cannot set deletion metadata when creating a namespace")
+	}
+
 	ns.normalize()
 	if err := ns.Validate(); err != nil {
 		return err

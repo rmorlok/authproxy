@@ -218,6 +218,15 @@ func TestEveryResourceKindRecordsChanges(t *testing.T) {
 		require.NoError(t, f.s.DeleteNamespace(f.ctx, "root.ns.a.b"))
 		require.NoError(t, f.s.DeleteNamespace(f.ctx, "root.ns.a.b"))
 		require.Equal(t, []ResourceChangeRecord{at("root.ns.a.b", aDeleted)}, drain())
+
+		// Starting deletion records each live path once, even on retry.
+		allow := func([]string) error { return nil }
+		_, err = f.s.BeginNamespaceDeletion(f.ctx, "root.ns", time.Minute, allow)
+		require.NoError(t, err)
+		require.ElementsMatch(t, []ResourceChangeRecord{at("root.ns", aState), at("root.ns.a", aState)}, drain())
+		_, err = f.s.BeginNamespaceDeletion(f.ctx, "root.ns", time.Minute, allow)
+		require.NoError(t, err)
+		require.Empty(t, drain())
 	})
 
 	t.Run("connector", func(t *testing.T) {
