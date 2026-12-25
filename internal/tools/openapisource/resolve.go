@@ -175,7 +175,13 @@ func (r *ReferenceResolver) documentByURI(raw string) (*referenceDocument, error
 
 // newReferenceTarget encodes a selected value without exposing the index's
 // internal tree or any private value in an encoding error.
-func newReferenceTarget(ctx context.Context, document *referenceDocument, base *url.URL, pointer string, value any) (*ReferenceTarget, error) {
+func newReferenceTarget(
+	ctx context.Context,
+	document *referenceDocument,
+	base *url.URL,
+	pointer string,
+	value any,
+) (*ReferenceTarget, error) {
 	raw, err := json.Marshal(value)
 	if err != nil {
 		return nil, errors.New("OpenAPI reference target could not be encoded as JSON")
