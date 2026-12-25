@@ -38,6 +38,43 @@ func TestNormalizeOpenAPIVersions(t *testing.T) {
 	}
 }
 
+// TestNormalizeYAML12Directive checks YAML 1.2 version declarations on root
+// and reference documents while preserving a directive-shaped scalar.
+func TestNormalizeYAML12Directive(t *testing.T) {
+	const referenceURI = "urn:example:models"
+	acquired := &Acquired{
+		Document: []byte("\xef\xbb\xbf# Provider document\r\n%YAML 1.2 # Version\r\n---\r\nopenapi: 3.1.0\r\nx-note: |-\r\n  %YAML 1.2\r\n"),
+		References: map[string][]byte{
+			referenceURI: []byte("%YAML 1.2\n---\nItem: {type: object}\n"),
+		},
+	}
+
+	// Accept the version declarations and retain the literal scalar text.
+	result, err := Normalize(t.Context(), acquired, normalizationLimits())
+	require.NoError(t, err)
+	require.Equal(t, `{"openapi":"3.1.0","x-note":"%YAML 1.2"}`, string(result.Document))
+	require.Equal(t, `{"Item":{"type":"object"}}`, string(result.References[referenceURI]))
+}
+
+// TestNormalizeYAMLLeadingZeroIntegers covers integer values, forced strings,
+// and mappings whose keys retain the authored scalar spelling.
+func TestNormalizeYAMLLeadingZeroIntegers(t *testing.T) {
+	acquired := &Acquired{Document: []byte(`openapi: 3.1.0
+x-schema:
+  default: &mode 0644
+  enum: [010, 020, 0800, +0007, -0012, 0000, 0009007199254740993, !!int 00019, 0o644]
+  examples: ["0644", !!str 0644, *mode]
+x-keys:
+  *mode: from alias
+  0645: from literal
+`)}
+
+	// Compare encoded bytes so integer precision and scalar types are tested.
+	result, err := Normalize(t.Context(), acquired, normalizationLimits())
+	require.NoError(t, err)
+	require.Equal(t, `{"openapi":"3.1.0","x-keys":{"0644":"from alias","0645":"from literal"},"x-schema":{"default":644,"enum":[10,20,800,7,-12,0,9007199254740993,19,420],"examples":["0644","0644",644]}}`, string(result.Document))
+}
+
 // TestNormalizePreservesSourceValues checks deterministic JSON, detached
 // buffers, and exact identities for a mixed JSON and YAML capture.
 func TestNormalizePreservesSourceValues(t *testing.T) {
@@ -112,6 +149,8 @@ func TestNormalizeRejectsMalformedDocuments(t *testing.T) {
 		{"invalid YAML integer tag", "openapi: 3.1.0\nprivate-provider: !!int 1.5\n"},
 		{"invalid YAML tagged key", "openapi: 3.1.0\n!!int private-provider: 1\n"},
 		{"invalid YAML merge key", "openapi: 3.1.0\n!!merge private-provider: {paths: {}}\n"},
+		{"YAML directive without document start", "%YAML 1.2\nopenapi: 3.1.0\n"},
+		{"duplicate YAML directives", "%YAML 1.2\n%YAML 1.2\n---\nopenapi: 3.1.0\n"},
 		{"multiple YAML documents", "openapi: 3.1.0\n---\nprivate-provider: value\n"},
 		{"recursive YAML alias", "openapi: 3.1.0\nprivate-provider: &loop [*loop]\n"},
 		{"malformed input", "openapi: 3.1.0\nprivate-provider: [\n"},
@@ -181,6 +220,14 @@ func TestNormalizeBoundsResourceUse(t *testing.T) {
 	bounded := normalizationLimits()
 	bounded.MaxOutputBytes = 400
 	result, err := Normalize(t.Context(), &Acquired{Document: []byte(yaml)}, bounded)
+	require.ErrorIs(t, err, ErrNormalizationLimit)
+	require.Nil(t, result)
+
+	// Allow enough input and output bytes to isolate the numeric digit limit.
+	yaml = "openapi: 3.1.0\nx-value: 0" + strings.Repeat("1", common.MaxJSONSchemaNumberDigits+1) + "\n"
+	bounded.MaxInputBytes = len(yaml)
+	bounded.MaxOutputBytes = len(yaml) * 2
+	result, err = Normalize(t.Context(), &Acquired{Document: []byte(yaml)}, bounded)
 	require.ErrorIs(t, err, ErrNormalizationLimit)
 	require.Nil(t, result)
 }

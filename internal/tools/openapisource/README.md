@@ -50,6 +50,11 @@ For example, a captured YAML schema value `maximum: 9007199254740993` becomes
 `false` stays a boolean. A root `$ref` of `models.yaml#/Calendar` keeps its exact
 value and the base URI needed to resolve it during import.
 
+YAML documents may start with a `%YAML 1.2` directive followed by `---`. Plain
+integer values with leading zeros are decimal, so `default: 0644` becomes
+`{"default":644}`. To keep the zeros in a string value, write `default: "0644"`
+or `default: !!str 0644`. YAML scalar mapping keys keep their original text.
+
 Use aggregate input and normalized output byte limits and per-document depth
 and value limits. YAML keys and expanded aliases count toward traversal work,
 including the scalar bytes repeated by each alias. Duplicate keys, additional

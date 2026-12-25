@@ -16,7 +16,8 @@ import (
 // with the raw input limit it bounds expanded nodes, depth, and scalar bytes
 // before building the JSON tree. MaxValues counts YAML keys and alias nodes
 // as well as values. Mapping keys retain their scalar text, and JSON-compatible
-// numbers retain their spelling and precision.
+// numbers retain their spelling and precision. Leading-zero decimal integers
+// use YAML 1.2 semantics and are converted to JSON number syntax.
 func DecodeBoundedYAML(ctx context.Context, raw []byte, limits JSONDecodeLimits, maxExpandedBytes int) (any, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -27,7 +28,7 @@ func DecodeBoundedYAML(ctx context.Context, raw []byte, limits JSONDecodeLimits,
 	if !utf8.Valid(raw) {
 		return nil, errors.New("invalid YAML encoding")
 	}
-	decoder := yaml.NewDecoder(bytes.NewReader(raw))
+	decoder := yaml.NewDecoder(bytes.NewReader(yamlWithSupportedVersion(raw)))
 	var node yaml.Node
 	if err := decoder.Decode(&node); err != nil {
 		return nil, err
@@ -51,7 +52,7 @@ func DecodeBoundedYAML(ctx context.Context, raw []byte, limits JSONDecodeLimits,
 	// The budget walk detects duplicate keys and alias cycles in one pass.
 	// Decoding into a native YAML map first would repeat expansion and use
 	// the YAML decoder's pairwise duplicate-key checks on wide mappings.
-	value, err := yamlNodeJSONValue(node.Content[0])
+	value, err := yamlNodeJSONValue(node.Content[0], reader.scalarNumbers)
 	if err != nil {
 		return nil, err
 	}
@@ -68,7 +69,8 @@ type yamlBudget struct {
 	maxDepth             int
 	remainingNodes       int
 	remainingScalarBytes int
-	aliasTargets         map[*yaml.Node]bool // Targets on the current traversal path.
+	aliasTargets         map[*yaml.Node]bool        // Targets on the current traversal path.
+	scalarNumbers        map[*yaml.Node]json.Number // Normalized numbers for value positions. Keys still use node.Value.
 }
 
 // check admits one YAML node and its reachable descendants. Depth counts
@@ -157,17 +159,32 @@ func (r *yamlBudget) checkScalar(node *yaml.Node) error {
 		node.Tag = "!!str"
 		return nil
 	}
-	if jsonNumberText.MatchString(node.Value) && (tag == "!!int" || tag == "!!float" || (tag == "!!str" && node.Style == 0)) {
-		if tag == "!!int" && strings.ContainsAny(node.Value, ".eE") {
-			return errors.New("expected an integer for YAML integer tag")
+	// yaml.v3 can resolve a leading-zero decimal as octal, float, or string.
+	// Keep its canonical number separately because an alias may use the same
+	// scalar as a mapping key, where the original spelling is significant.
+	if tag == "!!int" || tag == "!!float" || (tag == "!!str" && node.Style == 0) {
+		if number, ok := yamlLeadingZeroDecimal(node.Value); ok {
+			if !JSONNumberWithinLimit(number) {
+				return ErrJSONDecodeLimit
+			}
+			if r.scalarNumbers == nil {
+				r.scalarNumbers = make(map[*yaml.Node]json.Number)
+			}
+			r.scalarNumbers[node] = number
+			return nil
 		}
-		if !JSONNumberWithinLimit(json.Number(node.Value)) {
-			return ErrJSONDecodeLimit
+		if jsonNumberText.MatchString(node.Value) {
+			if tag == "!!int" && strings.ContainsAny(node.Value, ".eE") {
+				return errors.New("expected an integer for YAML integer tag")
+			}
+			if !JSONNumberWithinLimit(json.Number(node.Value)) {
+				return ErrJSONDecodeLimit
+			}
+			if tag == "!!str" {
+				node.Tag = "!!float"
+			}
+			return nil
 		}
-		if tag == "!!str" {
-			node.Tag = "!!float"
-		}
-		return nil
 	}
 	switch tag {
 	case "!!str":
@@ -188,4 +205,29 @@ func (r *yamlBudget) checkScalar(node *yaml.Node) error {
 	default:
 		return errors.New("unsupported YAML scalar tag")
 	}
+}
+
+// yamlLeadingZeroDecimal recognizes a signed or unsigned digit-only scalar
+// with redundant leading zeroes. It returns exact JSON integer text.
+func yamlLeadingZeroDecimal(value string) (json.Number, bool) {
+	digits := value
+	if strings.HasPrefix(digits, "+") || strings.HasPrefix(digits, "-") {
+		digits = digits[1:]
+	}
+	if len(digits) < 2 || digits[0] != '0' {
+		return "", false
+	}
+	for i := range len(digits) {
+		if digits[i] < '0' || digits[i] > '9' {
+			return "", false
+		}
+	}
+	digits = strings.TrimLeft(digits, "0")
+	if digits == "" {
+		return "0", true
+	}
+	if value[0] == '-' {
+		return json.Number("-" + digits), true
+	}
+	return json.Number(digits), true
 }
