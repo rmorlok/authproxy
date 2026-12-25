@@ -952,6 +952,22 @@ func (mr *MockDBMockRecorder) EnumerateOAuth2TokensExpiringWithin(ctx, duration,
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "EnumerateOAuth2TokensExpiringWithin", reflect.TypeOf((*MockDB)(nil).EnumerateOAuth2TokensExpiringWithin), ctx, duration, callback)
 }
 
+// FirstResourceEventSince mocks base method.
+func (m *MockDB) FirstResourceEventSince(ctx context.Context, since time.Time) (int64, bool, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "FirstResourceEventSince", ctx, since)
+	ret0, _ := ret[0].(int64)
+	ret1, _ := ret[1].(bool)
+	ret2, _ := ret[2].(error)
+	return ret0, ret1, ret2
+}
+
+// FirstResourceEventSince indicates an expected call of FirstResourceEventSince.
+func (mr *MockDBMockRecorder) FirstResourceEventSince(ctx, since interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "FirstResourceEventSince", reflect.TypeOf((*MockDB)(nil).FirstResourceEventSince), ctx, since)
+}
+
 // GetActiveApiKeyCredential mocks base method.
 func (m *MockDB) GetActiveApiKeyCredential(ctx context.Context, connectionId apid.ID) (*database.ApiKeyCredential, error) {
 	m.ctrl.T.Helper()

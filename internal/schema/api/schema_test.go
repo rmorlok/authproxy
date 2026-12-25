@@ -94,6 +94,8 @@ func TestSchemaSamples(t *testing.T) {
 		{name: "view notification", ref: "./schema.json#/$defs/NotificationViewAction", file: "valid-view-notification.json"},
 		{name: "batch view notifications", ref: "./schema.json#/$defs/NotificationBatchViewAction", file: "valid-batch-view-notifications.json"},
 		{name: "search resources", ref: "./schema.json#/$defs/SearchResourcesResponse", file: "valid-search-resources.json"},
+		{name: "list resource events", ref: "./schema.json#/$defs/ListResourceEventsResponse", file: "valid-list-resource-events.json"},
+		{name: "resource events gone", ref: "./schema.json#/$defs/ResourceEventsGoneResponse", file: "valid-resource-events-gone.json"},
 		{name: "list namespaces", ref: "./schema.json#/$defs/ListNamespacesResponse", file: "valid-list-namespaces.json"},
 		{name: "actor", ref: "./schema.json#/$defs/Actor", file: "valid-actor.json"},
 		{name: "create actor", ref: "./schema.json#/$defs/CreateActorRequest", file: "valid-create-actor.json"},

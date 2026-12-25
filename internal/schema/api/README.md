@@ -43,6 +43,16 @@ the existing outer HTTP status/error behavior. See the public
 [proxying guide](https://docs.authproxy.net/sdks/proxying/#target-send-evidence)
 for the cumulative semantics and client retry considerations.
 
+## Resource event stream
+
+`ListResourceEventsResponseJson` is the `ResourceEventList` returned by
+`GET /resource-events`. A `ResourceEvent` names a changed resource and the
+aspects that changed, never their values. It is unrelated to `RequestEvent`,
+which records a proxied HTTP request. `metadata.continue` is always present,
+because the stream has no end; `metadata.caughtUp` says whether more is waiting.
+`ResourceEventsGoneResponseJson` is the `410` body, with the oldest sequence
+still retained.
+
 ## Tool management lists
 
 `ListToolsResponseJson` is the `ToolList` envelope returned by `GET /tools`.

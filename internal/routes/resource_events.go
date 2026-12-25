@@ -1,0 +1,368 @@
+package routes
+
+import (
+	"context"
+	"log/slog"
+	"net/http"
+	"strconv"
+	"time"
+
+	"github.com/gin-gonic/gin"
+	auth "github.com/rmorlok/authproxy/internal/apauth/service"
+	"github.com/rmorlok/authproxy/internal/apgin"
+	"github.com/rmorlok/authproxy/internal/database"
+	"github.com/rmorlok/authproxy/internal/httperr"
+	schemaapi "github.com/rmorlok/authproxy/internal/schema/api"
+	schemaapiopenapi "github.com/rmorlok/authproxy/internal/schema/api/openapi"
+	actorschema "github.com/rmorlok/authproxy/internal/schema/resources/actor"
+	"github.com/rmorlok/authproxy/internal/schema/resources/meta"
+)
+
+var (
+	_ = schemaapiopenapi.ListResourceEventsResponseJson{}
+	_ = schemaapiopenapi.ResourceEventsGoneResponseJson{}
+)
+
+const (
+	resourceEventDefaultLimit = 100
+	resourceEventMaxLimit     = 500
+
+	// resourceEventWindow is the most sequences one request scans. Sequences
+	// have no gaps, so it bounds the rows read however few of them match.
+	resourceEventWindow = 10_000
+
+	// resourceEventFromLatest is the from value that skips everything already
+	// published.
+	resourceEventFromLatest = "latest"
+)
+
+// ListResourceEventsRequestQueryParams are the parameters of
+// GET /resource-events. Continue carries the position and filters of an
+// earlier response, so only Limit can be combined with it.
+type ListResourceEventsRequestQueryParams struct {
+	Continue    *string  `form:"continue"`
+	After       *string  `form:"after"`
+	From        *string  `form:"from"`
+	Kinds       []string `form:"kind"`
+	Changes     []string `form:"changes"`
+	Namespace   *string  `form:"namespace"`
+	ResourceIds []string `form:"resourceId"`
+	ActorIds    []string `form:"actorId"`
+	Limit       *int     `form:"limit"`
+}
+
+// resourceEventReader is the part of the database the event stream needs.
+type resourceEventReader interface {
+	ListResourceEvents(ctx context.Context, q database.ResourceEventQuery) ([]database.ResourceEvent, error)
+	GetResourceEventBounds(ctx context.Context) (*database.ResourceEventBounds, error)
+	FirstResourceEventSince(ctx context.Context, since time.Time) (sequence int64, found bool, err error)
+}
+
+// ResourceEventsRoutes serves the stream of published resource changes to host
+// applications. The server keeps no state for its readers: each response
+// returns the position to resume from.
+type ResourceEventsRoutes struct {
+	authService auth.A
+	db          resourceEventReader
+	logger      *slog.Logger
+
+	// window is resourceEventWindow except in tests.
+	window int64
+}
+
+// @Summary		List resource events
+// @Description	Read published resource changes in order. Save metadata.continue and pass it back as continue to resume after this page. A page can be short or empty while metadata.caughtUp is false; keep reading until it is true.
+// @Tags			resource-events
+// @Produce		json
+// @Param			continue	query		string		false	"metadata.continue from an earlier response. Carries its position and filters, so only limit can be combined with it"
+// @Param			after		query		string		false	"Start after this sequence. 0, the default, starts at the oldest retained event"
+// @Param			from		query		string		false	"Start at 'latest', for only events published from now on, or at an RFC 3339 time: the lowest retained sequence published at or after it, or the current head if there is none. The time only sets the starting position. Events then follow sequence order, so later ones can have earlier publication times, and a future time does not delay delivery. Cannot be combined with after"
+// @Param			kind		query		[]string	false	"Resource kinds to include, such as Connection"	collectionFormat(multi)
+// @Param			changes		query		[]string	false	"Include events with at least one of these changes: created, state, labels, spec, deleted, annotations, membership"	collectionFormat(multi)
+// @Param			namespace	query		string		false	"Namespace matcher"
+// @Param			resourceId	query		[]string	false	"Resource IDs to include, or namespace paths for namespaces, at most 100"	collectionFormat(multi)
+// @Param			actorId		query		[]string	false	"Include changes made by these actors, at most 100"	collectionFormat(multi)
+// @Param			limit		query		integer		false	"Maximum number of events to return (default 100, max 500)"
+// @Success		200			{object}	schemaapiopenapi.ListResourceEventsResponseJson
+// @Failure		400			{object}	ErrorResponse
+// @Failure		401			{object}	ErrorResponse
+// @Failure		403			{object}	ErrorResponse
+// @Failure		410			{object}	schemaapiopenapi.ResourceEventsGoneResponseJson
+// @Failure		500			{object}	ErrorResponse
+// @Security		BearerAuth
+// @Router			/resource-events [get]
+func (r *ResourceEventsRoutes) list(gctx *gin.Context) {
+	ctx := gctx.Request.Context()
+	val := auth.MustGetValidatorFromGinContext(gctx)
+
+	fail := func(err *httperr.Error) {
+		apgin.WriteError(gctx, r.logger, err)
+		val.MarkErrorReturn()
+	}
+
+	var req ListResourceEventsRequestQueryParams
+	if err := gctx.ShouldBindQuery(&req); err != nil {
+		fail(httperr.RequestValidationErr(err, httperr.WithPublicErr(err)))
+		return
+	}
+
+	limit := resourceEventDefaultLimit
+	if req.Limit != nil {
+		limit = *req.Limit
+	}
+	if limit < 1 || limit > resourceEventMaxLimit {
+		fail(httperr.BadRequestf("limit must be between 1 and %d", resourceEventMaxLimit))
+		return
+	}
+
+	// The head is read before the events, so every event up to it is visible
+	// to the read below and the position can safely move that far.
+	bounds, err := r.db.GetResourceEventBounds(ctx)
+	if err != nil {
+		fail(httperr.InternalServerError(httperr.WithInternalErr(err)))
+		return
+	}
+
+	position, httpErr := r.startPosition(ctx, req, bounds)
+	if httpErr != nil {
+		fail(httpErr)
+		return
+	}
+	query, err := position.Filters.query()
+	if err != nil {
+		fail(httperr.BadRequestErr(err, httperr.WithPublicErr(err)))
+		return
+	}
+
+	if position.After > bounds.Head {
+		// Sequences only grow, so this position came from another stream, such as
+		// before the database was restored from a backup.
+		r.writeGone(gctx, val, bounds, "the position is past the newest event; resynchronize and start again")
+		return
+	}
+
+	through := min(position.After+r.window, bounds.Head)
+	var events []database.ResourceEvent
+	if position.After < through {
+		query.After = position.After
+		query.Through = through
+		query.Limit = limit
+		query.Grants = val.GetEffectiveResourceGrants(position.Filters.Namespace)
+
+		if events, err = r.db.ListResourceEvents(ctx, query); err != nil {
+			fail(httperr.InternalServerError(httperr.WithInternalErr(err)))
+			return
+		}
+	}
+
+	// Retention can remove events at any time, so the oldest one is checked
+	// after the read. Checking only before it could miss events removed in
+	// between.
+	retained, err := r.db.GetResourceEventBounds(ctx)
+	if err != nil {
+		fail(httperr.InternalServerError(httperr.WithInternalErr(err)))
+		return
+	}
+	if position.After < retained.Oldest-1 {
+		r.writeGone(gctx, val, retained, "events after the position are no longer retained; resynchronize and start again")
+		return
+	}
+
+	// A full page may have left matches behind in the window. Otherwise the
+	// whole window is covered, including rows that didn't match.
+	position.After = through
+	if len(events) == limit {
+		position.After = events[len(events)-1].Sequence
+	}
+	token, err := position.encode()
+	if err != nil {
+		fail(httperr.InternalServerError(httperr.WithInternalErr(err)))
+		return
+	}
+
+	val.MarkValidated()
+	items := make([]schemaapi.ResourceEventJson, 0, len(events))
+	for _, event := range events {
+		// The query already applied the caller's grants. An event that fails
+		// the authoritative check means the two disagree, so it is withheld.
+		if err := val.ValidateNamespaceResourceId(event.Namespace, string(event.ResourceId)); err != nil {
+			r.logger.ErrorContext(
+				ctx,
+				"resource event query returned an event the caller may not see",
+				"sequence", event.Sequence,
+				"error", err,
+			)
+			continue
+		}
+		items = append(items, resourceEventToJson(event))
+	}
+
+	apgin.APIJSON(gctx, http.StatusOK, schemaapi.NewListResourceEventsResponseJson(
+		items, token, position.After, bounds.Head,
+	))
+}
+
+// startPosition returns where the request starts reading and with which
+// filters, from its continue token or its other parameters.
+func (r *ResourceEventsRoutes) startPosition(
+	ctx context.Context,
+	req ListResourceEventsRequestQueryParams,
+	bounds *database.ResourceEventBounds,
+) (resourceEventPosition, *httperr.Error) {
+	filters := resourceEventFilters{
+		Kinds:       req.Kinds,
+		Changes:     req.Changes,
+		Namespace:   req.Namespace,
+		ResourceIds: req.ResourceIds,
+		ActorIds:    req.ActorIds,
+	}
+
+	if req.Continue != nil {
+		if req.After != nil || req.From != nil || !filters.isEmpty() {
+			return resourceEventPosition{}, httperr.BadRequest("only limit can be combined with continue")
+		}
+		position, err := decodeResourceEventPosition(*req.Continue)
+		if err != nil {
+			return resourceEventPosition{}, httperr.BadRequest("invalid continue token", httperr.WithInternalErr(err))
+		}
+		return position, nil
+	}
+
+	position := resourceEventPosition{Filters: filters}
+	switch {
+	case req.After != nil && req.From != nil:
+		return position, httperr.BadRequest("after and from cannot be combined")
+
+	case req.After != nil:
+		after, err := strconv.ParseInt(*req.After, 10, 64)
+		if err != nil || after < 0 {
+			return position, httperr.BadRequest("after must be a sequence of 0 or more")
+		}
+		position.After = after
+
+	case req.From != nil && *req.From == resourceEventFromLatest:
+		position.After = bounds.Head
+		return position, nil
+
+	case req.From != nil:
+		since, err := time.Parse(time.RFC3339Nano, *req.From)
+		if err != nil {
+			return position, httperr.BadRequest("from must be 'latest' or an RFC 3339 time", httperr.WithInternalErr(err))
+		}
+
+		first, found, err := r.db.FirstResourceEventSince(ctx, since)
+		if err != nil {
+			return position, httperr.InternalServerError(httperr.WithInternalErr(err))
+		}
+
+		// With no event that recent, start at the head. It was read first, so an
+		// event published since then is still ahead of it.
+		position.After = bounds.Head
+		if found {
+			position.After = min(first-1, bounds.Head)
+		}
+
+		return position, nil
+	}
+
+	// 0 asks for whatever is retained rather than claiming to have read up to
+	// there, so it never fails for being too old.
+	if position.After == 0 {
+		position.After = bounds.Oldest - 1
+	}
+
+	return position, nil
+}
+
+// writeGone reports that the retained stream doesn't cover the reader's
+// position, with the oldest sequence it could resume from.
+func (r *ResourceEventsRoutes) writeGone(
+	gctx *gin.Context,
+	val *auth.ResourcePermissionValidator,
+	bounds *database.ResourceEventBounds,
+	message string,
+) {
+	apgin.APIJSON(gctx, http.StatusGone, schemaapi.ResourceEventsGoneResponseJson{
+		Error:          message,
+		OldestSequence: strconv.FormatInt(bounds.Oldest, 10),
+	})
+	val.MarkErrorReturn()
+}
+
+// resourceEventToJson converts a stored event to its API form.
+func resourceEventToJson(event database.ResourceEvent) schemaapi.ResourceEventJson {
+	kind, ok := resourceEventKinds[event.Kind]
+	if !ok {
+		// Every kind is mapped, which a test checks. If one is missed, the
+		// recorded name is still more useful than failing the whole stream.
+		kind = meta.Kind(event.Kind)
+	}
+
+	resource := meta.ObjectReference{
+		APIVersion: meta.APIVersionV1Alpha1,
+		Kind:       kind,
+		ID:         string(event.ResourceId),
+		Namespace:  event.Namespace,
+	}
+	if event.Kind == database.ResourceChangeKindNamespace {
+		// A namespace is referenced by its path as the id. Its own path isn't
+		// the namespace that contains it, so Namespace is left out.
+		resource.ID, resource.Namespace = event.Namespace, ""
+	}
+
+	var changes []schemaapi.ResourceEventChange
+	for _, aspect := range resourceEventAspects {
+		if event.Aspects&aspect.aspect != 0 {
+			changes = append(changes, aspect.name)
+		}
+	}
+
+	result := schemaapi.ResourceEventJson{
+		TypeMeta: meta.NewTypeMeta(schemaapi.ResourceEventKind),
+		Metadata: schemaapi.ResourceEventMetaJson{
+			Sequence:    strconv.FormatInt(event.Sequence, 10),
+			OccurredAt:  event.OccurredAt.UTC(),
+			PublishedAt: event.PublishedAt.UTC(),
+		},
+		Resource: resource,
+		Changes:  changes,
+	}
+
+	if !event.ActorId.IsNil() {
+		actor := idObjectReference(actorschema.ActorKind, event.ActorId.String())
+		result.Actor = &actor
+	}
+
+	return result
+}
+
+// NewResourceEventsRoutes constructs the resource event stream routes.
+func NewResourceEventsRoutes(
+	authService auth.A,
+	db database.DB,
+	logger *slog.Logger,
+) *ResourceEventsRoutes {
+	if logger == nil {
+		logger = slog.Default()
+	}
+
+	return &ResourceEventsRoutes{
+		authService: authService,
+		db:          db,
+		logger:      logger,
+		window:      resourceEventWindow,
+	}
+}
+
+// Register mounts the resource event stream on g.
+func (r *ResourceEventsRoutes) Register(g gin.IRouter) {
+	g.GET(
+		"/resource-events",
+		r.authService.
+			NewRequiredBuilder().
+			ForResource("resource-events").
+			ForVerb("list").
+			Build(),
+		r.list,
+	)
+}

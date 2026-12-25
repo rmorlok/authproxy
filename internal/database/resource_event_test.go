@@ -397,3 +397,85 @@ func TestListResourceEventsManyGrants(t *testing.T) {
 			&apauthcore.Actor{Namespace: "root", Permissions: permissions}))
 	})
 }
+
+func TestListResourceEventsFilters(t *testing.T) {
+	_, db := MustApplyBlankTestDbConfig(t, nil)
+	s := db.(*service)
+
+	// Five events of different kinds, aspects and actors, sequences 1 to 5. The
+	// last two are in the same namespace, one of them about the namespace.
+	mustRecordChanges(t, changeTestCtx(0), s,
+		ResourceChangeRecord{Kind: ResourceChangeKindConnection, ResourceId: "cxn_1", Namespace: "root.a", Aspects: ResourceChangeAspectCreated | ResourceChangeAspectLabels, ActorId: "act_1"},
+		ResourceChangeRecord{Kind: ResourceChangeKindConnection, ResourceId: "cxn_2", Namespace: "root.a", Aspects: ResourceChangeAspectState, ActorId: "act_2"},
+		ResourceChangeRecord{Kind: ResourceChangeKindToolSet, ResourceId: "tst_1", Namespace: "root.a", Aspects: ResourceChangeAspectSpec},
+		ResourceChangeRecord{Kind: ResourceChangeKindConnection, ResourceId: "cxn_3", Namespace: "root.b", Aspects: ResourceChangeAspectDeleted, ActorId: "act_1"},
+		ResourceChangeRecord{Kind: ResourceChangeKindNamespace, Namespace: "root.b", Aspects: ResourceChangeAspectLabels},
+	)
+	publishAll(t, changeTestCtx(0), db)
+
+	tests := []struct {
+		name     string
+		query    ResourceEventQuery
+		expected []int64
+	}{
+		{"no filters", ResourceEventQuery{}, []int64{1, 2, 3, 4, 5}},
+		{"one kind", ResourceEventQuery{Kinds: []ResourceChangeKind{ResourceChangeKindToolSet}}, []int64{3}},
+		{"several kinds", ResourceEventQuery{Kinds: []ResourceChangeKind{ResourceChangeKindToolSet, ResourceChangeKindNamespace}}, []int64{3, 5}},
+		{"any of several aspects", ResourceEventQuery{AnyAspects: ResourceChangeAspectLabels | ResourceChangeAspectDeleted}, []int64{1, 4, 5}},
+		{"actor", ResourceEventQuery{ActorIds: []apid.ID{"act_1"}}, []int64{1, 4}},
+		{"resource ids", ResourceEventQuery{ResourceIds: []apid.ID{"cxn_2", "tst_1"}}, []int64{2, 3}},
+		{"a namespace path matches only the namespace itself", ResourceEventQuery{NamespacePaths: []string{"root.b"}}, []int64{5}},
+		{"ids and paths are combined", ResourceEventQuery{ResourceIds: []apid.ID{"cxn_1"}, NamespacePaths: []string{"root.b"}}, []int64{1, 5}},
+		{"different filters must all match", ResourceEventQuery{Kinds: []ResourceChangeKind{ResourceChangeKindConnection}, AnyAspects: ResourceChangeAspectLabels | ResourceChangeAspectState, ActorIds: []apid.ID{"act_1"}}, []int64{1}},
+		{"filters cannot widen the grants", ResourceEventQuery{NamespacePaths: []string{"root.b"}, ResourceIds: []apid.ID{"cxn_1"}, Grants: []apauthcore.ResourceGrant{{NamespaceMatcher: "root.a"}}}, []int64{1}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			tt.query.Limit = 10
+			if tt.query.Grants == nil {
+				tt.query.Grants = allEventGrants
+			}
+			events, err := db.ListResourceEvents(context.Background(), tt.query)
+			require.NoError(t, err)
+			var sequences []int64
+			for _, event := range events {
+				sequences = append(sequences, event.Sequence)
+			}
+			require.Equal(t, tt.expected, sequences)
+		})
+	}
+}
+
+func TestFirstResourceEventSince(t *testing.T) {
+	_, db := MustApplyBlankTestDbConfig(t, nil)
+	s := db.(*service)
+	ctx := context.Background()
+
+	// An empty stream has no event to start from.
+	_, found, err := db.FirstResourceEventSince(ctx, changeTestNow)
+	require.NoError(t, err)
+	require.False(t, found)
+
+	// Two events are published first and one an hour later.
+	mustRecordChanges(t, changeTestCtx(0), s, connectionChange("cxn_1", ResourceChangeAspectState), connectionChange("cxn_2", ResourceChangeAspectState))
+	publishAll(t, changeTestCtx(0), db)
+	mustRecordChanges(t, changeTestCtx(time.Hour), s, connectionChange("cxn_3", ResourceChangeAspectState))
+	publishAll(t, changeTestCtx(time.Hour), db)
+	published := listAllEvents(t, db)
+
+	// An exact publish time includes that event, any later time starts after
+	// it, and a time past the last event finds none.
+	first, found, err := db.FirstResourceEventSince(ctx, published[0].PublishedAt)
+	require.NoError(t, err)
+	require.True(t, found)
+	require.Equal(t, int64(1), first)
+
+	first, found, err = db.FirstResourceEventSince(ctx, published[0].PublishedAt.Add(time.Nanosecond))
+	require.NoError(t, err)
+	require.True(t, found)
+	require.Equal(t, int64(3), first)
+
+	_, found, err = db.FirstResourceEventSince(ctx, changeTestNow.Add(2*time.Hour))
+	require.NoError(t, err)
+	require.False(t, found)
+}

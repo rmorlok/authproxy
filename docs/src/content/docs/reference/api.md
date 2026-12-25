@@ -169,6 +169,91 @@ annotations, external ID, or JWT restrictions invalidate the token. If you
 still have list access, a stale token returns `400 Bad Request`. Restart
 the list with your original filters.
 
+The [resource event stream](#resource-events) is not a paginated collection. It
+uses a `continue` parameter instead of `cursor`, and its tokens stay valid when
+permissions change.
+
+## Resource events
+
+`GET /api/v1/resource-events` returns published changes to every kind of
+resource, oldest first, so a host application can react to them or forward them
+to its own queue. It needs the `resource-events:list` permission.
+
+```json
+{
+  "apiVersion": "authproxy.net/v1alpha1",
+  "kind": "ResourceEventList",
+  "metadata": {
+    "continue": "eyJ2IjoxLCJhZnRlciI6MTI0NTcsImZpbHRlcnMiOnt9fQ",
+    "head": "12502",
+    "caughtUp": false
+  },
+  "items": [
+    {
+      "apiVersion": "authproxy.net/v1alpha1",
+      "kind": "ResourceEvent",
+      "metadata": {
+        "sequence": "12457",
+        "occurredAt": "2026-12-19T15:04:05.123456Z",
+        "publishedAt": "2026-12-19T15:04:05.180112Z"
+      },
+      "resource": {
+        "apiVersion": "authproxy.net/v1alpha1",
+        "kind": "Connection",
+        "id": "cxn_AiAySgWtkxYy6Uuq",
+        "namespace": "root.acme"
+      },
+      "changes": ["created", "labels"],
+      "actor": {
+        "apiVersion": "authproxy.net/v1alpha1",
+        "kind": "Actor",
+        "id": "act_9Vt2mQ0cDq3kLx7e"
+      }
+    }
+  ]
+}
+```
+
+An event says what changed, not the new values. Read the resource for those; it
+may have changed again or been deleted since. `changes` contains one or more of
+`created`, `state`, `labels`, `spec`, `deleted`, `annotations` and `membership`.
+Ignore names you don't recognize. `actor` is absent for background changes. For
+a namespace, `resource.id` is its path.
+
+To read the stream reliably:
+
+1. Start with no position for everything still retained, or with `from=latest`
+   for new events only. `after=<sequence>` and `from=<RFC 3339 time>` also work.
+2. Process the events, then save `metadata.continue`.
+3. Pass it back as `continue`. It carries your filters, so send only `limit`
+   with it.
+4. Repeat until `metadata.caughtUp` is `true`, then poll again later.
+
+`from=<time>` starts at the lowest retained sequence published at or after that
+time, or at the current head if no event qualifies. The time sets the starting
+position once. Events then follow sequence order, so later events can have
+earlier publication times. A future time does not delay delivery until then.
+
+If you stop between processing and saving, you receive those events again, so
+use `metadata.sequence` to remove duplicates.
+
+Each request scans a limited part of the stream. With a selective filter or a
+narrow grant, a page can be short or empty while `caughtUp` is still `false`.
+
+Narrow the stream with `kind`, `changes`, `namespace`, `resourceId` and
+`actorId`. All except `namespace` can be repeated to match any of several
+values:
+
+```http
+GET /api/v1/resource-events?kind=Connection&changes=created&changes=deleted
+```
+
+Events are retained for 7 days by default. `410 Gone` means events after your
+position were removed before you read them. To recover, request `from=latest`
+and keep its `continue` token, then list the resources you track again, then
+resume from that token. Taking the position first means changes made while you
+list aren't missed.
+
 ## Connection resource shape
 
 Connection reads and lists use the `authproxy.net/v1alpha1` resource envelope.
