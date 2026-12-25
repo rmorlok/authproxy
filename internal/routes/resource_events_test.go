@@ -41,7 +41,7 @@ type recordingEventReader struct {
 
 	// mu guards queries, since waiting requests run concurrently. Read queries
 	// directly only when no request is running.
-	mu      sync.Mutex
+	mu        sync.Mutex
 	queries   []database.ResourceEventQuery
 	afterList func()
 }

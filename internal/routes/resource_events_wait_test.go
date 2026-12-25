@@ -185,6 +185,53 @@ func TestResourceEventsWaitEndsEarly(t *testing.T) {
 	s.routes.StopWaiting()
 }
 
+// TestResourceEventsWaitEndsWhilePublishing covers a stream that never goes
+// quiet: every read is followed by another publish that doesn't match, so the
+// head has always moved by the time the reader would wait.
+func TestResourceEventsWaitEndsWhilePublishing(t *testing.T) {
+	const wait = 100 * time.Millisecond
+	const maxBatches = 5
+	for name, tt := range map[string]struct {
+		wait string
+		// end ends the wait, and is called during the first read.
+		end func(s *resourceEventsSetup)
+	}{
+		"expiry":   {wait.String(), func(*resourceEventsSetup) { time.Sleep(2 * wait) }},
+		"shutdown": {"30s", func(s *resourceEventsSetup) { s.routes.StopWaiting() }},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := setupResourceEvents(t, resourceEventWindow)
+			s.createActors(0, "root.a")
+
+			// The publisher stops after a few batches, so that a request that
+			// ignores the end fails the test instead of hanging it.
+			batches := 0
+			s.reader.afterList = func() {
+				if batches == maxBatches {
+					return
+				}
+				batches++
+				s.createActors(time.Duration(batches)*time.Minute, "root.a")
+				if batches == 1 {
+					tt.end(s)
+				}
+			}
+
+			// The request returns after the read during which the wait ended.
+			page := s.list(url.Values{"kind": {"Tool"}, "wait": {tt.wait}})
+			require.Empty(t, page.Items)
+			require.Equal(t, 1, batches)
+
+			// The next request resumes with the batch published meanwhile.
+			position, err := decodeResourceEventPosition(page.Metadata.Continue)
+			require.NoError(t, err)
+			bounds, err := s.db.GetResourceEventBounds(t.Context())
+			require.NoError(t, err)
+			require.Less(t, position.After, bounds.Head)
+		})
+	}
+}
+
 func TestResourceEventsWaitWithoutRedis(t *testing.T) {
 	s := setupResourceEvents(t, resourceEventWindow)
 	s.routes.notifier = newResourceEventNotifier(nil)

@@ -118,8 +118,9 @@ func parseResourceEventWait(value *string) (time.Duration, *httperr.Error) {
 
 // awaitPublish blocks until the stream's head is no longer head, and returns
 // the new bounds. It returns nil bounds when the wait ends first: expired
-// fires, the client goes away, or the server shuts down. No database
-// connection is held while it blocks.
+// fires, the client goes away, or the server shuts down. An ended wait takes
+// priority over a moved head, so a stream that never goes quiet can't keep a
+// request open. No database connection is held while it blocks.
 func (r *ResourceEventsRoutes) awaitPublish(
 	ctx context.Context,
 	head int64,
@@ -138,6 +139,15 @@ func (r *ResourceEventsRoutes) awaitPublish(
 		}
 		if err != nil {
 			return nil, err
+		}
+
+		// Checked before the head, which can have moved on every call.
+		select {
+		case <-expired:
+			return nil, nil
+		case <-r.notifier.stopped:
+			return nil, nil
+		default:
 		}
 		if bounds.Head != head {
 			return bounds, nil
