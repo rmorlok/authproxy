@@ -74,22 +74,30 @@ type indexedSchema struct {
 // The result retains its physical location and the target's own lexical base.
 // This is static lookup, including the static target of a dynamic anchor.
 // It preserves any links inside the target for the compiler to handle.
-func (r *SchemaReferenceResolver) Resolve(ctx context.Context, from SchemaLocation, reference string) (*ReferenceTarget, error) {
+func (r *SchemaReferenceResolver) Resolve(
+	ctx context.Context,
+	from SchemaLocation,
+	reference string,
+) (*ReferenceTarget, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
+
 	document, err := r.documents.documentByURI(from.DocumentURI)
 	if err != nil {
 		return nil, err
 	}
+
 	schema, ok := r.schemas[schemaLocation{document, from.JSONPointer}]
 	if !ok {
 		return nil, ErrReferenceTargetNotFound
 	}
+
 	ref, err := parseReferenceURI(reference)
 	if err != nil {
 		return nil, err
 	}
+
 	resolved, err := resolveDocumentURI(schema.scope.base, ref)
 	if err != nil {
 		return nil, err
@@ -102,15 +110,24 @@ func (r *SchemaReferenceResolver) Resolve(ctx context.Context, from SchemaLocati
 			return nil, err
 		}
 	}
+
 	target, err := scope.targetLocation(ctx, resolved.Fragment)
 	if err != nil {
 		return nil, err
 	}
+
 	indexed, ok := r.schemas[target]
 	if !ok {
 		return nil, ErrReferenceTargetNotFound
 	}
-	return newReferenceTarget(ctx, target.document, indexed.scope.base, target.pointer, indexed.value)
+
+	return newReferenceTarget(
+		ctx,
+		target.document,
+		indexed.scope.base,
+		target.pointer,
+		indexed.value,
+	)
 }
 
 // scopeByURI accepts either a schema resource ID or a captured document alias.
@@ -120,21 +137,28 @@ func (r *SchemaReferenceResolver) scopeByURI(uri *url.URL) (*schemaScope, error)
 	if scope := r.ids[key]; scope != nil {
 		return scope, nil
 	}
+
 	document := r.documents.documents[key]
 	if document == nil {
 		return nil, ErrReferenceDocumentNotFound
 	}
+
 	scope := r.scopes[document]
 	if scope == nil {
 		return nil, ErrReferenceTargetNotFound
 	}
+
 	return scope, nil
 }
 
 // targetLocation expands a resource-relative pointer to a physical location.
 // Only anchors declared within this resource can match a plain name fragment.
-func (s *schemaScope) targetLocation(ctx context.Context, fragment string) (schemaLocation, error) {
+func (s *schemaScope) targetLocation(
+	ctx context.Context,
+	fragment string,
+) (schemaLocation, error) {
 	target := s.root
+
 	if fragment == "" {
 		return target, nil
 	}
@@ -146,10 +170,13 @@ func (s *schemaScope) targetLocation(ctx context.Context, fragment string) (sche
 		target.pointer += fragment
 		return target, nil
 	}
+
 	pointer, ok := s.anchors[fragment]
 	if !ok {
 		return schemaLocation{}, ErrReferenceTargetNotFound
 	}
+
 	target.pointer = pointer
+
 	return target, nil
 }
