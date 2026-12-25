@@ -1,247 +1,314 @@
 ---
-title: Recursive namespace deletion
-description: How a durable workflow and resource change subscribers cooperate to delete a namespace subtree, verify cleanup, and recover from timeouts.
+title: Destroying connectors and namespaces
+description: Proposed workflow-backed actions for retiring connectors and recursively soft-deleting namespace trees, with task polling and bounded cleanup.
 pagefind: false
 banner:
-  content: Proposed implementation contract. The namespace DELETE endpoint has not shipped.
+  content: Proposed implementation contract. Neither _destroy action has shipped.
 ---
 
-Deleting a tenant should stop new resources from appearing as soon as the
-API accepts the request. Disconnecting its connections can take much longer.
-This design splits those two steps. One transaction marks the whole subtree
-`destroying`. A durable workflow then waits for cleanup and finalizes each
-namespace as soon as its own resources and descendants are soft-deleted.
+Both actions start a durable workflow and return a task the caller can poll.
+The workflow makes the first change to the resource. If the service cannot
+start a workflow, there is no partially marked subtree to recover. A successful
+HTTP response means the task exists. **Writes stop when the first activity
+commits.** A write that wins that race must be included in cleanup.
 
-For example, deleting `root.foo` marks `root.foo`, `root.foo.eu` and
-`root.foo.us` together. If a provider is slow to revoke a credential in EU,
-US can finish first. The parent stays visible as `destroying` until both
-branches and the parent's own resources are gone.
+A connector destroy disconnects its connections, archives every generation
+and soft-deletes the connector and its generations. A namespace destroy
+applies that same connector workflow alongside the other cleanup policies.
+It marks the full subtree together and completes each branch as soon as its
+resources and descendants are gone.
 
-## API and permissions
+## Actions and task polling
 
-Add `DELETE /api/v1/namespaces/{path}` to the namespace routes shared by the
-API and Admin API. Use the existing `active → destroying → destroyed` states.
+Expose both actions on the API and Admin API. Replace the connector
+`_archive` action. Leave `_disconnectAll` available for operators who want
+to remove connections and retain the connector. The namespace action is the
+only proposed namespace removal route.
 
-| Request | Result |
-| --- | --- |
-| Delete an active namespace | `202 Accepted` after commit, with the namespace URL in `Location` and an empty body |
-| Repeat a deletion in progress | `202` for the same operation, with its original deadline |
-| Delete an absent or soft-deleted namespace | `204 No Content` after authorization |
-| Read during cleanup | Authorized GET and list calls show `status.state = destroying` |
-| Read after completion | GET returns `404` and lists omit the namespace |
-| Create or restore inside a destroying subtree | `409 Conflict` |
+| POST route | Action kind | Required verb | Workflow |
+| --- | --- | --- | --- |
+| `/api/v1/connectors/{id}/_destroy` | `ConnectorDestroy` | `connectors:destroy` | `core.connector.destroy.v1` |
+| `/api/v1/namespaces/{path}/_destroy` | `NamespaceDestroy` | `namespaces:destroy` | `core.namespace.destroy.v1` |
+
+Follow the [connector lifecycle action format](/operations/connector-lifecycle/).
+For example, send this body to `POST /api/v1/namespaces/root.foo/_destroy`.
+
+```json
+{
+  "apiVersion": "authproxy.net/v1alpha1",
+  "kind": "NamespaceDestroy",
+  "metadata": {
+    "target": {
+      "apiVersion": "authproxy.net/v1alpha1",
+      "kind": "Namespace",
+      "id": "root.foo"
+    }
+  },
+  "spec": { "timeoutSeconds": 600 }
+}
+```
+
+Require the target ID to match the URL. Use the full path for a Namespace
+and the logical ID for a Connector. Reject a generation, mismatched kind or
+invalid target with `400`. Accept an optional positive `spec.timeoutSeconds`
+with a default of 600. Reject invalid or overflowing durations.
+
+1. Validate the request, permissions and current scope without changing
+   resource state. Return `403` on denial, `404` for an authorized missing
+   or soft-deleted target and `409` for a protected target or conflicting
+   operation.
+2. Start the workflow directly through the workflow client. On a confirmed
+   start failure, return an error. On success, return `200 OK` with the
+   action target, spec and `status.taskId`. Follow the
+   [existing task response](https://github.com/rmorlok/authproxy/blob/d374ca06/internal/routes/connectors.go#L888-L925)
+   and bind the encrypted token to the requesting actor.
+3. Poll `GET /api/v1/tasks/{taskId}` on the same service. Show
+   `status.state` as `active`, `completed` or `failed`. Only report completion
+   after the final soft delete commits. A failed task requires inspection.
+   The polling actor must remain able to authenticate throughout cleanup.
+   Wire the [task route](https://github.com/rmorlok/authproxy/blob/d374ca06/internal/routes/tasks.go)
+   into the Admin API as well as the API.
+
+Use stable instance IDs `core.connector.destroy.v1:<id>` and
+`core.namespace.destroy.v1:<pathDigest>`. Use the hex SHA-256 digest of
+the canonical, case-sensitive path to stay within the
+[128-character instance ID limit](https://github.com/rmorlok/authproxy/blob/d374ca06/internal/workflows/migrations/postgres/000001_initial.up.sql#L3-L8).
+Keep the full path in the workflow input.
+
+Task tokens identify a specific execution.
+Serialize concurrent starts for the same target and add a way to look up the
+active execution. Verify it still targets the same resource before joining.
+A freshly authorized retry can then get a token bound to its own caller
+for the same execution, including after a lost response.
+Keep the original input and deadline. Never hand another actor's token to a
+caller. A deterministic instance name alone cannot recover an execution ID.
+Keep each action on one execution while polling treats continuation as completion.
+
+## Destroy a connector
+
+The [current archive workflow](https://github.com/rmorlok/authproxy/blob/d374ca06/internal/core/workflow_archive_connector.go)
+leaves archived connectors readable. The new workflow owns the entire
+lifecycle for both direct requests and namespace cleanup.
+
+1. **Prepare generations.** Lock the connector, archive drafts and demote
+   the primary to active. The logical connector currently has no lifecycle
+   state. Add an internal `destroying` flag on both database providers and
+   set it in this transaction, recording a State change. Check it under the
+   same connector lock in connection creation (including pinned generations),
+   generation creation, promotion, restore and force-state. This prevents
+   later writes from reopening a connector after preparation releases its
+   lock. Keep existing definitions available to disconnect workflows.
+2. **Disconnect and wait.** Start or observe
+   [disconnect-all](https://github.com/rmorlok/authproxy/blob/d374ca06/internal/core/workflow_disconnect_connector_connections.go)
+   and await its per-connection work within the remaining budget. Bound the
+   entire wait from the parent, including discovery and cancellation. Recheck
+   all live connections by connector ID across generations and namespaces.
+   The current scan skips disconnected rows that still lack `deleted_at`.
+   Finish those locally. Use
+   [DeleteConnection](https://github.com/rmorlok/authproxy/blob/d374ca06/internal/database/connection.go#L406-L457)
+   to retire active credentials and OAuth tokens in the same transaction.
+3. **Archive and soft-delete.** Archive every remaining generation. In the
+   final transaction lock the connector, verify all generations are archived
+   and no live connection remains, then use the
+   [DeleteConnector](https://github.com/rmorlok/authproxy/blob/d374ca06/internal/database/connector_generation.go#L513-L554)
+   write path. Extract a helper that shares the verification transaction.
+   Set `deleted_at` on the logical connector and all its live
+   generations together. Record one connector Deleted change. A blocker
+   sends the workflow back to cleanup. Retrying a committed delete succeeds
+   without moving timestamps or duplicating events.
+
+Register new `core.connector.destroy.*.v1` activities for preparation,
+verification and finalization. Rename the starter, interfaces, action types
+and clients to `DestroyConnector` or their language equivalent. Keep the
+`archived` generation state. Follow the
+[workflow versioning rules](/development/workflows/) and retain the original
+`core.connector.archive.v1` and its activities for replay until safe retirement.
+An archive accepted before upgrade must finish with its original semantics.
+Remove the old public action without redirecting it to destruction. Require
+an explicit destroy grant in place of archive-only access.
+
+## Authorize a namespace subtree
 
 **Protect `root` unconditionally**, including for callers with wildcard grants.
-Return `409` for a protected target and `400` for a malformed path. Also reject
-deletion if startup configuration still requires an actor or rate limit in the
-subtree. [Namespace migration](https://github.com/rmorlok/authproxy/blob/2f0e1287/internal/core/service_migration.go#L36-L99)
-requires those paths to be active and provisions missing paths. Remove those
-configuration entries before retrying.
+Reject a subtree still required by a configured actor or rate limit. Startup
+[namespace provisioning](https://github.com/rmorlok/authproxy/blob/d374ca06/internal/core/service_migration.go)
+requires those paths to be active. Remove those configuration entries first.
 
-Add `delete` on `namespaces` to the
-[permission matrix](/security/permission-resources-and-verbs/) when the route
-ships. This verb authorizes cleanup of all resources owned by the permitted
-subtree. Individual resource verbs are unnecessary for that cascade.
-
-| Target | Required effective scope for `namespaces:delete` |
+| Target | Effective `namespaces:destroy` scope |
 | --- | --- |
-| `root` | Deletion is always prohibited |
-| `root.foo` with no live children | An exact grant on `root.foo` suffices |
-| `root.foo` with live descendants | Recursive scope covering `root.foo.**`, such as `root.foo.**` or `root.**` |
+| `root.foo` with no live descendant paths | An exact grant on `root.foo` suffices |
+| `root.foo` with descendants | Recursive coverage such as `root.foo.**` or `root.**` |
 
-Use the [effective grants](https://github.com/rmorlok/authproxy/blob/2f0e1287/internal/apauth/core/resource_grants.go#L11-L60)
+Use [effective grants](https://github.com/rmorlok/authproxy/blob/d374ca06/internal/apauth/core/resource_grants.go)
 after intersecting actor permissions with JWT restrictions. Honor resource ID
-limits using each namespace's full path. Determine whether descendants exist
-from the complete subtree, including hidden and still-destroying namespaces.
-A caller who cannot list a child must still have permission to delete it.
-Return `403` for insufficient scope without revealing child paths or changing
-any rows. The worker operates on the authorized scope recorded at acceptance,
-even if the requesting actor is deleted during cleanup.
+limits using each namespace's full path. The verb authorizes cleanup of owned
+resources in that subtree, including child connector destruction. Separate
+resource verbs are unnecessary for the cascade.
 
-## Accept deletion atomically
+Check the complete scope even if a caller cannot list all children. Include
+hidden and destroying paths and live resource owners without a namespace row.
+Assign such resources to the nearest stored ancestor during cleanup. An
+unrepresented descendant also requires recursive authorization. Avoid
+disclosing hidden paths in errors.
 
-Add nullable `deletion_id`, `deletion_root` and `deletion_deadline` columns to
-`namespaces` on SQLite and PostgreSQL. These are internal fields. A fresh
-operation ID distinguishes a deletion from any later reuse of the same path.
+Pass the target's original identity (path and stored creation timestamp),
+the minimal effective grant constraints and the deadline to the workflow.
+Keep credentials and raw JWTs out of history. The first activity must repeat
+the scope and configuration checks under lock. For example, if an exact
+grant authorized a leaf and a child appears before preparation, the task
+fails with no state change. A recursive grant covering that child lets the
+workflow include it. Cleanup can continue after the requesting actor is deleted.
 
-1. Lock the target before checking for descendants. Acquire ancestor locks
-   in root-to-leaf order to serialize overlapping requests. After obtaining
-   the target lock, issue a fresh query so a child committed while waiting
-   participates in both authorization and deletion.
-2. Select the target and its literal dot-delimited descendants with
-   `namespaceMatcherCondition` and the recursive suffix. A raw `LIKE` prefix
-   can match siblings because names allow underscores and SQLite folds case.
-   Check permissions and protected paths under the lock.
-3. In `transactionWithResourceChanges`, set all affected active rows to
-   `destroying` with the same operation ID, requested path and absolute
-   deadline. Leave `deleted_at` empty. Record one `State` change per changed
-   path. Roll back the entire request on failure.
-4. If a child already has a deletion operation, keep its original ID and
-   deadline. The parent waits for that branch. Requests inside a branch
-   already covered by an operation join it. If any legacy `destroying` row
-   lacks an operation ID, roll back and return `409` pending explicit repair.
-   Never infer authorization from its state alone.
+## Mark the subtree in the first activity
+
+Use `core.namespace.destroy.prepare.v1` for the first database transaction.
+Workflow history owns execution identity, target and timeout. The namespace
+rows use the existing `active → destroying → destroyed` lifecycle, with no
+`deletion_id`, `deletion_root` or `deletion_deadline` columns.
+
+1. Lock the live ancestors in root-to-leaf order and the target for write.
+   After acquiring the target lock, issue a fresh query so a child committed
+   while waiting participates in both validation and marking. Check the
+   original target identity before mutating a possibly reused path.
+2. Select the target and literal dot-delimited descendants with
+   `namespaceMatcherCondition` and the recursive suffix. A raw `LIKE`
+   prefix can match siblings because names allow underscores and SQLite
+   folds case. Revalidate the unfiltered scope and reject conflicting work.
+3. In `transactionWithResourceChanges`, move all affected active rows to
+   `destroying`, leave `deleted_at` empty and record one State change per
+   changed path. Roll back the entire transition on failure. Retrying the
+   same preparation after commit must preserve timestamps and events.
+
+One execution covers all nested namespaces. Independent branches can run
+concurrently. For a **different** overlapping root, reject the request with
+`409` if an ancestor or descendant is already destroying. If two starts
+race, the first preparation transaction wins and the other task fails
+without changing rows. Retry the larger request when the smaller one finishes.
+This keeps the existing execution's deadline and avoids competing owners.
+Exact repeats join the active execution after authorization.
 
 ### Prevent new resources
 
-Every create, restore or move into the subtree must check its namespace in
-the **same transaction as the write**. Share-lock the relevant namespace
-chain on PostgreSQL. On SQLite acquire the writer lock before reading, as in
-[ToolSet generation writes](https://github.com/rmorlok/authproxy/blob/2f0e1287/internal/database/tool_set_generation.go#L156-L186).
-A racing write either commits in time for cleanup to see it or fails. A
-preliminary HTTP check alone leaves a race.
+Every create, restore or move into the subtree checks the destination
+namespace and its ancestors in the **same transaction as the write**.
+Share-lock the relevant chain on PostgreSQL. On SQLite acquire the writer
+lock before reading, as in
+[ToolSet generation writes](https://github.com/rmorlok/authproxy/blob/d374ca06/internal/database/tool_set_generation.go#L156-L186).
+Once preparation commits, reject conflicting writes with `409`.
 
-Reject inactive ancestors during explicit and implicit namespace creation.
-Cover apply, actor upserts during authentication, generation creation,
-binding and inventory writes, notifications and key rotation. Use the
-transactional `Created` record as a backstop for creates and restores.
-Support rows without that event need explicit guards. Keep cleanup reads,
-state transitions and credential revocation possible. Reserve a deleted path
-until purge removes its tombstone.
+Cover explicit and implicit namespace creation, apply, authentication
+upserts, generation creation, bindings, inventory, notifications and key
+rotation. Use the transactional Created record as a backstop. Guard support
+rows that have no such event explicitly. Permit cleanup, state transitions
+and revocation. Reserve deleted paths until purge removes their tombstones.
+Before destructive writes, check the locked original root and branch identity
+and state so delayed work cannot affect a replacement tree.
 
-Some [existing writes](https://github.com/rmorlok/authproxy/blob/2f0e1287/internal/database/connection.go#L273-L294)
-allow a resource path without a corresponding namespace row. Include those
-paths in scope checks and cleanup. An unrepresented descendant path requires
-recursive authorization too. Assign its cleanup to the nearest stored
-ancestor so a walk of namespace rows cannot strand the resource.
-
-## Workflow and event ownership
-
-Use one durable `core.namespace.delete.v1` workflow per accepted operation.
-The parent controls ordering, deadlines and finalization. Resource handlers
-own their deletion logic. Existing subscribers keep handling dependencies
-that also arise during ordinary resource deletion.
+## Coordinate cleanup and events
 
 ```mermaid
 flowchart TD
-  A["Commit destroying state and outbox rows"] --> B["Start or resume the parent workflow"]
-  B --> C["Run cleanup for eligible branches"]
-  C --> D["Await connector and connection workflows"]
-  D -->|"Connection deleted"| E["Subscribers retire bindings and generated Tools"]
-  C -->|"ToolSet deleted"| E
-  D --> F{"Any live resources or descendants?"}
-  C -->|"No child workflows"| F
-  E -->|"Committed changes"| F
-  F -->|"Yes"| G["Recheck or repair pending work"]
+  A["POST namespace destroy"] --> B["Start workflow and return task"]
+  B --> C["Recheck scope and mark subtree atomically"]
+  C --> D["Process eligible leaves"]
+  D --> E["Await connector destroy and connection disconnect"]
+  E --> F["Verify live resources and descendants"]
+  D --> F
+  E --> G["Subscribers retire bindings and generated Tools"]
   G --> F
-  B -->|"Deadline expires"| H["Force remaining local cleanup"]
+  F -->|"Work remains"| H["Recheck or repair"]
   H --> F
-  F -->|"No"| I["Finalize namespace and advance its parent"]
+  C -->|"Deadline expires"| I["Force remaining local cleanup"]
+  I --> F
+  F -->|"Clear"| J["Soft-delete this namespace"]
+  J -->|"Parent ready"| D
+  J -->|"Root finished"| K["Complete task"]
 ```
 
-A namespace `State` subscriber rereads the current row. Only the root of a
-pending operation starts the workflow. Derive the instance ID from the
-operation ID and treat an already-running instance as success. A periodic
-`ChangeSweeper` restarts missed or failed operations. This covers a crash
-after the API commits and before a workflow starts.
+The workflow owns ordering, timeout and completion. The
+[resource change relay](/development/design/resource-change-events/) continues
+to deliver committed changes to independent subscribers. Publishing an event
+only confirms enqueueing. The parent verifies database state even if events
+are delayed, merged, replayed or never needed for an empty branch. There is
+no namespace State subscriber or outbox sweeper responsible for starting
+destruction.
 
-### Why keep a parent workflow?
-
-The [resource change relay](/development/design/resource-change-events/)
-marks a batch published once it queues subscriber tasks. Handlers may run
-later, more than once or out of order. Changes can merge. Empty namespaces
-may produce no child events at all. A cascade driven entirely by events
-would still need a finalizer, a deadline and periodic checks for stalled work.
-
-Conversely, putting every dependency in the workflow would duplicate
-existing cleanup logic. For example, the
-[binding cleanup subscriber](https://github.com/rmorlok/authproxy/blob/2f0e1287/internal/core/task_cleanup_toolset_bindings.go#L13-L73)
-already retires generated Tools after a connection or ToolSet is deleted.
-Give each action one normal owner. If a subscriber falls behind, the parent
-can invoke the same idempotent repair routine. Its hourly sweep alone would
-exceed the proposed ten-minute grace period.
-
-### Run independent branches concurrently
-
-Process leaves with no live descendants first. Advance each parent as soon
-as all its children finish. Use key-based pagination over shrinking result
-sets and limit how many batches and child workflows the coordinator starts
-at once. Keep registry lookup and database access inside activities. Return
-stable work items to the workflow and follow the
-[workflow versioning rules](/development/workflows/) for replay.
+Process leaves with no live descendants first. For example, if cleanup in
+`root.foo.eu` is slow, `root.foo.us` can finish first. Both have to finish
+before `root.foo`. Limit concurrent branches and child workflows. Use
+key-based pagination over shrinking sets, revisiting newly eligible parents.
+Keep registry lookup and database access in activities and return stable,
+ordered work items for deterministic replay.
 
 | Cleanup owner | Normal behavior |
 | --- | --- |
-| Connector | Start and await [archive](https://github.com/rmorlok/authproxy/blob/2f0e1287/internal/core/workflow_archive_connector.go#L50-L82) for each owned connector. It runs disconnect-all and archives generations. Verify connection cleanup, then call `DeleteConnector` to soft-delete the connector and generations. |
-| Connection | Disconnect a leaf's connections to ancestor connectors individually, even if the ancestor is due for deletion later. Leave inherited connectors untouched. Avoid a second disconnect when archive owns the work. Reuse in-flight work and clean up disconnected rows still lacking `deleted_at`. `DeleteConnection` also retires active credentials and OAuth tokens. |
-| ToolSet and Tool | Delete standalone Tools and owned ToolSets, including their generations. Let the existing subscriber retire bindings and generated Tools, including bindings to inherited ToolSets. Check the underlying rows because normal queries can hide them. Preserve immutable revision history under its existing retention policy. |
-| Actor, rate limit and notification | Soft-delete by owning namespace. Preserve an ancestor's rate limit even if its rule targets a descendant. Include notifications explicitly because they are outside the canonical resource catalogue. |
-| Key | Keep keys available through descendant cleanup and credential revocation. Retire owned keys and their data encryption keys last. Preserve inherited keys and the global key. |
+| Connector | Start or observe the same connector destroy workflow for each owned connector and await its terminal soft delete. The namespace workflow verifies the result. |
+| Connection | Disconnect a leaf's connections to ancestor connectors individually, preserving inherited connectors. Avoid racing a connector's disconnect-all. Check disconnected rows and dependent credentials too. |
+| ToolSet and Tool | Delete standalone Tools and owned ToolSets and generations. Reuse the [binding subscriber](https://github.com/rmorlok/authproxy/blob/d374ca06/internal/core/task_cleanup_toolset_bindings.go) for generated Tools and bindings, including inherited ToolSets. Check underlying rows even if joins hide them. |
+| Actor, rate limit and notification | Soft-delete by owning namespace. Preserve inherited rules. Include notifications even though they are outside the canonical catalogue. |
+| Key | Keep keys available through descendant cleanup and revocation. Retire owned keys and data encryption keys last. Preserve global and inherited keys. |
 
-For example, a connection in `root.foo.eu` may use a connector in `root.foo`.
-Disconnect it while that connector is still available. Archive the parent
-connector once the parent becomes eligible. A connector owned by `root`
-survives the entire operation.
+### Register cleanup policies
 
-## Register cleanup policies
+Keep an explicit registry in `internal/core`. Each policy declares its kind,
+phase and normal owner. `Reconcile` performs one idempotent batch or returns
+child workflow requests. Subscriber-owned work may omit it. Require
+`Remaining` for live-row checks inside the finalization transaction and
+`Force` for local cleanup independent of providers and event delivery.
 
-Keep an explicit registry in `internal/core`. Each policy names its resource
-kind, cleanup phase and normal owner. These operations let the coordinator
-handle a new resource without embedding its implementation in workflow code.
+Check the [resource catalogue](https://github.com/rmorlok/authproxy/blob/d374ca06/internal/schema/registry/resources.go)
+with `NewResourceScheme().RegisteredGVKs()` and `Lookup` to exclude lists.
+Fail CI and startup on missing or duplicate policies, including Namespace.
+Require a cleanup owner or an explicit retention decision for every table
+with a namespace or soft-delete column. Preserve immutable revisions, audit
+history, events, request logs, metrics and workflow history under their
+existing retention rules.
 
-| Operation | Contract |
-| --- | --- |
-| `Reconcile` | Optional for subscriber-owned work. Otherwise perform one idempotent batch or return child workflow requests. |
-| `Remaining` | Required. Supply a live-row check that the database can run in the finalization transaction. Include dependent rows hidden by ordinary queries. |
-| `Force` | Required. Finish local cleanup without waiting for a provider or event delivery. |
+### Verify completion and handle timeouts
 
-Compare policies against the [canonical resource catalogue](https://github.com/rmorlok/authproxy/blob/2f0e1287/internal/schema/registry/resources.go#L144-L219).
-Use `NewResourceScheme().RegisteredGVKs()` and `Lookup` to exclude list
-envelopes. Require exactly one policy per kind, including the coordinator's
-Namespace policy. Fail CI and startup for missing or duplicate coverage.
-A schema test should also require a cleanup owner or an explicit retention
-policy for tables with a namespace or soft-delete column. That catches
-support records while preserving event and audit history.
+Lock each namespace and recheck identity and `destroying` state. Verify no
+live descendants and run all `Remaining` checks in the same transaction.
+Only then write `state = destroyed`, `deleted_at` and `updated_at` together,
+recording State and Deleted in one change. Preserve timestamps on retry.
+GET and list expose `destroying` until this commit, then GET returns `404`
+and lists omit the resource.
 
-## Verify completion and handle timeouts
+Use one absolute deadline per request, computed at start and persisted in
+workflow input. Queue delays, retries and restarts consume the same budget.
+Give new child workflows only the remaining time with a small reserve.
+Use a durable timer to bound discovery, child waits and subscriber repair.
+Recheck progress with bounded backoff. At expiry, stop waiting, cancel
+only work this execution owns and rescan every unfinished branch, including
+work never scheduled. Always complete authorization and preparation before
+forcing anything.
 
-In a short transaction, lock the namespace, check the operation ID and
-`destroying` state, and run every `Remaining` check. Verify that no live
-descendant remains. When all checks pass, set `state = destroyed`,
-`deleted_at` and `updated_at` together. Record `State | Deleted` once.
-A repeated finalization leaves timestamps unchanged. Keep hard deletion,
-events, request logs, metrics and workflow history on their existing
-retention schedules.
+Run local cleanup in dependency order and repeat the same final checks.
+Use the same connector finalizer for forced and normal cleanup. Record the
+usual changes. A database failure leaves the resource visible and the
+workflow retrying. Report failed remote revocations separately from forced
+local deletion, with counts by kind and workflow execution ID.
 
-Use database state as the completion test. For example,
-[Key deletion](https://github.com/rmorlok/authproxy/blob/2f0e1287/internal/database/key.go#L402-L457)
-currently commits the Key deletion event before separately retiring its data
-encryption keys. The latter write emits no further event. Make those writes
-atomic or retry and verify both steps. Recheck outstanding work with bounded
-backoff even when no new event arrives.
-
-Use **one ten-minute grace period** from acceptance, following the
-[connector default](https://github.com/rmorlok/authproxy/blob/2f0e1287/internal/routes/connectors.go#L71).
-Pass the remaining time to child workflows with a small reserve. Queue
-delays, retries and restarts consume the same budget. Race the parent's
-durable timer against child waits, including a child still discovering work.
-
-At expiry, stop waiting and cancel outstanding work owned by this operation.
-Rescan unfinished branches, including work that never started. Run `Force`
-in dependency order, then repeat the same completion checks. Recover overdue
-nested operations under their own IDs. Check operation ownership before
-writes so late retries cannot affect a newly created namespace at the same
-path. Record normal resource changes on the forced path too.
-
-Forced local deletion cannot guarantee remote credential revocation. Log
-failed revocations and the operation ID, and report forced counts by kind.
-If a database write fails, keep the namespace visibly `destroying` and retry.
-Alert on overdue operations until local cleanup succeeds.
+After worker restart, resume from durable history. If execution fails
+terminally after preparation, report a failed task and alert on stuck
+resources. Require explicit, reauthorized recovery against the same target
+and original deadline. A bare `destroying` row or a late event never grants
+permission to start work. Flag legacy rows with no matching history for repair.
 
 ## Verification and rollout
 
-- On SQLite and PostgreSQL, race deletion with child creation, resource
-  creation and background restores. Check rollback and isolation from
-  similarly named, mixed-case and underscore-containing siblings.
-- Reject `root` and exact grants on parents. Exercise a leaf, a hidden
-  descendant, restricted IDs and an actor's recursive grant narrowed by JWT.
-- Cover a three-level tree, slow and empty siblings, inherited resources,
-  hidden bindings, already-disconnected rows and multiple pages of results.
-  Inspect timestamps, soft deletes and committed change events.
-- Test duplicate requests, overlapping subtrees, expired deadlines, delayed
-  or reordered events, missed starts, worker replay, force failures and stale
-  work after path reuse.
-- Deploy schema and creation guards to all writers and register the worker
-  before enabling DELETE. Cover both API surfaces, Swagger and the existing
-  [Terraform client](https://github.com/rmorlok/authproxy/blob/2f0e1287/terraform/provider/internal/client/namespaces.go#L68-L70).
-  Document that acceptance precedes completion.
+- Test on SQLite and PostgreSQL. Race starts and writes, including a new
+  child after authorization, a pinned connector generation and a restore.
+  Cover denied and hidden paths, literal siblings, missing namespace rows,
+  rollback, retries, overlapping requests and path reuse.
+- Exercise real workers, polling on both API surfaces, actor isolation,
+  slow and empty siblings, multi-page scans, delayed subscribers, failed
+  child workflows, replay, timeouts and a crash after a committed activity.
+  Verify tombstones, retained history and exactly-once resource changes.
+- Deploy writer guards and compatible workers before exposing either action.
+  Update Swagger, schemas, the [permission matrix](/security/permission-resources-and-verbs/)
+  and lifecycle documentation with the respective routes. Communicate the
+  breaking connector change and migrate grants, SDKs and the Admin UI.
+- Switch Terraform from [generation-by-generation archival](https://github.com/rmorlok/authproxy/blob/d374ca06/terraform/provider/internal/resources/connector.go)
+  and [namespace DELETE](https://github.com/rmorlok/authproxy/blob/d374ca06/terraform/provider/internal/client/namespaces.go)
+  to the actions. Poll to completion before removing state. Distinguish an
+  already absent target from an unavailable route or missing task.
