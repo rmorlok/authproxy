@@ -1,0 +1,1 @@
+drop table tool_set_openapi_snapshots;

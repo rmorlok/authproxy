@@ -17,11 +17,10 @@ import (
 
 // ToolSetReleaseWrite describes a set of ToolSet writes that must commit
 // together: an optional selector replacement, an optional new or edited draft,
-// and an optional publication of that draft. Committing them in one
-// transaction means a membership pass, which can run after any commit, never
-// sees a new selector with the outgoing primary or a new primary with the
-// outgoing selector. Definitions must already be validated, compiled and
-// encrypted; this performs no decryption or compilation.
+// an optional source snapshot, and an optional publication. Committing them in
+// one transaction means a membership pass never sees a new selector with the
+// outgoing primary or a new primary with the outgoing selector. The caller
+// validates, compiles, and encrypts the definition and prepares the snapshot.
 type ToolSetReleaseWrite struct {
 	// Selector, when set, replaces the connection selector. The write fails
 	// with ErrToolSetSelectorRevisionConflict, changing nothing, unless the
@@ -44,6 +43,11 @@ type ToolSetReleaseWrite struct {
 	// draft's definition, as UpdateToolSetGenerationDraft does.
 	DraftDefinition *encfield.EncryptedField
 
+	// DraftOpenAPISnapshot attaches a prepared snapshot to a created or
+	// addressed draft. A changed snapshot on an otherwise unchanged draft
+	// advances its revision so older preparation and publication work conflicts.
+	DraftOpenAPISnapshot *ToolSetOpenAPISnapshotContent
+
 	// Publish promotes the created or addressed draft to primary, demoting the
 	// previous primary, as PublishToolSetGeneration does.
 	Publish bool
@@ -54,9 +58,13 @@ type ToolSetReleaseResult struct {
 	// ToolSet is the logical record after the write.
 	ToolSet *ToolSet
 
-	// Generation is the draft the write created, edited or published, or nil
-	// when it only replaced the selector.
+	// Generation is the generation addressed by a draft, snapshot or publication
+	// write. It is nil when the write only replaces the selector.
 	Generation *ToolSetGeneration
+
+	// OpenAPISnapshot is the associated snapshot when the write supplied one.
+	// An equal digest at the same revision returns the existing snapshot.
+	OpenAPISnapshot *ToolSetOpenAPISnapshot
 }
 
 // validate checks the write's shape before any transaction opens.
@@ -91,18 +99,26 @@ func (w *ToolSetReleaseWrite) validate(id apid.ID) error {
 			return errors.New("encrypted toolset definition is required")
 		}
 	}
+	if w.DraftOpenAPISnapshot != nil {
+		if w.NewDraftDefinition == nil && w.DraftGeneration == 0 {
+			return errors.New("an OpenAPI source snapshot requires a created or addressed draft")
+		}
+		if err := w.DraftOpenAPISnapshot.validate(); err != nil {
+			return err
+		}
+	}
 	if w.Publish && w.NewDraftDefinition == nil && w.DraftGeneration == 0 {
 		return errors.New("publishing requires a created or addressed draft")
 	}
-	if w.Selector == nil && w.NewDraftDefinition == nil && w.DraftDefinition == nil && !w.Publish {
+	if w.Selector == nil && w.NewDraftDefinition == nil && w.DraftDefinition == nil && w.DraftOpenAPISnapshot == nil && !w.Publish {
 		return errors.New("a toolset release write must change something")
 	}
 	return nil
 }
 
 // WriteToolSetRelease applies w to the live ToolSet id in one transaction and
-// records one ToolSet change covering everything it changed: Spec for a
-// selector or definition write and State for a publication. Any failure,
+// records one ToolSet change for any committed updates. Selector, definition,
+// and snapshot changes record Spec. Publication records State. A failure,
 // including a stale selector or draft revision, rolls back every part.
 func (s *service) WriteToolSetRelease(
 	ctx context.Context,
@@ -168,6 +184,36 @@ func (s *service) WriteToolSetRelease(
 			aspects |= ResourceChangeAspectSpec
 		}
 
+		if w.DraftOpenAPISnapshot != nil {
+			// Draft creation or replacement already established an unobserved
+			// revision in this transaction. Only a snapshot-only draft write
+			// needs to advance the existing revision here.
+			advanceRevision := result.Generation == nil
+			if advanceRevision {
+				result.Generation, err = s.getToolSetGeneration(ctx, tx, sq.Eq{
+					"g.tool_set_id": id,
+					"g.generation":  generation,
+				})
+				if err != nil {
+					return err
+				}
+			}
+			if result.Generation.State != toolsetschema.ToolSetReleaseStateDraft || result.Generation.Revision != revision {
+				return ErrToolSetGenerationRevisionConflict
+			}
+			var changed bool
+			result.OpenAPISnapshot, changed, err = s.storeToolSetDraftOpenAPISnapshotTx(
+				ctx, tx, result.Generation, *w.DraftOpenAPISnapshot, advanceRevision,
+			)
+			if err != nil {
+				return err
+			}
+			revision = result.Generation.Revision
+			if changed {
+				aspects |= ResourceChangeAspectSpec
+			}
+		}
+
 		if w.Publish {
 			if result.Generation, err = s.publishToolSetDraftTx(
 				ctx,
@@ -182,6 +228,9 @@ func (s *service) WriteToolSetRelease(
 		}
 
 		result.ToolSet = logical
+		if aspects == 0 {
+			return nil // An unchanged snapshot does not publish a change event.
+		}
 		return changes.recordChange(
 			ResourceChangeKindToolSet,
 			id,

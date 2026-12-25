@@ -160,3 +160,16 @@ restores the source and normalization versions and the captured documents.
 It keeps the configured base URI so offline lookup can apply a relative
 `$self` once when rebuilding the reference index. The payload, including URI
 queries, stays private.
+
+Snapshot storage keeps one encrypted payload and digest per ToolSet
+generation. `WriteToolSetRelease` attaches an artifact to a new or existing
+draft in the same transaction as its definition changes. A snapshot-only
+change advances the draft revision, fencing concurrent refresh and
+publication work. An equal digest at the same revision keeps the existing
+payload and metadata.
+
+`GetToolSetOpenAPISnapshot` reads the last successful artifact for a live
+generation. Compare its `GenerationRevision` with the generation's revision
+to see whether it still matches the draft definition. Published generations
+keep their artifacts when a new draft is created. Namespace key rotation can
+update the ciphertext without changing the digest or generation revision.
