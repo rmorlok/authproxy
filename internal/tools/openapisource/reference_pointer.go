@@ -27,7 +27,12 @@ func referencePointer(ctx context.Context, value any, pointer string) (any, erro
 
 // walkReferencePointer optionally visits the enclosing nodes on the direct
 // pointer path. The callback does not visit the selected value or siblings.
-func walkReferencePointer(ctx context.Context, value any, pointer string, visitAncestor func(any)) (any, error) {
+func walkReferencePointer(
+	ctx context.Context,
+	value any,
+	pointer string,
+	visitAncestor func(any),
+) (any, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
