@@ -1,0 +1,361 @@
+<!DOCTYPE html><html lang="en" dir="ltr" data-theme="dark" data-has-toc data-has-sidebar class="astro-s76yvztf"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width, initial-scale=1"/><title>Recursive namespace deletion | AuthProxy</title><link rel="canonical" href="https://docs.authproxy.net/development/design/namespace-deletion/"/><link rel="sitemap" href="/sitemap-index.xml"/><link rel="shortcut icon" href="/favicon.svg" type="image/svg+xml"/><meta name="generator" content="Astro v7.4.2"/><meta name="generator" content="Starlight v0.41.3"/><meta property="og:title" content="Recursive namespace deletion"/><meta property="og:type" content="article"/><meta property="og:url" content="https://docs.authproxy.net/development/design/namespace-deletion/"/><meta property="og:locale" content="en"/><meta property="og:description" content="How a durable workflow and resource change subscribers cooperate to delete a namespace subtree, verify cleanup, and recover from timeouts."/><meta property="og:site_name" content="AuthProxy"/><meta name="twitter:card" content="summary_large_image"/><meta name="description" content="How a durable workflow and resource change subscribers cooperate to delete a namespace subtree, verify cleanup, and recover from timeouts."/><script>
+	window.StarlightThemeProvider = (() => {
+		const storedTheme =
+			typeof localStorage !== 'undefined' && localStorage.getItem('starlight-theme');
+		const theme =
+			storedTheme ||
+			(window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark');
+		document.documentElement.dataset.theme = theme === 'light' ? 'light' : 'dark';
+		return {
+			updatePickers(theme = storedTheme || 'auto') {
+				document.querySelectorAll('starlight-theme-select').forEach((picker) => {
+					const select = picker.querySelector('select');
+					if (select) select.value = theme;
+					/** @type {HTMLTemplateElement | null} */
+					const tmpl = document.querySelector(`#theme-icons`);
+					const newIcon = tmpl && tmpl.content.querySelector('.' + theme);
+					if (newIcon) {
+						const oldIcon = picker.querySelector('svg.label-icon');
+						if (oldIcon) {
+							oldIcon.replaceChildren(...newIcon.cloneNode(true).childNodes);
+						}
+					}
+				});
+			},
+		};
+	})();
+</script><template id="theme-icons"><svg aria-hidden="true" class="light astro-qa7dmyhc" width="16" height="16" viewBox="0 0 24 24" fill="currentColor" style="--sl-icon-size: 1em;"><path d="M5 12a1 1 0 0 0-1-1H3a1 1 0 0 0 0 2h1a1 1 0 0 0 1-1Zm.64 5-.71.71a1 1 0 0 0 0 1.41 1 1 0 0 0 1.41 0l.71-.71A1 1 0 0 0 5.64 17ZM12 5a1 1 0 0 0 1-1V3a1 1 0 0 0-2 0v1a1 1 0 0 0 1 1Zm5.66 2.34a1 1 0 0 0 .7-.29l.71-.71a1 1 0 1 0-1.41-1.41l-.66.71a1 1 0 0 0 0 1.41 1 1 0 0 0 .66.29Zm-12-.29a1 1 0 0 0 1.41 0 1 1 0 0 0 0-1.41l-.71-.71a1.004 1.004 0 1 0-1.43 1.41l.73.71ZM21 11h-1a1 1 0 0 0 0 2h1a1 1 0 0 0 0-2Zm-2.64 6A1 1 0 0 0 17 18.36l.71.71a1 1 0 0 0 1.41 0 1 1 0 0 0 0-1.41l-.76-.66ZM12 6.5a5.5 5.5 0 1 0 5.5 5.5A5.51 5.51 0 0 0 12 6.5Zm0 9a3.5 3.5 0 1 1 0-7 3.5 3.5 0 0 1 0 7Zm0 3.5a1 1 0 0 0-1 1v1a1 1 0 0 0 2 0v-1a1 1 0 0 0-1-1Z"/></svg><svg aria-hidden="true" class="dark astro-qa7dmyhc" width="16" height="16" viewBox="0 0 24 24" fill="currentColor" style="--sl-icon-size: 1em;"><path d="M21.64 13a1 1 0 0 0-1.05-.14 8.049 8.049 0 0 1-3.37.73 8.15 8.15 0 0 1-8.14-8.1 8.59 8.59 0 0 1 .25-2A1 1 0 0 0 8 2.36a10.14 10.14 0 1 0 14 11.69 1 1 0 0 0-.36-1.05Zm-9.5 6.69A8.14 8.14 0 0 1 7.08 5.22v.27a10.15 10.15 0 0 0 10.14 10.14 9.784 9.784 0 0 0 2.1-.22 8.11 8.11 0 0 1-7.18 4.32v-.04Z"/></svg><svg aria-hidden="true" class="auto astro-qa7dmyhc" width="16" height="16" viewBox="0 0 24 24" fill="currentColor" style="--sl-icon-size: 1em;"><path d="M21 14h-1V7a3 3 0 0 0-3-3H7a3 3 0 0 0-3 3v7H3a1 1 0 0 0-1 1v2a3 3 0 0 0 3 3h14a3 3 0 0 0 3-3v-2a1 1 0 0 0-1-1ZM6 7a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v7H6V7Zm14 10a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1v-1h16v1Z"/></svg></template><link rel="stylesheet" href="/_astro/print.ehPL0gv-.css" media="print"><link rel="stylesheet" href="/_astro/common.PymTDeEd.css"><style>@layer starlight.components{.card-grid:where(.astro-xglws247){grid-template-columns:100%;gap:1rem;display:grid}.card-grid:where(.astro-xglws247)>*{margin-top:0!important}@media (width>=50rem){.card-grid:where(.astro-xglws247){grid-template-columns:1fr 1fr;gap:1.5rem}.stagger:where(.astro-xglws247){--stagger-height:5rem;padding-bottom:var(--stagger-height)}.stagger:where(.astro-xglws247)>:nth-child(2n){transform:translateY(var(--stagger-height))}}.sl-link-card:where(.astro-qs5jmmrk){border:1px solid var(--sl-color-gray-5);box-shadow:var(--sl-shadow-sm);border-radius:.5rem;grid-template-columns:1fr auto;gap:.5rem;padding:1rem;display:grid;position:relative}a:where(.astro-qs5jmmrk){line-height:var(--sl-line-height-headings);text-decoration:none}a:where(.astro-qs5jmmrk):before{content:"";position:absolute;inset:0}.stack:where(.astro-qs5jmmrk){flex-direction:column;gap:.5rem}.title:where(.astro-qs5jmmrk){color:var(--sl-color-white);font-weight:600;font-size:var(--sl-text-lg)}.description:where(.astro-qs5jmmrk){color:var(--sl-color-gray-3);line-height:1.5}.icon:where(.astro-qs5jmmrk){color:var(--sl-color-gray-3)}.sl-link-card:where(.astro-qs5jmmrk):hover{background:var(--sl-color-gray-7,var(--sl-color-gray-6));border-color:var(--sl-color-gray-2)}.sl-link-card:where(.astro-qs5jmmrk):hover .icon:where(.astro-qs5jmmrk){color:var(--sl-color-white)}}
+@layer starlight.components{svg:where(.astro-qa7dmyhc){color:var(--sl-icon-color);font-size:var(--sl-icon-size,1em);width:1em;height:1em}}
+</style><script type="module" src="/_astro/page.Ds5Mrhn_.js"></script></head><body class="astro-s76yvztf"><a class="sl-skip-link astro-jueewyqi" href="#_top">Skip to content</a><div class="page sl-flex astro-q25odsi5"><header class="header astro-q25odsi5"><div class="header astro-u5sis26u"><div class="title-wrapper sl-flex astro-u5sis26u"><a href="/" class="site-title sl-flex astro-fb6jnt5f"><span class="astro-fb6jnt5f" translate="no">AuthProxy</span></a></div><div class="sl-flex print:hidden astro-u5sis26u"><site-search class="astro-u5sis26u astro-lx5wy5l3" data-translations="{&quot;placeholder&quot;:&quot;Search&quot;}"><button data-open-modal disabled aria-label="Search" aria-keyshortcuts="Control+K" class="astro-lx5wy5l3"><svg aria-hidden="true" class="astro-lx5wy5l3 astro-qa7dmyhc" width="16" height="16" viewBox="0 0 24 24" fill="currentColor" style="--sl-icon-size: 1em;"><path d="M21.71 20.29 18 16.61A9 9 0 1 0 16.61 18l3.68 3.68a.999.999 0 0 0 1.42 0 1 1 0 0 0 0-1.39ZM11 18a7 7 0 1 1 0-14 7 7 0 0 1 0 14Z"/></svg><span class="sl-hidden md:sl-block astro-lx5wy5l3" aria-hidden="true">Search</span><kbd class="sl-hidden md:sl-flex astro-lx5wy5l3" style="display: none;"><kbd class="astro-lx5wy5l3">Ctrl</kbd><kbd class="astro-lx5wy5l3">K</kbd></kbd></button><dialog style="padding:0" aria-label="Search" class="astro-lx5wy5l3"><div class="dialog-frame sl-flex astro-lx5wy5l3"><button data-close-modal class="sl-flex md:sl-hidden astro-lx5wy5l3">Cancel</button><div class="search-container astro-lx5wy5l3"><div id="starlight__search" class="astro-lx5wy5l3"></div></div></div></dialog></site-search><script>
+	(() => {
+		const openBtn = document.querySelector('button[data-open-modal]');
+		const shortcut = openBtn?.querySelector('kbd');
+		if (!openBtn || !(shortcut instanceof HTMLElement)) return;
+		const platformKey = shortcut.querySelector('kbd');
+		if (platformKey && /(Mac|iPhone|iPod|iPad)/i.test(navigator.platform)) {
+			platformKey.textContent = '⌘';
+			openBtn.setAttribute('aria-keyshortcuts', 'Meta+K');
+		}
+		shortcut.style.display = '';
+	})();
+</script><script type="module" src="/_astro/Search.astro_astro_type_script_index_0_lang.pb0WOoVt.js"></script></div><div class="sl-hidden md:sl-flex print:hidden right-group astro-u5sis26u"><div class="sl-flex social-icons astro-u5sis26u"><a href="https://github.com/rmorlok/authproxy" rel="me" class="sl-flex astro-ftf4y5zb"><span class="sr-only astro-ftf4y5zb">GitHub</span><svg aria-hidden="true" class="astro-ftf4y5zb astro-qa7dmyhc" width="16" height="16" viewBox="0 0 24 24" fill="currentColor" style="--sl-icon-size: 1em;"><path d="M12 .3a12 12 0 0 0-3.8 23.38c.6.12.83-.26.83-.57L9 21.07c-3.34.72-4.04-1.61-4.04-1.61-.55-1.39-1.34-1.76-1.34-1.76-1.08-.74.09-.73.09-.73 1.2.09 1.83 1.24 1.83 1.24 1.08 1.83 2.81 1.3 3.5 1 .1-.78.42-1.31.76-1.61-2.67-.3-5.47-1.33-5.47-5.93 0-1.31.47-2.38 1.24-3.22-.14-.3-.54-1.52.1-3.18 0 0 1-.32 3.3 1.23a11.5 11.5 0 0 1 6 0c2.28-1.55 3.29-1.23 3.29-1.23.64 1.66.24 2.88.12 3.18a4.65 4.65 0 0 1 1.23 3.22c0 4.61-2.8 5.63-5.48 5.92.42.36.81 1.1.81 2.22l-.01 3.29c0 .31.2.69.82.57A12 12 0 0 0 12 .3Z"/></svg></a></div><starlight-theme-select><label style="--sl-select-width: 6.25em" class="astro-benwhybl"><span class="sr-only astro-benwhybl">Select theme</span><svg aria-hidden="true" class="icon label-icon astro-benwhybl astro-qa7dmyhc" width="16" height="16" viewBox="0 0 24 24" fill="currentColor" style="--sl-icon-size: 1em;"><path d="M21 14h-1V7a3 3 0 0 0-3-3H7a3 3 0 0 0-3 3v7H3a1 1 0 0 0-1 1v2a3 3 0 0 0 3 3h14a3 3 0 0 0 3-3v-2a1 1 0 0 0-1-1ZM6 7a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v7H6V7Zm14 10a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1v-1h16v1Z"/></svg><select autocomplete="off" class="astro-benwhybl"><option value="dark" class="astro-benwhybl">Dark</option><option value="light" class="astro-benwhybl">Light</option><option value="auto" selected class="astro-benwhybl">Auto</option></select><svg aria-hidden="true" class="icon caret astro-benwhybl astro-qa7dmyhc" width="16" height="16" viewBox="0 0 24 24" fill="currentColor" style="--sl-icon-size: 1em;"><path d="M17 9.17a1 1 0 0 0-1.41 0L12 12.71 8.46 9.17a1 1 0 1 0-1.41 1.42l4.24 4.24a1.002 1.002 0 0 0 1.42 0L17 10.59a1.002 1.002 0 0 0 0-1.42Z"/></svg></label></starlight-theme-select><script>
+	StarlightThemeProvider.updatePickers();
+</script><script type="module">var e=`starlight-theme`,t=e=>e===`auto`||e===`dark`||e===`light`?e:`auto`,n=()=>t(typeof localStorage<`u`&&localStorage.getItem(e)),r=()=>matchMedia(`(prefers-color-scheme: light)`).matches?`light`:`dark`;function i(t){StarlightThemeProvider.updatePickers(t),document.documentElement.dataset.theme=t===`auto`?r():t,function(t){typeof localStorage<`u`&&localStorage.setItem(e,t===`light`||t===`dark`?t:``)}(t)}matchMedia(`(prefers-color-scheme: light)`).addEventListener(`change`,()=>{n()===`auto`&&i(`auto`)});var a=class extends HTMLElement{constructor(){super(),i(n()),this.querySelector(`select`)?.addEventListener(`change`,e=>{e.currentTarget instanceof HTMLSelectElement&&i(t(e.currentTarget.value))})}};customElements.define(`starlight-theme-select`,a);</script><script type="module">var e=class extends HTMLElement{constructor(){super();let e=this.querySelector(`select`);e&&(e.addEventListener(`change`,e=>{e.currentTarget instanceof HTMLSelectElement&&(window.location.pathname=e.currentTarget.value)}),window.addEventListener(`pageshow`,t=>{if(!t.persisted)return;let n=e.querySelector(`option[selected]`)?.index;n!==e.selectedIndex&&(e.selectedIndex=n??0)}))}};customElements.define(`starlight-lang-select`,e);</script></div></div></header><nav class="sidebar print:hidden astro-q25odsi5" aria-label="Main"><starlight-menu-button class="print:hidden astro-ujvxkxqt"><button aria-expanded="false" aria-label="Menu" aria-controls="starlight__sidebar" class="sl-flex md:sl-hidden astro-ujvxkxqt"><svg aria-hidden="true" class="open-menu astro-ujvxkxqt astro-qa7dmyhc" width="16" height="16" viewBox="0 0 24 24" fill="currentColor" style="--sl-icon-size: 1em;"><path d="M3 8h18a1 1 0 1 0 0-2H3a1 1 0 0 0 0 2Zm18 8H3a1 1 0 0 0 0 2h18a1 1 0 0 0 0-2Zm0-5H3a1 1 0 0 0 0 2h18a1 1 0 0 0 0-2Z"/></svg><svg aria-hidden="true" class="close-menu astro-ujvxkxqt astro-qa7dmyhc" width="16" height="16" viewBox="0 0 24 24" fill="currentColor" style="--sl-icon-size: 1em;"><path d="m13.41 12 6.3-6.29a1.004 1.004 0 1 0-1.42-1.42L12 10.59l-6.29-6.3a1.004 1.004 0 0 0-1.42 1.42l6.3 6.29-6.3 6.29a1 1 0 0 0 0 1.42.998.998 0 0 0 1.42 0l6.29-6.3 6.29 6.3a.999.999 0 0 0 1.42 0 1 1 0 0 0 0-1.42L13.41 12Z"/></svg></button></starlight-menu-button><script type="module">var e=class extends HTMLElement{btn=this.querySelector(`button`);constructor(){super(),this.btn.addEventListener(`click`,()=>this.toggleExpanded());let e=this.closest(`nav`);e&&e.addEventListener(`keyup`,e=>this.closeOnEscape(e)),matchMedia(`(min-width: 50em)`).addEventListener(`change`,()=>this.setExpanded(!1))}setExpanded(e){this.setAttribute(`aria-expanded`,String(e)),document.body.toggleAttribute(`data-mobile-menu-expanded`,e),document.querySelectorAll(`.main-frame, .sl-skip-link`).forEach(t=>{t.toggleAttribute(`inert`,e)})}toggleExpanded(){this.setExpanded(this.getAttribute(`aria-expanded`)!==`true`)}closeOnEscape(e){e.code===`Escape`&&(this.setExpanded(!1),this.btn.focus())}};customElements.define(`starlight-menu-button`,e);</script><div id="starlight__sidebar" class="sidebar-pane astro-q25odsi5"><div class="sidebar-content sl-flex astro-q25odsi5"><sl-sidebar-state-persist data-hash="0t9s6z7" class="astro-6swq5fot"><script aria-hidden="true">
+		(() => {
+			try {
+				if (!matchMedia('(min-width: 50em)').matches) return;
+				/** @type {HTMLElement | null} */
+				const target = document.querySelector('sl-sidebar-state-persist');
+				const state = JSON.parse(sessionStorage.getItem('sl-sidebar-state') || '0');
+				if (!target || !state || target.dataset.hash !== state.hash) return;
+				window._starlightScrollRestore = state.scroll;
+				customElements.define(
+					'sl-sidebar-restore',
+					class SidebarRestore extends HTMLElement {
+						connectedCallback() {
+							try {
+								const idx = parseInt(this.dataset.index || '');
+								const details = this.closest('details');
+								if (details && typeof state.open[idx] === 'boolean') details.open = state.open[idx];
+							} catch {}
+						}
+					}
+				);
+			} catch {}
+		})();
+	</script><ul class="top-level astro-6v36i77p"><li class="astro-6v36i77p"><details open class="astro-6v36i77p"><summary class="astro-6v36i77p"><span class="group-label astro-6v36i77p"><span class="large astro-6v36i77p">Get started</span></span><svg aria-hidden="true" class="caret astro-6v36i77p astro-qa7dmyhc" width="16" height="16" viewBox="0 0 24 24" fill="currentColor" style="--sl-icon-size: 1.25rem;"><path d="m14.83 11.29-4.24-4.24a1 1 0 1 0-1.42 1.41L12.71 12l-3.54 3.54a1 1 0 0 0 0 1.41 1 1 0 0 0 .71.29 1 1 0 0 0 .71-.29l4.24-4.24a1.002 1.002 0 0 0 0-1.42Z"/></svg></summary><sl-sidebar-restore data-index="0"></sl-sidebar-restore><ul class="astro-6v36i77p"><li class="astro-6v36i77p"><a href="/" class="astro-6v36i77p"><span class="astro-6v36i77p">Documentation home</span></a></li><li class="astro-6v36i77p"><a href="/getting-started/demo/" class="astro-6v36i77p"><span class="astro-6v36i77p">Try the hosted demo</span></a></li><li class="astro-6v36i77p"><a href="/development/quick-start/" class="astro-6v36i77p"><span class="astro-6v36i77p">Development quick start</span></a></li></ul></details></li><li class="astro-6v36i77p"><details open class="astro-6v36i77p"><summary class="astro-6v36i77p"><span class="group-label astro-6v36i77p"><span class="large astro-6v36i77p">Concepts</span></span><svg aria-hidden="true" class="caret astro-6v36i77p astro-qa7dmyhc" width="16" height="16" viewBox="0 0 24 24" fill="currentColor" style="--sl-icon-size: 1.25rem;"><path d="m14.83 11.29-4.24-4.24a1 1 0 1 0-1.42 1.41L12.71 12l-3.54 3.54a1 1 0 0 0 0 1.41 1 1 0 0 0 .71.29 1 1 0 0 0 .71-.29l4.24-4.24a1.002 1.002 0 0 0 0-1.42Z"/></svg></summary><sl-sidebar-restore data-index="1"></sl-sidebar-restore><ul class="astro-6v36i77p"><li class="astro-6v36i77p"><a href="/concepts/" class="astro-6v36i77p"><span class="astro-6v36i77p">AuthProxy concepts</span></a></li><li class="astro-6v36i77p"><a href="/concepts/core-model/" class="astro-6v36i77p"><span class="astro-6v36i77p">The core resource model</span></a></li><li class="astro-6v36i77p"><a href="/concepts/labels-and-annotations/" class="astro-6v36i77p"><span class="astro-6v36i77p">Labels and Annotations</span></a></li></ul></details></li><li class="astro-6v36i77p"><details open class="astro-6v36i77p"><summary class="astro-6v36i77p"><span class="group-label astro-6v36i77p"><span class="large astro-6v36i77p">Integrate</span></span><svg aria-hidden="true" class="caret astro-6v36i77p astro-qa7dmyhc" width="16" height="16" viewBox="0 0 24 24" fill="currentColor" style="--sl-icon-size: 1.25rem;"><path d="m14.83 11.29-4.24-4.24a1 1 0 1 0-1.42 1.41L12.71 12l-3.54 3.54a1 1 0 0 0 0 1.41 1 1 0 0 0 .71.29 1 1 0 0 0 .71-.29l4.24-4.24a1.002 1.002 0 0 0 0-1.42Z"/></svg></summary><sl-sidebar-restore data-index="2"></sl-sidebar-restore><ul class="astro-6v36i77p"><li class="astro-6v36i77p"><a href="/integration/" class="astro-6v36i77p"><span class="astro-6v36i77p">Integrating AuthProxy</span></a></li><li class="astro-6v36i77p"><a href="/integration/host-application/" class="astro-6v36i77p"><span class="astro-6v36i77p">Host application integration</span></a></li><li class="astro-6v36i77p"><a href="/integration/marketplace/" class="astro-6v36i77p"><span class="astro-6v36i77p">Marketplace integration</span></a></li><li class="astro-6v36i77p"><a href="/integration/connector-setup-flow/" class="astro-6v36i77p"><span class="astro-6v36i77p">Connector Setup Flow</span></a></li><li class="astro-6v36i77p"><a href="/integration/connector-predicates/" class="astro-6v36i77p"><span class="astro-6v36i77p">Connector Predicates</span></a></li></ul></details></li><li class="astro-6v36i77p"><details open class="astro-6v36i77p"><summary class="astro-6v36i77p"><span class="group-label astro-6v36i77p"><span class="large astro-6v36i77p">SDKs &amp; API</span></span><svg aria-hidden="true" class="caret astro-6v36i77p astro-qa7dmyhc" width="16" height="16" viewBox="0 0 24 24" fill="currentColor" style="--sl-icon-size: 1.25rem;"><path d="m14.83 11.29-4.24-4.24a1 1 0 1 0-1.42 1.41L12.71 12l-3.54 3.54a1 1 0 0 0 0 1.41 1 1 0 0 0 .71.29 1 1 0 0 0 .71-.29l4.24-4.24a1.002 1.002 0 0 0 0-1.42Z"/></svg></summary><sl-sidebar-restore data-index="3"></sl-sidebar-restore><ul class="astro-6v36i77p"><li class="astro-6v36i77p"><a href="/sdks/" class="astro-6v36i77p"><span class="astro-6v36i77p">SDKs and API Clients</span></a></li><li class="astro-6v36i77p"><a href="/sdks/proxying/" class="astro-6v36i77p"><span class="astro-6v36i77p">Proxying Requests</span></a></li><li class="astro-6v36i77p"><a href="/sdks/javascript/" class="astro-6v36i77p"><span class="astro-6v36i77p">JavaScript and TypeScript SDK</span></a></li><li class="astro-6v36i77p"><a href="/sdks/python/" class="astro-6v36i77p"><span class="astro-6v36i77p">Python Tools SDK</span></a></li><li class="astro-6v36i77p"><a href="/development/cli/" class="astro-6v36i77p"><span class="astro-6v36i77p">Command-line interface (ap)</span></a></li><li class="astro-6v36i77p"><a href="/reference/resources/" class="astro-6v36i77p"><span class="astro-6v36i77p">Resource contracts</span></a></li><li class="astro-6v36i77p"><a href="/reference/api/" class="astro-6v36i77p"><span class="astro-6v36i77p">API reference</span></a></li></ul></details></li><li class="astro-6v36i77p"><details open class="astro-6v36i77p"><summary class="astro-6v36i77p"><span class="group-label astro-6v36i77p"><span class="large astro-6v36i77p">Deploy</span></span><svg aria-hidden="true" class="caret astro-6v36i77p astro-qa7dmyhc" width="16" height="16" viewBox="0 0 24 24" fill="currentColor" style="--sl-icon-size: 1.25rem;"><path d="m14.83 11.29-4.24-4.24a1 1 0 1 0-1.42 1.41L12.71 12l-3.54 3.54a1 1 0 0 0 0 1.41 1 1 0 0 0 .71.29 1 1 0 0 0 .71-.29l4.24-4.24a1.002 1.002 0 0 0 0-1.42Z"/></svg></summary><sl-sidebar-restore data-index="4"></sl-sidebar-restore><ul class="astro-6v36i77p"><li class="astro-6v36i77p"><a href="/deployment/" class="astro-6v36i77p"><span class="astro-6v36i77p">Deploy AuthProxy</span></a></li><li class="astro-6v36i77p"><a href="/deployment/helm/" class="astro-6v36i77p"><span class="astro-6v36i77p">Install AuthProxy with Helm</span></a></li><li class="astro-6v36i77p"><a href="/deployment/kustomize/" class="astro-6v36i77p"><span class="astro-6v36i77p">Demo Kustomize deployments</span></a></li><li class="astro-6v36i77p"><a href="/deployment/container-images/" class="astro-6v36i77p"><span class="astro-6v36i77p">Container images and registries</span></a></li><li class="astro-6v36i77p"><a href="/deployment/eks-runbook/" class="astro-6v36i77p"><span class="astro-6v36i77p">AuthProxy EKS Runbook</span></a></li></ul></details></li><li class="astro-6v36i77p"><details open class="astro-6v36i77p"><summary class="astro-6v36i77p"><span class="group-label astro-6v36i77p"><span class="large astro-6v36i77p">Operate</span></span><svg aria-hidden="true" class="caret astro-6v36i77p astro-qa7dmyhc" width="16" height="16" viewBox="0 0 24 24" fill="currentColor" style="--sl-icon-size: 1.25rem;"><path d="m14.83 11.29-4.24-4.24a1 1 0 1 0-1.42 1.41L12.71 12l-3.54 3.54a1 1 0 0 0 0 1.41 1 1 0 0 0 .71.29 1 1 0 0 0 .71-.29l4.24-4.24a1.002 1.002 0 0 0 0-1.42Z"/></svg></summary><sl-sidebar-restore data-index="5"></sl-sidebar-restore><ul class="astro-6v36i77p"><li class="astro-6v36i77p"><a href="/operations/" class="astro-6v36i77p"><span class="astro-6v36i77p">Operate AuthProxy</span></a></li><li class="astro-6v36i77p"><a href="/operations/load-testing/" class="astro-6v36i77p"><span class="astro-6v36i77p">Load testing</span></a></li><li class="astro-6v36i77p"><a href="/operations/telemetry/" class="astro-6v36i77p"><span class="astro-6v36i77p">Telemetry</span></a></li><li class="astro-6v36i77p"><a href="/operations/migrations/" class="astro-6v36i77p"><span class="astro-6v36i77p">Database migrations</span></a></li><li class="astro-6v36i77p"><a href="/operations/app-metrics/" class="astro-6v36i77p"><span class="astro-6v36i77p">Application Metrics</span></a></li><li class="astro-6v36i77p"><a href="/operations/rate-limits/" class="astro-6v36i77p"><span class="astro-6v36i77p">Rate Limits</span></a></li><li class="astro-6v36i77p"><a href="/operations/oauth2-token-refresh/" class="astro-6v36i77p"><span class="astro-6v36i77p">OAuth2 Token Refresh</span></a></li><li class="astro-6v36i77p"><a href="/operations/background-tasks/" class="astro-6v36i77p"><span class="astro-6v36i77p">View background tasks</span></a></li><li class="astro-6v36i77p"><a href="/operations/connector-lifecycle/" class="astro-6v36i77p"><span class="astro-6v36i77p">Connector Lifecycle Operations</span></a></li><li class="astro-6v36i77p"><a href="/operations/connector-generation-migrations/" class="astro-6v36i77p"><span class="astro-6v36i77p">Connector Generation Migrations</span></a></li><li class="astro-6v36i77p"><a href="/operations/blob-storage/" class="astro-6v36i77p"><span class="astro-6v36i77p">Viewing S3 Blob Storage Data</span></a></li><li class="astro-6v36i77p"><a href="/operations/redis-insight/" class="astro-6v36i77p"><span class="astro-6v36i77p">Viewing Redis Data</span></a></li></ul></details></li><li class="astro-6v36i77p"><details open class="astro-6v36i77p"><summary class="astro-6v36i77p"><span class="group-label astro-6v36i77p"><span class="large astro-6v36i77p">Security</span></span><svg aria-hidden="true" class="caret astro-6v36i77p astro-qa7dmyhc" width="16" height="16" viewBox="0 0 24 24" fill="currentColor" style="--sl-icon-size: 1.25rem;"><path d="m14.83 11.29-4.24-4.24a1 1 0 1 0-1.42 1.41L12.71 12l-3.54 3.54a1 1 0 0 0 0 1.41 1 1 0 0 0 .71.29 1 1 0 0 0 .71-.29l4.24-4.24a1.002 1.002 0 0 0 0-1.42Z"/></svg></summary><sl-sidebar-restore data-index="6"></sl-sidebar-restore><ul class="astro-6v36i77p"><li class="astro-6v36i77p"><a href="/security/" class="astro-6v36i77p"><span class="astro-6v36i77p">Security Overview</span></a></li><li class="astro-6v36i77p"><a href="/security/authentication-and-authorization/" class="astro-6v36i77p"><span class="astro-6v36i77p">Authentication and Authorization</span></a></li><li class="astro-6v36i77p"><a href="/security/permission-resources-and-verbs/" class="astro-6v36i77p"><span class="astro-6v36i77p">Permission Resources and Verbs</span></a></li><li class="astro-6v36i77p"><a href="/security/encryption/" class="astro-6v36i77p"><span class="astro-6v36i77p">Encryption</span></a></li></ul></details></li><li class="astro-6v36i77p"><details open class="astro-6v36i77p"><summary class="astro-6v36i77p"><span class="group-label astro-6v36i77p"><span class="large astro-6v36i77p">Develop</span></span><svg aria-hidden="true" class="caret astro-6v36i77p astro-qa7dmyhc" width="16" height="16" viewBox="0 0 24 24" fill="currentColor" style="--sl-icon-size: 1.25rem;"><path d="m14.83 11.29-4.24-4.24a1 1 0 1 0-1.42 1.41L12.71 12l-3.54 3.54a1 1 0 0 0 0 1.41 1 1 0 0 0 .71.29 1 1 0 0 0 .71-.29l4.24-4.24a1.002 1.002 0 0 0 0-1.42Z"/></svg></summary><sl-sidebar-restore data-index="7"></sl-sidebar-restore><ul class="astro-6v36i77p"><li class="astro-6v36i77p"><a href="/development/" class="astro-6v36i77p"><span class="astro-6v36i77p">Develop AuthProxy</span></a></li><li class="astro-6v36i77p"><a href="/development/local-development/" class="astro-6v36i77p"><span class="astro-6v36i77p">Local development</span></a></li><li class="astro-6v36i77p"><a href="/development/codebase/" class="astro-6v36i77p"><span class="astro-6v36i77p">Codebase layout</span></a></li><li class="astro-6v36i77p"><a href="/development/workflows/" class="astro-6v36i77p"><span class="astro-6v36i77p">Workflow Versioning</span></a></li><li class="astro-6v36i77p"><details open class="astro-6v36i77p"><summary class="astro-6v36i77p"><span class="group-label astro-6v36i77p"><span class="large astro-6v36i77p">Design notes</span></span><svg aria-hidden="true" class="caret astro-6v36i77p astro-qa7dmyhc" width="16" height="16" viewBox="0 0 24 24" fill="currentColor" style="--sl-icon-size: 1.25rem;"><path d="m14.83 11.29-4.24-4.24a1 1 0 1 0-1.42 1.41L12.71 12l-3.54 3.54a1 1 0 0 0 0 1.41 1 1 0 0 0 .71.29 1 1 0 0 0 .71-.29l4.24-4.24a1.002 1.002 0 0 0 0-1.42Z"/></svg></summary><sl-sidebar-restore data-index="8"></sl-sidebar-restore><ul class="astro-6v36i77p"><li class="astro-6v36i77p"><a href="/development/design/" class="astro-6v36i77p"><span class="astro-6v36i77p">Design notes</span></a></li><li class="astro-6v36i77p"><a href="/development/design/bounded-javascript/" class="astro-6v36i77p"><span class="astro-6v36i77p">Shared bounded JavaScript execution</span></a></li><li class="astro-6v36i77p"><a href="/development/design/tools-and-toolsets/" class="astro-6v36i77p"><span class="astro-6v36i77p">Tools, ToolSets, and agent access</span></a></li><li class="astro-6v36i77p"><a href="/development/design/kubernetes-resource-api/" class="astro-6v36i77p"><span class="astro-6v36i77p">Kubernetes-style resource API migration</span></a></li><li class="astro-6v36i77p"><a href="/development/design/key-model-migration/" class="astro-6v36i77p"><span class="astro-6v36i77p">Unified key model migration (historical)</span></a></li><li class="astro-6v36i77p"><a href="/development/design/oauth-provider-identity/" class="astro-6v36i77p"><span class="astro-6v36i77p">OAuth provider identity changes</span></a></li><li class="astro-6v36i77p"><a href="/development/design/resource-change-events/" class="astro-6v36i77p"><span class="astro-6v36i77p">Resource change events</span></a></li><li class="astro-6v36i77p"><a href="/development/design/resource-event-api/" class="astro-6v36i77p"><span class="astro-6v36i77p">Resource event API</span></a></li><li class="astro-6v36i77p"><a href="/development/design/namespace-deletion/" aria-current="page" class="astro-6v36i77p"><span class="astro-6v36i77p">Recursive namespace deletion</span></a></li></ul></details></li></ul></details></li><li class="astro-6v36i77p"><details class="astro-6v36i77p"><summary class="astro-6v36i77p"><span class="group-label astro-6v36i77p"><span class="large astro-6v36i77p">Reference</span></span><svg aria-hidden="true" class="caret astro-6v36i77p astro-qa7dmyhc" width="16" height="16" viewBox="0 0 24 24" fill="currentColor" style="--sl-icon-size: 1.25rem;"><path d="m14.83 11.29-4.24-4.24a1 1 0 1 0-1.42 1.41L12.71 12l-3.54 3.54a1 1 0 0 0 0 1.41 1 1 0 0 0 .71.29 1 1 0 0 0 .71-.29l4.24-4.24a1.002 1.002 0 0 0 0-1.42Z"/></svg></summary><sl-sidebar-restore data-index="9"></sl-sidebar-restore><ul class="astro-6v36i77p"><li class="astro-6v36i77p"><a href="/reference/" class="astro-6v36i77p"><span class="astro-6v36i77p">Reference</span></a></li><li class="astro-6v36i77p"><a href="/reference/configuration/" class="astro-6v36i77p"><span class="astro-6v36i77p">Configuration reference</span></a></li><li class="astro-6v36i77p"><a href="/reference/related-projects/" class="astro-6v36i77p"><span class="astro-6v36i77p">Related projects</span></a></li></ul></details></li></ul><script aria-hidden="true">
+		(() => {
+			const scroller = document.getElementById('starlight__sidebar');
+			if (!window._starlightScrollRestore || !scroller) return;
+			scroller.scrollTop = window._starlightScrollRestore;
+			delete window._starlightScrollRestore;
+		})();
+	</script></sl-sidebar-state-persist><div class="md:sl-hidden"><div class="mobile-preferences sl-flex astro-3nxx6iak"><div class="social-icons astro-3nxx6iak"><a href="https://github.com/rmorlok/authproxy" rel="me" class="sl-flex astro-ftf4y5zb"><span class="sr-only astro-ftf4y5zb">GitHub</span><svg aria-hidden="true" class="astro-ftf4y5zb astro-qa7dmyhc" width="16" height="16" viewBox="0 0 24 24" fill="currentColor" style="--sl-icon-size: 1em;"><path d="M12 .3a12 12 0 0 0-3.8 23.38c.6.12.83-.26.83-.57L9 21.07c-3.34.72-4.04-1.61-4.04-1.61-.55-1.39-1.34-1.76-1.34-1.76-1.08-.74.09-.73.09-.73 1.2.09 1.83 1.24 1.83 1.24 1.08 1.83 2.81 1.3 3.5 1 .1-.78.42-1.31.76-1.61-2.67-.3-5.47-1.33-5.47-5.93 0-1.31.47-2.38 1.24-3.22-.14-.3-.54-1.52.1-3.18 0 0 1-.32 3.3 1.23a11.5 11.5 0 0 1 6 0c2.28-1.55 3.29-1.23 3.29-1.23.64 1.66.24 2.88.12 3.18a4.65 4.65 0 0 1 1.23 3.22c0 4.61-2.8 5.63-5.48 5.92.42.36.81 1.1.81 2.22l-.01 3.29c0 .31.2.69.82.57A12 12 0 0 0 12 .3Z"/></svg></a></div><starlight-theme-select><label style="--sl-select-width: 6.25em" class="astro-benwhybl"><span class="sr-only astro-benwhybl">Select theme</span><svg aria-hidden="true" class="icon label-icon astro-benwhybl astro-qa7dmyhc" width="16" height="16" viewBox="0 0 24 24" fill="currentColor" style="--sl-icon-size: 1em;"><path d="M21 14h-1V7a3 3 0 0 0-3-3H7a3 3 0 0 0-3 3v7H3a1 1 0 0 0-1 1v2a3 3 0 0 0 3 3h14a3 3 0 0 0 3-3v-2a1 1 0 0 0-1-1ZM6 7a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v7H6V7Zm14 10a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1v-1h16v1Z"/></svg><select autocomplete="off" class="astro-benwhybl"><option value="dark" class="astro-benwhybl">Dark</option><option value="light" class="astro-benwhybl">Light</option><option value="auto" selected class="astro-benwhybl">Auto</option></select><svg aria-hidden="true" class="icon caret astro-benwhybl astro-qa7dmyhc" width="16" height="16" viewBox="0 0 24 24" fill="currentColor" style="--sl-icon-size: 1em;"><path d="M17 9.17a1 1 0 0 0-1.41 0L12 12.71 8.46 9.17a1 1 0 1 0-1.41 1.42l4.24 4.24a1.002 1.002 0 0 0 1.42 0L17 10.59a1.002 1.002 0 0 0 0-1.42Z"/></svg></label></starlight-theme-select><script>
+	StarlightThemeProvider.updatePickers();
+</script></div></div></div></div></nav><div class="main-frame astro-q25odsi5"><script type="module">var e=document.getElementById(`starlight__sidebar`),t=e?.querySelector(`sl-sidebar-state-persist`),n=`sl-sidebar-state`,r=()=>{let r=[],i=t?.dataset.hash||``;try{let e=sessionStorage.getItem(n),t=JSON.parse(e||`{}`);Array.isArray(t.open)&&t.hash===i&&(r=t.open)}catch{}return{hash:i,open:r,scroll:e?.scrollTop||0}},i=e=>{try{sessionStorage.setItem(n,JSON.stringify(e))}catch{}},a=()=>i(r()),o=(e,t)=>{let n=r();n.open[t]=e,i(n)};t?.addEventListener(`click`,e=>{if(!(e.target instanceof Element))return;let t=e.target.closest(`summary`)?.closest(`details`);if(!t)return;let n=t.querySelector(`sl-sidebar-restore`),r=parseInt(n?.dataset.index||``);isNaN(r)||o(!t.open,r)}),addEventListener(`visibilitychange`,()=>{document.visibilityState===`hidden`&&a()}),addEventListener(`pageHide`,a);</script><div class="lg:sl-flex astro-oygnnaui"><aside class="right-sidebar-container print:hidden astro-oygnnaui"><div class="right-sidebar astro-oygnnaui"><div class="lg:sl-hidden astro-5uyk3jmj"><mobile-starlight-toc data-min-h="2" data-max-h="3" class="astro-dqlgw6rx"><nav aria-labelledby="starlight__on-this-page--mobile" class="astro-dqlgw6rx"><details id="starlight__mobile-toc" class="astro-dqlgw6rx"><summary id="starlight__on-this-page--mobile" class="sl-flex astro-dqlgw6rx"><span class="toggle sl-flex astro-dqlgw6rx">On this page<svg aria-hidden="true" class="caret astro-dqlgw6rx astro-qa7dmyhc" width="16" height="16" viewBox="0 0 24 24" fill="currentColor" style="--sl-icon-size: 1rem;"><path d="m14.83 11.29-4.24-4.24a1 1 0 1 0-1.42 1.41L12.71 12l-3.54 3.54a1 1 0 0 0 0 1.41 1 1 0 0 0 .71.29 1 1 0 0 0 .71-.29l4.24-4.24a1.002 1.002 0 0 0 0-1.42Z"/></svg></span><span class="display-current astro-dqlgw6rx"></span></summary><div class="dropdown astro-dqlgw6rx"><ul class="isMobile astro-ow5mdmq5" style="--depth: 0;"><li style="--depth: 0;" class="astro-ow5mdmq5"><a href="#_top" style="--depth: 0;" class="astro-ow5mdmq5"><span style="--depth: 0;" class="astro-ow5mdmq5">Overview</span></a></li><li style="--depth: 0;" class="astro-ow5mdmq5"><a href="#api-and-permissions" style="--depth: 0;" class="astro-ow5mdmq5"><span style="--depth: 0;" class="astro-ow5mdmq5">API and permissions</span></a></li><li style="--depth: 0;" class="astro-ow5mdmq5"><a href="#accept-deletion-atomically" style="--depth: 0;" class="astro-ow5mdmq5"><span style="--depth: 0;" class="astro-ow5mdmq5">Accept deletion atomically</span></a><ul class="isMobile astro-ow5mdmq5" style="--depth: 1;"><li style="--depth: 1;" class="astro-ow5mdmq5"><a href="#prevent-new-resources" style="--depth: 1;" class="astro-ow5mdmq5"><span style="--depth: 1;" class="astro-ow5mdmq5">Prevent new resources</span></a></li></ul></li><li style="--depth: 0;" class="astro-ow5mdmq5"><a href="#workflow-and-event-ownership" style="--depth: 0;" class="astro-ow5mdmq5"><span style="--depth: 0;" class="astro-ow5mdmq5">Workflow and event ownership</span></a><ul class="isMobile astro-ow5mdmq5" style="--depth: 1;"><li style="--depth: 1;" class="astro-ow5mdmq5"><a href="#why-keep-a-parent-workflow" style="--depth: 1;" class="astro-ow5mdmq5"><span style="--depth: 1;" class="astro-ow5mdmq5">Why keep a parent workflow?</span></a></li><li style="--depth: 1;" class="astro-ow5mdmq5"><a href="#run-independent-branches-concurrently" style="--depth: 1;" class="astro-ow5mdmq5"><span style="--depth: 1;" class="astro-ow5mdmq5">Run independent branches concurrently</span></a></li></ul></li><li style="--depth: 0;" class="astro-ow5mdmq5"><a href="#register-cleanup-policies" style="--depth: 0;" class="astro-ow5mdmq5"><span style="--depth: 0;" class="astro-ow5mdmq5">Register cleanup policies</span></a></li><li style="--depth: 0;" class="astro-ow5mdmq5"><a href="#verify-completion-and-handle-timeouts" style="--depth: 0;" class="astro-ow5mdmq5"><span style="--depth: 0;" class="astro-ow5mdmq5">Verify completion and handle timeouts</span></a></li><li style="--depth: 0;" class="astro-ow5mdmq5"><a href="#verification-and-rollout" style="--depth: 0;" class="astro-ow5mdmq5"><span style="--depth: 0;" class="astro-ow5mdmq5">Verification and rollout</span></a></li></ul></div></details></nav></mobile-starlight-toc><script type="module" src="/_astro/MobileTableOfContents.astro_astro_type_script_index_0_lang.BcSo_yiZ.js"></script></div><div class="right-sidebar-panel sl-hidden lg:sl-block astro-5uyk3jmj"><div class="sl-container astro-5uyk3jmj"><starlight-toc data-min-h="2" data-max-h="3"><nav aria-labelledby="starlight__on-this-page"><h2 id="starlight__on-this-page">On this page</h2><ul class="astro-ow5mdmq5" style="--depth: 0;"><li style="--depth: 0;" class="astro-ow5mdmq5"><a href="#_top" style="--depth: 0;" class="astro-ow5mdmq5"><span style="--depth: 0;" class="astro-ow5mdmq5">Overview</span></a></li><li style="--depth: 0;" class="astro-ow5mdmq5"><a href="#api-and-permissions" style="--depth: 0;" class="astro-ow5mdmq5"><span style="--depth: 0;" class="astro-ow5mdmq5">API and permissions</span></a></li><li style="--depth: 0;" class="astro-ow5mdmq5"><a href="#accept-deletion-atomically" style="--depth: 0;" class="astro-ow5mdmq5"><span style="--depth: 0;" class="astro-ow5mdmq5">Accept deletion atomically</span></a><ul class="astro-ow5mdmq5" style="--depth: 1;"><li style="--depth: 1;" class="astro-ow5mdmq5"><a href="#prevent-new-resources" style="--depth: 1;" class="astro-ow5mdmq5"><span style="--depth: 1;" class="astro-ow5mdmq5">Prevent new resources</span></a></li></ul></li><li style="--depth: 0;" class="astro-ow5mdmq5"><a href="#workflow-and-event-ownership" style="--depth: 0;" class="astro-ow5mdmq5"><span style="--depth: 0;" class="astro-ow5mdmq5">Workflow and event ownership</span></a><ul class="astro-ow5mdmq5" style="--depth: 1;"><li style="--depth: 1;" class="astro-ow5mdmq5"><a href="#why-keep-a-parent-workflow" style="--depth: 1;" class="astro-ow5mdmq5"><span style="--depth: 1;" class="astro-ow5mdmq5">Why keep a parent workflow?</span></a></li><li style="--depth: 1;" class="astro-ow5mdmq5"><a href="#run-independent-branches-concurrently" style="--depth: 1;" class="astro-ow5mdmq5"><span style="--depth: 1;" class="astro-ow5mdmq5">Run independent branches concurrently</span></a></li></ul></li><li style="--depth: 0;" class="astro-ow5mdmq5"><a href="#register-cleanup-policies" style="--depth: 0;" class="astro-ow5mdmq5"><span style="--depth: 0;" class="astro-ow5mdmq5">Register cleanup policies</span></a></li><li style="--depth: 0;" class="astro-ow5mdmq5"><a href="#verify-completion-and-handle-timeouts" style="--depth: 0;" class="astro-ow5mdmq5"><span style="--depth: 0;" class="astro-ow5mdmq5">Verify completion and handle timeouts</span></a></li><li style="--depth: 0;" class="astro-ow5mdmq5"><a href="#verification-and-rollout" style="--depth: 0;" class="astro-ow5mdmq5"><span style="--depth: 0;" class="astro-ow5mdmq5">Verification and rollout</span></a></li></ul></nav></starlight-toc><script type="module" src="/_astro/TableOfContents.astro_astro_type_script_index_0_lang.Csloo1VZ.js"></script></div></div></div></aside><div class="main-pane astro-oygnnaui"><main class="astro-s76yvztf" lang="en" dir="ltr"><div class="sl-banner astro-aiuewg3j" data-pagefind-ignore>Proposed implementation contract. The namespace DELETE endpoint has not shipped.</div><div class="content-panel astro-pm66xhbs"><div class="sl-container astro-pm66xhbs"><h1 id="_top" class="astro-3nltkhw2">Recursive namespace deletion</h1></div></div><div class="content-panel astro-pm66xhbs"><div class="sl-container astro-pm66xhbs"><div class="sl-markdown-content"><p>Deleting a tenant should stop new resources from appearing as soon as the
+API accepts the request. Disconnecting its connections can take much longer.
+This design splits those two steps. One transaction marks the whole subtree
+<code dir="auto">destroying</code>. A durable workflow then waits for cleanup and finalizes each
+namespace as soon as its own resources and descendants are soft-deleted.</p>
+<p>For example, deleting <code dir="auto">root.foo</code> marks <code dir="auto">root.foo</code>, <code dir="auto">root.foo.eu</code> and
+<code dir="auto">root.foo.us</code> together. If a provider is slow to revoke a credential in EU,
+US can finish first. The parent stays visible as <code dir="auto">destroying</code> until both
+branches and the parent’s own resources are gone.</p>
+<div class="sl-heading-wrapper level-h2"><h2 id="api-and-permissions">API and permissions</h2><a class="sl-anchor-link" href="#api-and-permissions"><span aria-hidden="true" class="sl-anchor-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="m12.11 15.39-3.88 3.88a2.52 2.52 0 0 1-3.5 0 2.47 2.47 0 0 1 0-3.5l3.88-3.88a1 1 0 1 0-1.42-1.42l-3.88 3.89a4.48 4.48 0 0 0 6.33 6.33l3.89-3.88a1 1 0 0 0-1.42-1.42m8.58-12.08a4.49 4.49 0 0 0-6.33 0l-3.89 3.88a1 1 0 1 0 1.42 1.42l3.88-3.88a2.52 2.52 0 0 1 3.5 0 2.47 2.47 0 0 1 0 3.5l-3.88 3.88a1 1 0 0 0 0 1.42 1 1 0 0 0 1.42 0l3.88-3.89a4.49 4.49 0 0 0 0-6.33M8.83 15.17a1 1 0 0 0 .71.29 1 1 0 0 0 .71-.29l4.92-4.92a1 1 0 1 0-1.42-1.42l-4.92 4.92a1 1 0 0 0 0 1.42"></path></svg></span><span class="sr-only" data-pagefind-ignore>Section titled “API and permissions”</span></a></div>
+<p>Add <code dir="auto">DELETE /api/v1/namespaces/{path}</code> to the namespace routes shared by the
+API and Admin API. Use the existing <code dir="auto">active → destroying → destroyed</code> states.</p>
+<table>
+<thead>
+<tr>
+<th>Request</th>
+<th>Result</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Delete an active namespace</td>
+<td><code dir="auto">202 Accepted</code> after commit, with the namespace URL in <code dir="auto">Location</code> and an empty body</td>
+</tr>
+<tr>
+<td>Repeat a deletion in progress</td>
+<td><code dir="auto">202</code> for the same operation, with its original deadline</td>
+</tr>
+<tr>
+<td>Delete an absent or soft-deleted namespace</td>
+<td><code dir="auto">204 No Content</code> after authorization</td>
+</tr>
+<tr>
+<td>Read during cleanup</td>
+<td>Authorized GET and list calls show <code dir="auto">status.state = destroying</code></td>
+</tr>
+<tr>
+<td>Read after completion</td>
+<td>GET returns <code dir="auto">404</code> and lists omit the namespace</td>
+</tr>
+<tr>
+<td>Create or restore inside a destroying subtree</td>
+<td><code dir="auto">409 Conflict</code></td>
+</tr>
+</tbody>
+</table>
+<p><strong>Protect <code dir="auto">root</code> unconditionally</strong>, including for callers with wildcard grants.
+Return <code dir="auto">409</code> for a protected target and <code dir="auto">400</code> for a malformed path. Also reject
+deletion if startup configuration still requires an actor or rate limit in the
+subtree. <a href="https://github.com/rmorlok/authproxy/blob/2f0e1287/internal/core/service_migration.go#L36-L99">Namespace migration</a>
+requires those paths to be active and provisions missing paths. Remove those
+configuration entries before retrying.</p>
+<p>Add <code dir="auto">delete</code> on <code dir="auto">namespaces</code> to the
+<a href="/security/permission-resources-and-verbs/">permission matrix</a> when the route
+ships. This verb authorizes cleanup of all resources owned by the permitted
+subtree. Individual resource verbs are unnecessary for that cascade.</p>
+<table>
+<thead>
+<tr>
+<th>Target</th>
+<th>Required effective scope for <code dir="auto">namespaces:delete</code></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code dir="auto">root</code></td>
+<td>Deletion is always prohibited</td>
+</tr>
+<tr>
+<td><code dir="auto">root.foo</code> with no live children</td>
+<td>An exact grant on <code dir="auto">root.foo</code> suffices</td>
+</tr>
+<tr>
+<td><code dir="auto">root.foo</code> with live descendants</td>
+<td>Recursive scope covering <code dir="auto">root.foo.**</code>, such as <code dir="auto">root.foo.**</code> or <code dir="auto">root.**</code></td>
+</tr>
+</tbody>
+</table>
+<p>Use the <a href="https://github.com/rmorlok/authproxy/blob/2f0e1287/internal/apauth/core/resource_grants.go#L11-L60">effective grants</a>
+after intersecting actor permissions with JWT restrictions. Honor resource ID
+limits using each namespace’s full path. Determine whether descendants exist
+from the complete subtree, including hidden and still-destroying namespaces.
+A caller who cannot list a child must still have permission to delete it.
+Return <code dir="auto">403</code> for insufficient scope without revealing child paths or changing
+any rows. The worker operates on the authorized scope recorded at acceptance,
+even if the requesting actor is deleted during cleanup.</p>
+<div class="sl-heading-wrapper level-h2"><h2 id="accept-deletion-atomically">Accept deletion atomically</h2><a class="sl-anchor-link" href="#accept-deletion-atomically"><span aria-hidden="true" class="sl-anchor-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="m12.11 15.39-3.88 3.88a2.52 2.52 0 0 1-3.5 0 2.47 2.47 0 0 1 0-3.5l3.88-3.88a1 1 0 1 0-1.42-1.42l-3.88 3.89a4.48 4.48 0 0 0 6.33 6.33l3.89-3.88a1 1 0 0 0-1.42-1.42m8.58-12.08a4.49 4.49 0 0 0-6.33 0l-3.89 3.88a1 1 0 1 0 1.42 1.42l3.88-3.88a2.52 2.52 0 0 1 3.5 0 2.47 2.47 0 0 1 0 3.5l-3.88 3.88a1 1 0 0 0 0 1.42 1 1 0 0 0 1.42 0l3.88-3.89a4.49 4.49 0 0 0 0-6.33M8.83 15.17a1 1 0 0 0 .71.29 1 1 0 0 0 .71-.29l4.92-4.92a1 1 0 1 0-1.42-1.42l-4.92 4.92a1 1 0 0 0 0 1.42"></path></svg></span><span class="sr-only" data-pagefind-ignore>Section titled “Accept deletion atomically”</span></a></div>
+<p>Add nullable <code dir="auto">deletion_id</code>, <code dir="auto">deletion_root</code> and <code dir="auto">deletion_deadline</code> columns to
+<code dir="auto">namespaces</code> on SQLite and PostgreSQL. These are internal fields. A fresh
+operation ID distinguishes a deletion from any later reuse of the same path.</p>
+<ol>
+<li>Lock the target before checking for descendants. Acquire ancestor locks
+in root-to-leaf order to serialize overlapping requests. After obtaining
+the target lock, issue a fresh query so a child committed while waiting
+participates in both authorization and deletion.</li>
+<li>Select the target and its literal dot-delimited descendants with
+<code dir="auto">namespaceMatcherCondition</code> and the recursive suffix. A raw <code dir="auto">LIKE</code> prefix
+can match siblings because names allow underscores and SQLite folds case.
+Check permissions and protected paths under the lock.</li>
+<li>In <code dir="auto">transactionWithResourceChanges</code>, set all affected active rows to
+<code dir="auto">destroying</code> with the same operation ID, requested path and absolute
+deadline. Leave <code dir="auto">deleted_at</code> empty. Record one <code dir="auto">State</code> change per changed
+path. Roll back the entire request on failure.</li>
+<li>If a child already has a deletion operation, keep its original ID and
+deadline. The parent waits for that branch. Requests inside a branch
+already covered by an operation join it. If any legacy <code dir="auto">destroying</code> row
+lacks an operation ID, roll back and return <code dir="auto">409</code> pending explicit repair.
+Never infer authorization from its state alone.</li>
+</ol>
+<div class="sl-heading-wrapper level-h3"><h3 id="prevent-new-resources">Prevent new resources</h3><a class="sl-anchor-link" href="#prevent-new-resources"><span aria-hidden="true" class="sl-anchor-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="m12.11 15.39-3.88 3.88a2.52 2.52 0 0 1-3.5 0 2.47 2.47 0 0 1 0-3.5l3.88-3.88a1 1 0 1 0-1.42-1.42l-3.88 3.89a4.48 4.48 0 0 0 6.33 6.33l3.89-3.88a1 1 0 0 0-1.42-1.42m8.58-12.08a4.49 4.49 0 0 0-6.33 0l-3.89 3.88a1 1 0 1 0 1.42 1.42l3.88-3.88a2.52 2.52 0 0 1 3.5 0 2.47 2.47 0 0 1 0 3.5l-3.88 3.88a1 1 0 0 0 0 1.42 1 1 0 0 0 1.42 0l3.88-3.89a4.49 4.49 0 0 0 0-6.33M8.83 15.17a1 1 0 0 0 .71.29 1 1 0 0 0 .71-.29l4.92-4.92a1 1 0 1 0-1.42-1.42l-4.92 4.92a1 1 0 0 0 0 1.42"></path></svg></span><span class="sr-only" data-pagefind-ignore>Section titled “Prevent new resources”</span></a></div>
+<p>Every create, restore or move into the subtree must check its namespace in
+the <strong>same transaction as the write</strong>. Share-lock the relevant namespace
+chain on PostgreSQL. On SQLite acquire the writer lock before reading, as in
+<a href="https://github.com/rmorlok/authproxy/blob/2f0e1287/internal/database/tool_set_generation.go#L156-L186">ToolSet generation writes</a>.
+A racing write either commits in time for cleanup to see it or fails. A
+preliminary HTTP check alone leaves a race.</p>
+<p>Reject inactive ancestors during explicit and implicit namespace creation.
+Cover apply, actor upserts during authentication, generation creation,
+binding and inventory writes, notifications and key rotation. Use the
+transactional <code dir="auto">Created</code> record as a backstop for creates and restores.
+Support rows without that event need explicit guards. Keep cleanup reads,
+state transitions and credential revocation possible. Reserve a deleted path
+until purge removes its tombstone.</p>
+<p>Some <a href="https://github.com/rmorlok/authproxy/blob/2f0e1287/internal/database/connection.go#L273-L294">existing writes</a>
+allow a resource path without a corresponding namespace row. Include those
+paths in scope checks and cleanup. An unrepresented descendant path requires
+recursive authorization too. Assign its cleanup to the nearest stored
+ancestor so a walk of namespace rows cannot strand the resource.</p>
+<div class="sl-heading-wrapper level-h2"><h2 id="workflow-and-event-ownership">Workflow and event ownership</h2><a class="sl-anchor-link" href="#workflow-and-event-ownership"><span aria-hidden="true" class="sl-anchor-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="m12.11 15.39-3.88 3.88a2.52 2.52 0 0 1-3.5 0 2.47 2.47 0 0 1 0-3.5l3.88-3.88a1 1 0 1 0-1.42-1.42l-3.88 3.89a4.48 4.48 0 0 0 6.33 6.33l3.89-3.88a1 1 0 0 0-1.42-1.42m8.58-12.08a4.49 4.49 0 0 0-6.33 0l-3.89 3.88a1 1 0 1 0 1.42 1.42l3.88-3.88a2.52 2.52 0 0 1 3.5 0 2.47 2.47 0 0 1 0 3.5l-3.88 3.88a1 1 0 0 0 0 1.42 1 1 0 0 0 1.42 0l3.88-3.89a4.49 4.49 0 0 0 0-6.33M8.83 15.17a1 1 0 0 0 .71.29 1 1 0 0 0 .71-.29l4.92-4.92a1 1 0 1 0-1.42-1.42l-4.92 4.92a1 1 0 0 0 0 1.42"></path></svg></span><span class="sr-only" data-pagefind-ignore>Section titled “Workflow and event ownership”</span></a></div>
+<p>Use one durable <code dir="auto">core.namespace.delete.v1</code> workflow per accepted operation.
+The parent controls ordering, deadlines and finalization. Resource handlers
+own their deletion logic. Existing subscribers keep handling dependencies
+that also arise during ordinary resource deletion.</p>
+<pre dir="ltr" class="mermaid">flowchart TD
+  A[&quot;Commit destroying state and outbox rows&quot;] --&gt; B[&quot;Start or resume the parent workflow&quot;]
+  B --&gt; C[&quot;Run cleanup for eligible branches&quot;]
+  C --&gt; D[&quot;Await connector and connection workflows&quot;]
+  D --&gt;|&quot;Connection deleted&quot;| E[&quot;Subscribers retire bindings and generated Tools&quot;]
+  C --&gt;|&quot;ToolSet deleted&quot;| E
+  D --&gt; F{&quot;Any live resources or descendants?&quot;}
+  C --&gt;|&quot;No child workflows&quot;| F
+  E --&gt;|&quot;Committed changes&quot;| F
+  F --&gt;|&quot;Yes&quot;| G[&quot;Recheck or repair pending work&quot;]
+  G --&gt; F
+  B --&gt;|&quot;Deadline expires&quot;| H[&quot;Force remaining local cleanup&quot;]
+  H --&gt; F
+  F --&gt;|&quot;No&quot;| I[&quot;Finalize namespace and advance its parent&quot;]</pre>
+<p>A namespace <code dir="auto">State</code> subscriber rereads the current row. Only the root of a
+pending operation starts the workflow. Derive the instance ID from the
+operation ID and treat an already-running instance as success. A periodic
+<code dir="auto">ChangeSweeper</code> restarts missed or failed operations. This covers a crash
+after the API commits and before a workflow starts.</p>
+<div class="sl-heading-wrapper level-h3"><h3 id="why-keep-a-parent-workflow">Why keep a parent workflow?</h3><a class="sl-anchor-link" href="#why-keep-a-parent-workflow"><span aria-hidden="true" class="sl-anchor-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="m12.11 15.39-3.88 3.88a2.52 2.52 0 0 1-3.5 0 2.47 2.47 0 0 1 0-3.5l3.88-3.88a1 1 0 1 0-1.42-1.42l-3.88 3.89a4.48 4.48 0 0 0 6.33 6.33l3.89-3.88a1 1 0 0 0-1.42-1.42m8.58-12.08a4.49 4.49 0 0 0-6.33 0l-3.89 3.88a1 1 0 1 0 1.42 1.42l3.88-3.88a2.52 2.52 0 0 1 3.5 0 2.47 2.47 0 0 1 0 3.5l-3.88 3.88a1 1 0 0 0 0 1.42 1 1 0 0 0 1.42 0l3.88-3.89a4.49 4.49 0 0 0 0-6.33M8.83 15.17a1 1 0 0 0 .71.29 1 1 0 0 0 .71-.29l4.92-4.92a1 1 0 1 0-1.42-1.42l-4.92 4.92a1 1 0 0 0 0 1.42"></path></svg></span><span class="sr-only" data-pagefind-ignore>Section titled “Why keep a parent workflow?”</span></a></div>
+<p>The <a href="/development/design/resource-change-events/">resource change relay</a>
+marks a batch published once it queues subscriber tasks. Handlers may run
+later, more than once or out of order. Changes can merge. Empty namespaces
+may produce no child events at all. A cascade driven entirely by events
+would still need a finalizer, a deadline and periodic checks for stalled work.</p>
+<p>Conversely, putting every dependency in the workflow would duplicate
+existing cleanup logic. For example, the
+<a href="https://github.com/rmorlok/authproxy/blob/2f0e1287/internal/core/task_cleanup_toolset_bindings.go#L13-L73">binding cleanup subscriber</a>
+already retires generated Tools after a connection or ToolSet is deleted.
+Give each action one normal owner. If a subscriber falls behind, the parent
+can invoke the same idempotent repair routine. Its hourly sweep alone would
+exceed the proposed ten-minute grace period.</p>
+<div class="sl-heading-wrapper level-h3"><h3 id="run-independent-branches-concurrently">Run independent branches concurrently</h3><a class="sl-anchor-link" href="#run-independent-branches-concurrently"><span aria-hidden="true" class="sl-anchor-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="m12.11 15.39-3.88 3.88a2.52 2.52 0 0 1-3.5 0 2.47 2.47 0 0 1 0-3.5l3.88-3.88a1 1 0 1 0-1.42-1.42l-3.88 3.89a4.48 4.48 0 0 0 6.33 6.33l3.89-3.88a1 1 0 0 0-1.42-1.42m8.58-12.08a4.49 4.49 0 0 0-6.33 0l-3.89 3.88a1 1 0 1 0 1.42 1.42l3.88-3.88a2.52 2.52 0 0 1 3.5 0 2.47 2.47 0 0 1 0 3.5l-3.88 3.88a1 1 0 0 0 0 1.42 1 1 0 0 0 1.42 0l3.88-3.89a4.49 4.49 0 0 0 0-6.33M8.83 15.17a1 1 0 0 0 .71.29 1 1 0 0 0 .71-.29l4.92-4.92a1 1 0 1 0-1.42-1.42l-4.92 4.92a1 1 0 0 0 0 1.42"></path></svg></span><span class="sr-only" data-pagefind-ignore>Section titled “Run independent branches concurrently”</span></a></div>
+<p>Process leaves with no live descendants first. Advance each parent as soon
+as all its children finish. Use key-based pagination over shrinking result
+sets and limit how many batches and child workflows the coordinator starts
+at once. Keep registry lookup and database access inside activities. Return
+stable work items to the workflow and follow the
+<a href="/development/workflows/">workflow versioning rules</a> for replay.</p>
+<table>
+<thead>
+<tr>
+<th>Cleanup owner</th>
+<th>Normal behavior</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Connector</td>
+<td>Start and await <a href="https://github.com/rmorlok/authproxy/blob/2f0e1287/internal/core/workflow_archive_connector.go#L50-L82">archive</a> for each owned connector. It runs disconnect-all and archives generations. Verify connection cleanup, then call <code dir="auto">DeleteConnector</code> to soft-delete the connector and generations.</td>
+</tr>
+<tr>
+<td>Connection</td>
+<td>Disconnect a leaf’s connections to ancestor connectors individually, even if the ancestor is due for deletion later. Leave inherited connectors untouched. Avoid a second disconnect when archive owns the work. Reuse in-flight work and clean up disconnected rows still lacking <code dir="auto">deleted_at</code>. <code dir="auto">DeleteConnection</code> also retires active credentials and OAuth tokens.</td>
+</tr>
+<tr>
+<td>ToolSet and Tool</td>
+<td>Delete standalone Tools and owned ToolSets, including their generations. Let the existing subscriber retire bindings and generated Tools, including bindings to inherited ToolSets. Check the underlying rows because normal queries can hide them. Preserve immutable revision history under its existing retention policy.</td>
+</tr>
+<tr>
+<td>Actor, rate limit and notification</td>
+<td>Soft-delete by owning namespace. Preserve an ancestor’s rate limit even if its rule targets a descendant. Include notifications explicitly because they are outside the canonical resource catalogue.</td>
+</tr>
+<tr>
+<td>Key</td>
+<td>Keep keys available through descendant cleanup and credential revocation. Retire owned keys and their data encryption keys last. Preserve inherited keys and the global key.</td>
+</tr>
+</tbody>
+</table>
+<p>For example, a connection in <code dir="auto">root.foo.eu</code> may use a connector in <code dir="auto">root.foo</code>.
+Disconnect it while that connector is still available. Archive the parent
+connector once the parent becomes eligible. A connector owned by <code dir="auto">root</code>
+survives the entire operation.</p>
+<div class="sl-heading-wrapper level-h2"><h2 id="register-cleanup-policies">Register cleanup policies</h2><a class="sl-anchor-link" href="#register-cleanup-policies"><span aria-hidden="true" class="sl-anchor-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="m12.11 15.39-3.88 3.88a2.52 2.52 0 0 1-3.5 0 2.47 2.47 0 0 1 0-3.5l3.88-3.88a1 1 0 1 0-1.42-1.42l-3.88 3.89a4.48 4.48 0 0 0 6.33 6.33l3.89-3.88a1 1 0 0 0-1.42-1.42m8.58-12.08a4.49 4.49 0 0 0-6.33 0l-3.89 3.88a1 1 0 1 0 1.42 1.42l3.88-3.88a2.52 2.52 0 0 1 3.5 0 2.47 2.47 0 0 1 0 3.5l-3.88 3.88a1 1 0 0 0 0 1.42 1 1 0 0 0 1.42 0l3.88-3.89a4.49 4.49 0 0 0 0-6.33M8.83 15.17a1 1 0 0 0 .71.29 1 1 0 0 0 .71-.29l4.92-4.92a1 1 0 1 0-1.42-1.42l-4.92 4.92a1 1 0 0 0 0 1.42"></path></svg></span><span class="sr-only" data-pagefind-ignore>Section titled “Register cleanup policies”</span></a></div>
+<p>Keep an explicit registry in <code dir="auto">internal/core</code>. Each policy names its resource
+kind, cleanup phase and normal owner. These operations let the coordinator
+handle a new resource without embedding its implementation in workflow code.</p>
+<table>
+<thead>
+<tr>
+<th>Operation</th>
+<th>Contract</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code dir="auto">Reconcile</code></td>
+<td>Optional for subscriber-owned work. Otherwise perform one idempotent batch or return child workflow requests.</td>
+</tr>
+<tr>
+<td><code dir="auto">Remaining</code></td>
+<td>Required. Supply a live-row check that the database can run in the finalization transaction. Include dependent rows hidden by ordinary queries.</td>
+</tr>
+<tr>
+<td><code dir="auto">Force</code></td>
+<td>Required. Finish local cleanup without waiting for a provider or event delivery.</td>
+</tr>
+</tbody>
+</table>
+<p>Compare policies against the <a href="https://github.com/rmorlok/authproxy/blob/2f0e1287/internal/schema/registry/resources.go#L144-L219">canonical resource catalogue</a>.
+Use <code dir="auto">NewResourceScheme().RegisteredGVKs()</code> and <code dir="auto">Lookup</code> to exclude list
+envelopes. Require exactly one policy per kind, including the coordinator’s
+Namespace policy. Fail CI and startup for missing or duplicate coverage.
+A schema test should also require a cleanup owner or an explicit retention
+policy for tables with a namespace or soft-delete column. That catches
+support records while preserving event and audit history.</p>
+<div class="sl-heading-wrapper level-h2"><h2 id="verify-completion-and-handle-timeouts">Verify completion and handle timeouts</h2><a class="sl-anchor-link" href="#verify-completion-and-handle-timeouts"><span aria-hidden="true" class="sl-anchor-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="m12.11 15.39-3.88 3.88a2.52 2.52 0 0 1-3.5 0 2.47 2.47 0 0 1 0-3.5l3.88-3.88a1 1 0 1 0-1.42-1.42l-3.88 3.89a4.48 4.48 0 0 0 6.33 6.33l3.89-3.88a1 1 0 0 0-1.42-1.42m8.58-12.08a4.49 4.49 0 0 0-6.33 0l-3.89 3.88a1 1 0 1 0 1.42 1.42l3.88-3.88a2.52 2.52 0 0 1 3.5 0 2.47 2.47 0 0 1 0 3.5l-3.88 3.88a1 1 0 0 0 0 1.42 1 1 0 0 0 1.42 0l3.88-3.89a4.49 4.49 0 0 0 0-6.33M8.83 15.17a1 1 0 0 0 .71.29 1 1 0 0 0 .71-.29l4.92-4.92a1 1 0 1 0-1.42-1.42l-4.92 4.92a1 1 0 0 0 0 1.42"></path></svg></span><span class="sr-only" data-pagefind-ignore>Section titled “Verify completion and handle timeouts”</span></a></div>
+<p>In a short transaction, lock the namespace, check the operation ID and
+<code dir="auto">destroying</code> state, and run every <code dir="auto">Remaining</code> check. Verify that no live
+descendant remains. When all checks pass, set <code dir="auto">state = destroyed</code>,
+<code dir="auto">deleted_at</code> and <code dir="auto">updated_at</code> together. Record <code dir="auto">State | Deleted</code> once.
+A repeated finalization leaves timestamps unchanged. Keep hard deletion,
+events, request logs, metrics and workflow history on their existing
+retention schedules.</p>
+<p>Use database state as the completion test. For example,
+<a href="https://github.com/rmorlok/authproxy/blob/2f0e1287/internal/database/key.go#L402-L457">Key deletion</a>
+currently commits the Key deletion event before separately retiring its data
+encryption keys. The latter write emits no further event. Make those writes
+atomic or retry and verify both steps. Recheck outstanding work with bounded
+backoff even when no new event arrives.</p>
+<p>Use <strong>one ten-minute grace period</strong> from acceptance, following the
+<a href="https://github.com/rmorlok/authproxy/blob/2f0e1287/internal/routes/connectors.go#L71">connector default</a>.
+Pass the remaining time to child workflows with a small reserve. Queue
+delays, retries and restarts consume the same budget. Race the parent’s
+durable timer against child waits, including a child still discovering work.</p>
+<p>At expiry, stop waiting and cancel outstanding work owned by this operation.
+Rescan unfinished branches, including work that never started. Run <code dir="auto">Force</code>
+in dependency order, then repeat the same completion checks. Recover overdue
+nested operations under their own IDs. Check operation ownership before
+writes so late retries cannot affect a newly created namespace at the same
+path. Record normal resource changes on the forced path too.</p>
+<p>Forced local deletion cannot guarantee remote credential revocation. Log
+failed revocations and the operation ID, and report forced counts by kind.
+If a database write fails, keep the namespace visibly <code dir="auto">destroying</code> and retry.
+Alert on overdue operations until local cleanup succeeds.</p>
+<div class="sl-heading-wrapper level-h2"><h2 id="verification-and-rollout">Verification and rollout</h2><a class="sl-anchor-link" href="#verification-and-rollout"><span aria-hidden="true" class="sl-anchor-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="m12.11 15.39-3.88 3.88a2.52 2.52 0 0 1-3.5 0 2.47 2.47 0 0 1 0-3.5l3.88-3.88a1 1 0 1 0-1.42-1.42l-3.88 3.89a4.48 4.48 0 0 0 6.33 6.33l3.89-3.88a1 1 0 0 0-1.42-1.42m8.58-12.08a4.49 4.49 0 0 0-6.33 0l-3.89 3.88a1 1 0 1 0 1.42 1.42l3.88-3.88a2.52 2.52 0 0 1 3.5 0 2.47 2.47 0 0 1 0 3.5l-3.88 3.88a1 1 0 0 0 0 1.42 1 1 0 0 0 1.42 0l3.88-3.89a4.49 4.49 0 0 0 0-6.33M8.83 15.17a1 1 0 0 0 .71.29 1 1 0 0 0 .71-.29l4.92-4.92a1 1 0 1 0-1.42-1.42l-4.92 4.92a1 1 0 0 0 0 1.42"></path></svg></span><span class="sr-only" data-pagefind-ignore>Section titled “Verification and rollout”</span></a></div>
+<ul>
+<li>On SQLite and PostgreSQL, race deletion with child creation, resource
+creation and background restores. Check rollback and isolation from
+similarly named, mixed-case and underscore-containing siblings.</li>
+<li>Reject <code dir="auto">root</code> and exact grants on parents. Exercise a leaf, a hidden
+descendant, restricted IDs and an actor’s recursive grant narrowed by JWT.</li>
+<li>Cover a three-level tree, slow and empty siblings, inherited resources,
+hidden bindings, already-disconnected rows and multiple pages of results.
+Inspect timestamps, soft deletes and committed change events.</li>
+<li>Test duplicate requests, overlapping subtrees, expired deadlines, delayed
+or reordered events, missed starts, worker replay, force failures and stale
+work after path reuse.</li>
+<li>Deploy schema and creation guards to all writers and register the worker
+before enabling DELETE. Cover both API surfaces, Swagger and the existing
+<a href="https://github.com/rmorlok/authproxy/blob/2f0e1287/terraform/provider/internal/client/namespaces.go#L68-L70">Terraform client</a>.
+Document that acceptance precedes completion.</li>
+</ul>
+</div><footer class="sl-flex astro-nntpd7kr"><div class="meta sl-flex astro-nntpd7kr"><a href="https://github.com/rmorlok/authproxy/edit/main/docs/src/content/docs/development/design/namespace-deletion.md" class="sl-flex print:hidden astro-56gmmyul"><svg aria-hidden="true" class="astro-56gmmyul astro-qa7dmyhc" width="16" height="16" viewBox="0 0 24 24" fill="currentColor" style="--sl-icon-size: 1.2em;"><path d="M22 7.24a1 1 0 0 0-.29-.71l-4.24-4.24a1 1 0 0 0-1.1-.22 1 1 0 0 0-.32.22l-2.83 2.83L2.29 16.05a1 1 0 0 0-.29.71V21a1 1 0 0 0 1 1h4.24a1 1 0 0 0 .76-.29l10.87-10.93L21.71 8c.1-.1.17-.2.22-.33a1 1 0 0 0 0-.24v-.14l.07-.05ZM6.83 20H4v-2.83l9.93-9.93 2.83 2.83L6.83 20ZM18.17 8.66l-2.83-2.83 1.42-1.41 2.82 2.82-1.41 1.42Z"/></svg>Edit page</a><p>Last updated: <time datetime="2026-12-25T13:02:28.000Z">Dec 25, 2026</time></p></div><div class="pagination-links print:hidden astro-anvk7qgk" dir="ltr"><a href="/development/design/resource-event-api/" rel="prev" class="astro-anvk7qgk"><svg aria-hidden="true" class="astro-anvk7qgk astro-qa7dmyhc" width="16" height="16" viewBox="0 0 24 24" fill="currentColor" style="--sl-icon-size: 1.5rem;"><path d="M17 11H9.41l3.3-3.29a1.004 1.004 0 1 0-1.42-1.42l-5 5a1 1 0 0 0-.21.33 1 1 0 0 0 0 .76 1 1 0 0 0 .21.33l5 5a1.002 1.002 0 0 0 1.639-.325 1 1 0 0 0-.219-1.095L9.41 13H17a1 1 0 0 0 0-2Z"/></svg><span class="astro-anvk7qgk">Previous<br class="astro-anvk7qgk"><span class="link-title astro-anvk7qgk">Resource event API</span></span></a><a href="/reference/" rel="next" class="astro-anvk7qgk"><svg aria-hidden="true" class="astro-anvk7qgk astro-qa7dmyhc" width="16" height="16" viewBox="0 0 24 24" fill="currentColor" style="--sl-icon-size: 1.5rem;"><path d="M17.92 11.62a1.001 1.001 0 0 0-.21-.33l-5-5a1.003 1.003 0 1 0-1.42 1.42l3.3 3.29H7a1 1 0 0 0 0 2h7.59l-3.3 3.29a1.002 1.002 0 0 0 .325 1.639 1 1 0 0 0 1.095-.219l5-5a1 1 0 0 0 .21-.33 1 1 0 0 0 0-.76Z"/></svg><span class="astro-anvk7qgk">Next<br class="astro-anvk7qgk"><span class="link-title astro-anvk7qgk">Reference</span></span></a></div></footer></div></div></main></div></div></div></div></body></html>
