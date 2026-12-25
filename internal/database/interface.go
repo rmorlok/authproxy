@@ -125,6 +125,12 @@ type DB interface {
 		id apid.ID,
 		annotations map[string]string,
 	) (*Connector, error)
+	// PrepareConnectorDestroy closes admission and retires draft and primary
+	// generations together, keeping definitions readable during disconnection.
+	PrepareConnectorDestroy(ctx context.Context, id apid.ID) error
+	// FinalizeConnectorDestroy soft-deletes a prepared connector and all its
+	// generations, or returns ErrConnectorNotRetired while cleanup remains.
+	FinalizeConnectorDestroy(ctx context.Context, id apid.ID) error
 	DeleteConnector(ctx context.Context, id apid.ID) error
 	ListConnectorGenerationsBuilder() ListConnectorGenerationsBuilder
 	ListConnectorGenerationsFromCursor(ctx context.Context, cursor string) (ListConnectorGenerationsExecutor, error)
