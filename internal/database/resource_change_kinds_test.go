@@ -262,6 +262,26 @@ func TestEveryResourceKindRecordsChanges(t *testing.T) {
 		// Deleting records the deletion.
 		require.NoError(t, f.s.DeleteConnector(f.ctx, id))
 		require.Equal(t, []ResourceChangeRecord{at(aDeleted)}, drain())
+
+		// Preparation retires multiple generations with one logical State event.
+		id = apid.New(apid.PrefixConnector)
+		primary := testConnectorWithDefinition(id, "root.team", "", 1)
+		primary.State = ConnectorGenerationStatePrimary
+		require.NoError(t, f.s.UpsertConnectorGeneration(f.ctx, primary))
+		require.NoError(t, f.s.UpsertConnectorGeneration(f.ctx, testConnectorWithDefinition(id, "root.team", "", 2)))
+		drain()
+		require.NoError(t, f.s.PrepareConnectorDestroy(f.ctx, id))
+		require.NoError(t, f.s.PrepareConnectorDestroy(f.ctx, id))
+		require.Equal(t, []ResourceChangeRecord{at(aState)}, drain())
+
+		// Archiving and committing destruction also record only actual transitions.
+		for range 2 {
+			require.NoError(t, f.s.SetConnectorGenerationState(f.ctx, id, 1, ConnectorGenerationStateArchived))
+		}
+		for range 2 {
+			require.NoError(t, f.s.FinalizeConnectorDestroy(f.ctx, id))
+		}
+		require.Equal(t, []ResourceChangeRecord{at(aState), at(aDeleted)}, drain())
 	})
 
 	t.Run("connection status, configuration and annotations", func(t *testing.T) {

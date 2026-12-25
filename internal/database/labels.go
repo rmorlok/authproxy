@@ -422,18 +422,28 @@ func (s *service) updateResourceNameAndSelfLabels(
 	return s.transactionWithResourceChanges(ctx, func(tx *sql.Tx, changes *resourceChangeRecorder) error {
 		var namespacePath string
 		var labels Labels
-		query := s.sq.
-			Select("namespace", "labels").
-			From(table).
-			Where(sq.Eq{"id": id, "deleted_at": nil})
-		if s.cfg.GetProvider() == sconfig.DatabaseProviderPostgres {
-			query = query.Suffix("FOR UPDATE")
-		}
-		if err := query.RunWith(tx).QueryRowContext(ctx).Scan(&namespacePath, &labels); err != nil {
-			if errors.Is(err, sql.ErrNoRows) {
-				return ErrNotFound
+		if table == ConnectorsTable {
+			// A metadata patch can precede a generation write. Reject it before
+			// making any changes to a connector that is already retiring.
+			c, err := s.lockWritableConnector(ctx, tx, id)
+			if err != nil {
+				return err
 			}
-			return fmt.Errorf("failed to read %s before rename: %w", table, err)
+			namespacePath, labels = c.Namespace, c.Labels
+		} else {
+			query := s.sq.
+				Select("namespace", "labels").
+				From(table).
+				Where(sq.Eq{"id": id, "deleted_at": nil})
+			if s.cfg.GetProvider() == sconfig.DatabaseProviderPostgres {
+				query = query.Suffix("FOR UPDATE")
+			}
+			if err := query.RunWith(tx).QueryRowContext(ctx).Scan(&namespacePath, &labels); err != nil {
+				if errors.Is(err, sql.ErrNoRows) {
+					return ErrNotFound
+				}
+				return fmt.Errorf("failed to read %s before rename: %w", table, err)
+			}
 		}
 
 		previous := labels

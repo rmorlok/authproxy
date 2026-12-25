@@ -952,6 +952,20 @@ func (mr *MockDBMockRecorder) EnumerateOAuth2TokensExpiringWithin(ctx, duration,
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "EnumerateOAuth2TokensExpiringWithin", reflect.TypeOf((*MockDB)(nil).EnumerateOAuth2TokensExpiringWithin), ctx, duration, callback)
 }
 
+// FinalizeConnectorDestroy mocks base method.
+func (m *MockDB) FinalizeConnectorDestroy(ctx context.Context, id apid.ID) error {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "FinalizeConnectorDestroy", ctx, id)
+	ret0, _ := ret[0].(error)
+	return ret0
+}
+
+// FinalizeConnectorDestroy indicates an expected call of FinalizeConnectorDestroy.
+func (mr *MockDBMockRecorder) FinalizeConnectorDestroy(ctx, id interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "FinalizeConnectorDestroy", reflect.TypeOf((*MockDB)(nil).FinalizeConnectorDestroy), ctx, id)
+}
+
 // FirstResourceEventSince mocks base method.
 func (m *MockDB) FirstResourceEventSince(ctx context.Context, since time.Time) (int64, bool, error) {
 	m.ctrl.T.Helper()
@@ -1942,6 +1956,20 @@ func (m *MockDB) Ping(ctx context.Context) bool {
 func (mr *MockDBMockRecorder) Ping(ctx interface{}) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Ping", reflect.TypeOf((*MockDB)(nil).Ping), ctx)
+}
+
+// PrepareConnectorDestroy mocks base method.
+func (m *MockDB) PrepareConnectorDestroy(ctx context.Context, id apid.ID) error {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "PrepareConnectorDestroy", ctx, id)
+	ret0, _ := ret[0].(error)
+	return ret0
+}
+
+// PrepareConnectorDestroy indicates an expected call of PrepareConnectorDestroy.
+func (mr *MockDBMockRecorder) PrepareConnectorDestroy(ctx, id interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "PrepareConnectorDestroy", reflect.TypeOf((*MockDB)(nil).PrepareConnectorDestroy), ctx, id)
 }
 
 // PublishToolSetGeneration mocks base method.

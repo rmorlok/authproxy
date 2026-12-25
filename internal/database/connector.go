@@ -29,8 +29,13 @@ type Connector struct {
 	CreatedAt   time.Time
 	UpdatedAt   time.Time
 	DeletedAt   *time.Time
+
+	// Destroying blocks new connections and generations while existing
+	// definitions remain readable for credential revocation and cleanup.
+	Destroying bool
 }
 
+// cols lists logical connector columns in the order shared by fields and values.
 func (c *Connector) cols() []string {
 	return []string{
 		"id",
@@ -41,9 +46,11 @@ func (c *Connector) cols() []string {
 		"created_at",
 		"updated_at",
 		"deleted_at",
+		"destroying",
 	}
 }
 
+// fields returns scan destinations for the columns selected by cols.
 func (c *Connector) fields() []any {
 	return []any{
 		&c.Id,
@@ -54,9 +61,11 @@ func (c *Connector) fields() []any {
 		&c.CreatedAt,
 		&c.UpdatedAt,
 		&c.DeletedAt,
+		&c.Destroying,
 	}
 }
 
+// values returns the insert values for the columns listed by cols.
 func (c *Connector) values() []any {
 	return []any{
 		c.Id,
@@ -67,6 +76,7 @@ func (c *Connector) values() []any {
 		c.CreatedAt,
 		c.UpdatedAt,
 		c.DeletedAt,
+		c.Destroying,
 	}
 }
 
@@ -107,21 +117,16 @@ func (s *service) ensureConnectorForDefinition(
 	cv *ConnectorWithDefinition,
 ) (ResourceChangeAspects, error) {
 	sqb := s.sq.RunWith(tx)
-	var existing Connector
-	err := sqb.
-		Select(existing.cols()...).
-		From(ConnectorsTable).
-		Where(sq.Eq{"id": cv.Id, "deleted_at": nil}).
-		// Lock the row so a concurrent label write can't change it between this
-		// read and the comparison that decides whether to record.
-		Suffix(s.rowWriteLock()).
-		QueryRowContext(ctx).
-		Scan(existing.fields()...)
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+	existing, err := s.lockConnector(ctx, tx, cv.Id, s.rowWriteLock())
+	if err != nil && !errors.Is(err, ErrNotFound) {
 		return 0, err
 	}
 
-	if err == nil {
+	// Provision only genuinely new IDs. A tombstone still reserves its ID.
+	if existing != nil {
+		if err := existing.checkWritable(); err != nil {
+			return 0, err
+		}
 		if existing.Namespace != cv.Namespace {
 			return 0, errors.New("cannot modify connector namespace through a connector generation")
 		}
@@ -138,7 +143,7 @@ func (s *service) ensureConnectorForDefinition(
 		if cv.Annotations != nil {
 			annotations = cv.Annotations
 		}
-		now := apctx.GetClock(ctx).Now()
+		now := apctx.GetNowUtcMicrosecond(ctx)
 		_, err = sqb.
 			Update(ConnectorsTable).
 			Set("labels", labels).
@@ -182,7 +187,7 @@ func (s *service) ensureConnectorForDefinition(
 	)
 	labels = InjectSelfImplicitLabels(cv.Id, name, cv.Namespace, labels)
 
-	now := apctx.GetClock(ctx).Now()
+	now := apctx.GetNowUtcMicrosecond(ctx)
 	connector := Connector{
 		Id:          cv.Id,
 		Namespace:   cv.Namespace,
@@ -259,19 +264,8 @@ func (s *service) UpdateConnectorLabels(
 
 	var result *Connector
 	err := s.transactionWithResourceChanges(ctx, func(tx *sql.Tx, changes *resourceChangeRecorder) error {
-		var connector Connector
-		err := s.sq.
-			Select(connector.cols()...).
-			From(ConnectorsTable).
-			Where(sq.Eq{"id": id, "deleted_at": nil}).
-			Suffix(s.rowWriteLock()).
-			RunWith(tx).
-			QueryRowContext(ctx).
-			Scan(connector.fields()...)
+		connector, err := s.lockWritableConnector(ctx, tx, id)
 		if err != nil {
-			if errors.Is(err, sql.ErrNoRows) {
-				return ErrNotFound
-			}
 			return err
 		}
 
@@ -299,7 +293,7 @@ func (s *service) UpdateConnectorLabels(
 
 		connector.Labels = merged
 		connector.UpdatedAt = now
-		result = &connector
+		result = connector
 
 		return nil
 	})
@@ -327,19 +321,8 @@ func (s *service) UpdateConnectorAnnotations(
 
 	var result *Connector
 	err := s.transactionWithResourceChanges(ctx, func(tx *sql.Tx, changes *resourceChangeRecorder) error {
-		var connector Connector
-		err := s.sq.
-			Select(connector.cols()...).
-			From(ConnectorsTable).
-			Where(sq.Eq{"id": id, "deleted_at": nil}).
-			Suffix(s.rowWriteLock()).
-			RunWith(tx).
-			QueryRowContext(ctx).
-			Scan(connector.fields()...)
+		connector, err := s.lockWritableConnector(ctx, tx, id)
 		if err != nil {
-			if errors.Is(err, sql.ErrNoRows) {
-				return ErrNotFound
-			}
 			return err
 		}
 
@@ -366,7 +349,7 @@ func (s *service) UpdateConnectorAnnotations(
 
 		connector.Annotations = Annotations(annotations)
 		connector.UpdatedAt = now
-		result = &connector
+		result = connector
 
 		return nil
 	})
