@@ -122,6 +122,7 @@ export default defineConfig({
                 'development/design/oauth-provider-identity',
                 'development/design/resource-change-events',
                 'development/design/resource-event-api',
+                'development/design/namespace-deletion',
               ],
             },
           ],
