@@ -160,6 +160,10 @@ type DB interface {
 	// GetToolSetGeneration returns one generation if it and its parent are live.
 	GetToolSetGeneration(ctx context.Context, id apid.ID, generation uint64) (*ToolSetGeneration, error)
 
+	// GetToolSetOpenAPISnapshot returns the last successful snapshot of a live
+	// generation. Its stored revision identifies the draft definition it matches.
+	GetToolSetOpenAPISnapshot(ctx context.Context, id apid.ID, generation uint64) (*ToolSetOpenAPISnapshot, error)
+
 	// GetToolSetGenerationByState finds the sole draft or primary generation.
 	GetToolSetGenerationByState(ctx context.Context, id apid.ID, state toolsetschema.ToolSetReleaseState) (*ToolSetGeneration, error)
 
@@ -172,10 +176,9 @@ type DB interface {
 	// imported source snapshot before publishing; bindings are not migrated here.
 	PublishToolSetGeneration(ctx context.Context, id apid.ID, generation uint64, expectedRevision uint64) (*ToolSetGeneration, error)
 
-	// WriteToolSetRelease applies an optional selector replacement, an optional
-	// new or edited draft, and an optional publication of that draft in one
-	// transaction, recording one ToolSet change for all of them. Any stale
-	// revision rolls back every part.
+	// WriteToolSetRelease applies selector, draft, source snapshot, and
+	// publication writes in one transaction, recording one ToolSet change
+	// for the committed changes. Any stale revision rolls back every part.
 	WriteToolSetRelease(ctx context.Context, id apid.ID, w ToolSetReleaseWrite) (*ToolSetReleaseResult, error)
 
 	// CreateToolSetBinding creates a pending assignment from the current matched
