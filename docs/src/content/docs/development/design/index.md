@@ -23,9 +23,9 @@ They are contributor context, not stable user-facing contracts.
 - [Resource event API](/development/design/resource-event-api/) — proposed
   ordered, resumable stream of resource changes for host applications, with
   its own permission and namespace scoping.
-- [Recursive namespace deletion](/development/design/namespace-deletion/) —
-  proposed subtree authorization, workflow coordination, event-driven cleanup,
-  and timeout recovery.
+- [Destroying connectors and namespaces](/development/design/namespace-deletion/) —
+  proposed lifecycle actions, task polling, recursive authorization and
+  workflow coordination with resource change subscribers.
 - [Unified key-model migration](/development/design/key-model-migration/) — migration history,
   data model, provider behavior, and implementation sequencing for logical
   keys and data-encryption keys.
