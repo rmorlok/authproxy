@@ -90,7 +90,7 @@ func (r *ConnectionsRoutes) listToolSetBindings(gctx *gin.Context) {
 	if req.Continue != nil {
 		ex, err = r.core.ListConnectionToolSetBindingsFromCursor(ctx, *req.Continue)
 		if err != nil {
-			writeError(httperr.BadRequest("invalid cursor", httperr.WithInternalErr(err)))
+			writeError(httperr.BadRequest("invalid continue token", httperr.WithInternalErr(err)))
 			return
 		}
 	} else {
@@ -119,7 +119,7 @@ func (r *ConnectionsRoutes) listToolSetBindings(gctx *gin.Context) {
 		// A cursor carries its own connection, so one issued for another connection
 		// must not read through this route's connection check.
 		if binding.GetConnectionId() != id {
-			writeError(httperr.BadRequest("cursor belongs to a different connection"))
+			writeError(httperr.BadRequest("continue token belongs to a different connection"))
 			return
 		}
 

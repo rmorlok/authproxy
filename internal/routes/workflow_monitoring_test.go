@@ -127,6 +127,7 @@ func TestWorkflowMonitoringRoutes(t *testing.T) {
 			tu.Backend.listCount = 0
 			w = getListWithScope(t, tu.Gin, tu.Auth, path+"?continue=invalid-token", all)
 			require.Equal(t, http.StatusBadRequest, w.Code, w.Body.String())
+			require.Contains(t, w.Body.String(), "invalid continue token")
 			require.Zero(t, tu.Backend.listCount)
 
 			// Even a new JWT that retains list access cannot resume a broader query.

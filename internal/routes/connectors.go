@@ -187,7 +187,7 @@ func (r *ConnectorsRoutes) list(gctx *gin.Context) {
 	if req.Continue != nil {
 		ex, err = r.connectors.ListConnectorsFromCursor(ctx, *req.Continue)
 		if err != nil {
-			apgin.WriteError(gctx, nil, httperr.RequestValidationErr(err, httperr.WithResponseMsg("invalid cursor")))
+			apgin.WriteError(gctx, nil, httperr.RequestValidationErr(err, httperr.WithResponseMsg("invalid continue token")))
 			val.MarkErrorReturn()
 			return
 		}
@@ -375,7 +375,7 @@ func (r *ConnectorsRoutes) listGenerations(gctx *gin.Context) {
 	if req.Continue != nil {
 		ex, err = r.connectors.ListConnectorGenerationsFromCursor(ctx, *req.Continue)
 		if err != nil {
-			apgin.WriteError(gctx, nil, httperr.RequestValidationErr(err, httperr.WithResponseMsg("invalid cursor")))
+			apgin.WriteError(gctx, nil, httperr.RequestValidationErr(err, httperr.WithResponseMsg("invalid continue token")))
 			val.MarkErrorReturn()
 			return
 		}

@@ -80,7 +80,7 @@ func (r *ActorsRoutes) list(gctx *gin.Context) {
 	if req.Continue != nil {
 		ex, err = r.core.ListActorsFromCursor(ctx, *req.Continue)
 		if err != nil {
-			apgin.WriteError(gctx, r.logger, httperr.BadRequestErr(err))
+			apgin.WriteError(gctx, r.logger, httperr.BadRequest("invalid continue token", httperr.WithInternalErr(err)))
 			val.MarkErrorReturn()
 			return
 		}

@@ -116,7 +116,7 @@ func (s *service) ListToolsBuilder() iface.ListToolsBuilder {
 func (s *service) ListToolsFromCursor(ctx context.Context, cursor string) (iface.ListToolsExecutor, error) {
 	e, err := s.db.ListToolsFromCursor(ctx, cursor)
 	if err != nil {
-		return nil, fmt.Errorf("%w: invalid cursor: %w", ErrInvalidArgument, err)
+		return nil, fmt.Errorf("%w: invalid continue token: %w", ErrInvalidArgument, err)
 	}
 	return &listToolsWrapper{e: e, s: s}, nil
 }

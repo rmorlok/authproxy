@@ -293,7 +293,7 @@ func (r *TaskMonitoringRoutes) listTasksByState(gctx *gin.Context) {
 	if continueToken != "" {
 		parsed, err := pagination.ParseCursor[taskListCursor](ctx, r.cursorEncryptor, continueToken)
 		if err != nil {
-			apgin.WriteError(gctx, nil, httperr.BadRequest("invalid cursor"))
+			apgin.WriteError(gctx, nil, httperr.BadRequest("invalid continue token"))
 			return
 		}
 		page = parsed.Page

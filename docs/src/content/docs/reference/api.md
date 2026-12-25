@@ -170,8 +170,7 @@ still have list access, a stale token returns `400 Bad Request`. Restart
 the list with your original filters.
 
 The [resource event stream](#resource-events) is not a paginated collection. It
-uses a `continue` parameter instead of `cursor`, and its tokens stay valid when
-permissions change.
+also uses `continue`, but its tokens stay valid when permissions change.
 
 ## Resource events
 

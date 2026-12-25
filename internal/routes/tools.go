@@ -236,7 +236,8 @@ func (r *ToolsRoutes) list(gctx *gin.Context) {
 		var err error
 		ex, err = r.core.ListToolsFromCursor(ctx, *req.Continue)
 		if err != nil {
-			writeToolError(gctx, val, err, apid.Nil)
+			apgin.WriteError(gctx, nil, httperr.BadRequest("invalid continue token", httperr.WithInternalErr(err)))
+			val.MarkErrorReturn()
 			return
 		}
 	} else {

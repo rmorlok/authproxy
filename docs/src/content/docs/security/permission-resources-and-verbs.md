@@ -30,12 +30,12 @@ dimension. Prefer the explicit values below for least-privilege grants.
 | `task_monitoring` | `get`, `list`, `manage` | Asynq queue, server, scheduler, and task inspection or mutation |
 | `workflow_monitoring` | `get`, `list`, `manage` | Workflow instance inspection, cancellation, and removal |
 
-For [paginated lists](/reference/api/#list-order-and-pagination), the cursor
-is valid only for the same collection path, actor, and authorization context.
-Changing JWT restrictions invalidates the cursor even if the new token still
-allows the route. The `continue` token of the resource event stream is an
-exception: it stays valid, and each request applies the caller's current
-permissions.
+For [paginated lists](/reference/api/#list-order-and-pagination), the
+continuation token is valid only for the same collection path, actor, and
+authorization context. Changing JWT restrictions invalidates the continuation
+token even if the new token still allows the route. The `continue` token of the
+resource event stream is an exception: it stays valid, and each request applies
+the caller's current permissions.
 
 ## Specialized Verbs
 

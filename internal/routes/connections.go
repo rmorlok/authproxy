@@ -445,7 +445,7 @@ func (r *ConnectionsRoutes) list(gctx *gin.Context) {
 	if req.Continue != nil {
 		ex, err = r.core.ListConnectionsFromCursor(ctx, *req.Continue)
 		if err != nil {
-			apgin.WriteError(gctx, nil, httperr.BadRequestErr(err))
+			apgin.WriteError(gctx, nil, httperr.BadRequest("invalid continue token", httperr.WithInternalErr(err)))
 			val.MarkErrorReturn()
 			return
 		}

@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strings"
 	"testing"
 
 	authservice "github.com/rmorlok/authproxy/internal/apauth/service"
@@ -173,9 +174,11 @@ func TestListCursorJWTRestrictions(t *testing.T) {
 			require.Len(t, ignoredCursor.Items, 1)
 			require.Equal(t, first.Items[0], ignoredCursor.Items[0])
 
-			// Invalid continue tokens are rejected with 400 Bad Request.
+			// Invalid continue tokens are rejected with 400 Bad Request naming continue.
 			invalid := getListWithScope(t, s.Gin, s.AuthUtil, tc.path+"?continue=invalid-token", all)
 			require.Equal(t, http.StatusBadRequest, invalid.Code, invalid.Body.String())
+			require.Contains(t, invalid.Body.String(), "invalid continue token")
+			require.NotContains(t, strings.ToLower(invalid.Body.String()), "cursor")
 
 			// The narrower JWT may start a fresh list, but must not reuse the
 			// broader query's rows or pagination metadata.

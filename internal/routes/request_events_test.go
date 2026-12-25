@@ -386,6 +386,7 @@ func TestRequestEventsRoutes(t *testing.T) {
 
 			tu.Gin.ServeHTTP(w, req)
 			require.Equal(t, http.StatusBadRequest, w.Code)
+			require.Contains(t, w.Body.String(), "invalid continue token")
 		})
 	})
 

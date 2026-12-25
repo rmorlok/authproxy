@@ -359,6 +359,7 @@ func TestTaskMonitoringRoutes(t *testing.T) {
 			// An invalid continue token is rejected before hitting the inspector.
 			w = getListWithScope(t, tu.Gin, tu.AuthUtil, path+"?continue=invalid-token", all)
 			require.Equal(t, http.StatusBadRequest, w.Code, w.Body.String())
+			require.Contains(t, w.Body.String(), "invalid continue token")
 
 			// The new token can still list tasks, but cannot reuse the broader cursor.
 			next := path + "?continue=" + url.QueryEscape(resp.Metadata.Continue)

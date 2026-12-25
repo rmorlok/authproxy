@@ -619,7 +619,7 @@ func (r *RequestEventsRoutes) list(gctx *gin.Context) {
 	if req.Continue != nil {
 		ex, err = r.rl.ListRequestsFromCursor(ctx, *req.Continue)
 		if err != nil {
-			apgin.WriteError(gctx, nil, httperr.BadRequest("failed to list requests from cursor", httperr.WithInternalErr(err)))
+			apgin.WriteError(gctx, nil, httperr.BadRequest("invalid continue token", httperr.WithInternalErr(err)))
 			val.MarkErrorReturn()
 			return
 		}

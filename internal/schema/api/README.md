@@ -76,13 +76,14 @@ Each item identifies one assignment by its connection and logical ToolSet
 references. `status.appliedGeneration` is absent until an inventory is installed,
 and the `Installed` condition is `False` until then.
 The route does not report `Ready` or MCP catalog status yet, so those are omitted.
-Bindings page by ToolSet ID with a keyset cursor and have no `orderBy` option.
+Bindings page by ToolSet ID with a keyset continuation token and have no `orderBy` option.
 
 `GET /tools` and `GET /toolsets` sort by `id`, `namespace`, `name`,
 `created_at`, or `updated_at`, defaulting to `id`. Generation lists sort by
 `generation`, `state`, `created_at`, or `updated_at`, defaulting to newest
-first. `name` and `state` use each database's text collation. Cursors keep the
-original filters and ordering, so `orderBy` is ignored on a continuation.
+first. `name` and `state` use each database's text collation. Continuation
+tokens keep the original filters and ordering, so `orderBy` is ignored on a
+continuation.
 
 ## Tool discovery
 
@@ -166,7 +167,8 @@ not imply proxy access. `AgentConnectionListQuery` accepts `limit` (1–100,
 default 5) and the opaque `continue` token from a previous page.
 
 Tool discovery parses the existing label-selector syntax, authorizes before
-ranking and pagination, and binds cursors to caller, query, and catalog context.
+ranking and pagination, and binds continuation tokens to caller, query, and
+catalog context.
 DTO validation checks response shape. Clients must treat provider descriptions,
 schemas, examples, and guidance as data.
 
@@ -174,7 +176,8 @@ schemas, examples, and guidance as data.
 
 `ConnectionToolSetBinding` reports one ToolSet's installation on a connection.
 The `GET /connections/{id}/toolsets` endpoint returns these objects in a
-`ConnectionToolSetBindingList`, with an opaque `metadata.continue` cursor.
+`ConnectionToolSetBindingList`, with an opaque `metadata.continue` continuation
+token.
 The binding uses the standard resource envelope, but all fields are produced by
 the server. It is not a resource callers create or edit.
 

@@ -255,7 +255,8 @@ func (r *ToolSetsRoutes) list(gctx *gin.Context) {
 		var err error
 		ex, err = r.core.ListToolSetsFromCursor(ctx, *req.Continue)
 		if err != nil {
-			writeToolSetError(gctx, val, err, apid.Nil)
+			apgin.WriteError(gctx, nil, httperr.BadRequest("invalid continue token", httperr.WithInternalErr(err)))
+			val.MarkErrorReturn()
 			return
 		}
 	} else {
@@ -444,7 +445,8 @@ func (r *ToolSetsRoutes) listGenerations(gctx *gin.Context) {
 		var err error
 		ex, err = r.core.ListToolSetGenerationsFromCursor(ctx, *req.Continue)
 		if err != nil {
-			writeToolSetError(gctx, val, err, toolSet.GetId())
+			apgin.WriteError(gctx, nil, httperr.BadRequest("invalid continue token", httperr.WithInternalErr(err)))
+			val.MarkErrorReturn()
 			return
 		}
 	} else {
@@ -468,9 +470,9 @@ func (r *ToolSetsRoutes) listGenerations(gctx *gin.Context) {
 		return
 	}
 
-	// A cursor carries its own ToolSet; refuse one minted for another path.
+	// A continuation token carries its own ToolSet; refuse one minted for another path.
 	if len(result.Results) > 0 && result.Results[0].GetId() != toolSet.GetId() {
-		apgin.WriteError(gctx, nil, httperr.BadRequest("cursor does not belong to this toolset"))
+		apgin.WriteError(gctx, nil, httperr.BadRequest("continue token does not belong to this toolset"))
 		val.MarkErrorReturn()
 		return
 	}
