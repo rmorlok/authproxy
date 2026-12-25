@@ -145,17 +145,8 @@ func (s *service) ensureConnectorForDefinition(
 	cv *ConnectorWithDefinition,
 ) (ResourceChangeAspects, error) {
 	sqb := s.sq.RunWith(tx)
-	var existing Connector
-	err := sqb.
-		Select(existing.cols()...).
-		From(ConnectorsTable).
-		Where(sq.Eq{"id": cv.Id, "deleted_at": nil}).
-		// Lock the row so a concurrent label write can't change it between this
-		// read and the comparison that decides whether to record.
-		Suffix(s.optionalRowLockClause(rowLockForNoKeyUpdate)).
-		QueryRowContext(ctx).
-		Scan(existing.fields()...)
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+	existing, err := s.lockConnector(ctx, tx, cv.Id, rowLockForNoKeyUpdate)
+	if err != nil && !errors.Is(err, ErrNotFound) {
 		return 0, err
 	}
 
@@ -166,15 +157,19 @@ func (s *service) ensureConnectorForDefinition(
 	if cv.GenerationState == ConnectorGenerationStatePrimary {
 		next = ConnectorStateActive
 	}
-	if err == nil {
+
+	// Provision only genuinely new IDs. A tombstone still reserves its ID.
+	if existing != nil {
+		if err := existing.checkWritable(); err != nil {
+			return 0, err
+		}
 		if existing.Namespace != cv.Namespace {
 			return 0, errors.New("cannot modify connector namespace through a connector generation")
 		}
 		if cv.Name != "" && cv.Name != existing.Name {
 			return 0, errors.New("cannot modify connector name through a connector generation")
 		}
-		switch existing.State {
-		case ConnectorStateActive, ConnectorStateDestroying, ConnectorStateDestroyed:
+		if existing.State == ConnectorStateActive {
 			next = existing.State
 		}
 
@@ -187,7 +182,7 @@ func (s *service) ensureConnectorForDefinition(
 		if cv.Annotations != nil {
 			annotations = cv.Annotations
 		}
-		now := apctx.GetClock(ctx).Now()
+		now := apctx.GetNowUtcMicrosecond(ctx)
 		_, err = sqb.
 			Update(ConnectorsTable).
 			Set("state", next).
@@ -236,7 +231,7 @@ func (s *service) ensureConnectorForDefinition(
 	)
 	labels = InjectSelfImplicitLabels(cv.Id, name, cv.Namespace, labels)
 
-	now := apctx.GetClock(ctx).Now()
+	now := apctx.GetNowUtcMicrosecond(ctx)
 	connector := Connector{
 		Id:          cv.Id,
 		State:       next,
@@ -315,19 +310,8 @@ func (s *service) UpdateConnectorLabels(
 
 	var result *Connector
 	err := s.transactionWithResourceChanges(ctx, func(tx *sql.Tx, changes *resourceChangeRecorder) error {
-		var connector Connector
-		err := s.sq.
-			Select(connector.cols()...).
-			From(ConnectorsTable).
-			Where(sq.Eq{"id": id, "deleted_at": nil}).
-			Suffix(s.optionalRowLockClause(rowLockForNoKeyUpdate)).
-			RunWith(tx).
-			QueryRowContext(ctx).
-			Scan(connector.fields()...)
+		connector, err := s.lockWritableConnector(ctx, tx, id)
 		if err != nil {
-			if errors.Is(err, sql.ErrNoRows) {
-				return ErrNotFound
-			}
 			return err
 		}
 
@@ -355,7 +339,7 @@ func (s *service) UpdateConnectorLabels(
 
 		connector.Labels = merged
 		connector.UpdatedAt = now
-		result = &connector
+		result = connector
 
 		return nil
 	})
@@ -383,19 +367,8 @@ func (s *service) UpdateConnectorAnnotations(
 
 	var result *Connector
 	err := s.transactionWithResourceChanges(ctx, func(tx *sql.Tx, changes *resourceChangeRecorder) error {
-		var connector Connector
-		err := s.sq.
-			Select(connector.cols()...).
-			From(ConnectorsTable).
-			Where(sq.Eq{"id": id, "deleted_at": nil}).
-			Suffix(s.optionalRowLockClause(rowLockForNoKeyUpdate)).
-			RunWith(tx).
-			QueryRowContext(ctx).
-			Scan(connector.fields()...)
+		connector, err := s.lockWritableConnector(ctx, tx, id)
 		if err != nil {
-			if errors.Is(err, sql.ErrNoRows) {
-				return ErrNotFound
-			}
 			return err
 		}
 
@@ -422,7 +395,7 @@ func (s *service) UpdateConnectorAnnotations(
 
 		connector.Annotations = Annotations(annotations)
 		connector.UpdatedAt = now
-		result = &connector
+		result = connector
 
 		return nil
 	})

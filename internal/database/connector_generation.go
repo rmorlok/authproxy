@@ -295,7 +295,7 @@ func (s *service) UpsertConnectorGeneration(ctx context.Context, cv *ConnectorWi
 
 	return s.transactionWithResourceChanges(ctx, func(tx *sql.Tx, changes *resourceChangeRecorder) error {
 		sqb := s.sq.RunWith(tx)
-		now := apctx.GetClock(ctx).Now()
+		now := apctx.GetNowUtcMicrosecond(ctx)
 
 		aspects, err := s.ensureConnectorForDefinition(ctx, tx, cv)
 		if err != nil {
@@ -458,11 +458,15 @@ func (s *service) SetConnectorGenerationState(
 	}
 
 	return s.transactionWithResourceChanges(ctx, func(tx *sql.Tx, changes *resourceChangeRecorder) error {
-		// Lock the parent before reading the target, preserving timestamps on retries.
-		live := sq.Eq{"id": id, "deleted_at": nil}
-		err := s.lockExistingRow(ctx, tx, ConnectorsTable, live, rowLockForNoKeyUpdate)
+		c, err := s.lockConnector(ctx, tx, id, rowLockForNoKeyUpdate)
 		if err != nil {
 			return err
+		}
+		// Archiving is the only release change permitted during destruction.
+		if err := c.checkWritable(); err != nil {
+			if !errors.Is(err, ErrConnectorDestroying) || state != ConnectorGenerationStateArchived {
+				return err
+			}
 		}
 
 		// The parent lock serializes every generation write. Check the target
@@ -547,50 +551,60 @@ func (s *service) SetConnectorGenerationState(
 
 // DeleteConnector marks the logical connector destroyed, hiding all of its
 // definition generations while retaining their history until the connector is
-// hard-purged. Returns ErrNotFound if the logical connector is not live.
+// hard-purged. Returns ErrNotFound if the logical connector is not live and
+// ErrConnectorDestroying if it must go through FinalizeConnectorDestroy.
 func (s *service) DeleteConnector(ctx context.Context, id apid.ID) error {
 	if id == apid.Nil {
 		return errors.New("connector id is required")
 	}
 
 	return s.transactionWithResourceChanges(ctx, func(tx *sql.Tx, changes *resourceChangeRecorder) error {
-		sqb := s.sq.RunWith(tx)
-		now := apctx.GetClock(ctx).Now()
-
-		deleted, err := changes.updateOneAndRecord(
-			s.sq.Update(ConnectorsTable).
-				Set("state", ConnectorStateDestroyed).
-				Set("updated_at", now).
-				Set("deleted_at", now).
-				Where(sq.Eq{
-					"id":         id,
-					"deleted_at": nil,
-				}),
-			resourceChangeTarget{
-				Kind:       ResourceChangeKindConnector,
-				ResourceId: id,
-				Aspects:    ResourceChangeAspectDeleted,
-			},
-		)
-		if err != nil {
-			return fmt.Errorf("failed to soft delete connector: %w", err)
+		// Legacy direct deletes cannot bypass the workflow's completion checks.
+		if _, err := s.lockWritableConnector(ctx, tx, id); err != nil {
+			return err
 		}
-		if !deleted {
-			return ErrNotFound
-		}
+		return s.deleteConnectorTx(ctx, changes, id)
+	})
+}
 
-		_, err = sqb.
-			Update(ConnectorGenerationsTable).
+// deleteConnectorTx marks the logical connector and its live generations
+// deleted at one instant. The caller holds the connector lock and has checked
+// any lifecycle prerequisites in the recorder's transaction.
+func (s *service) deleteConnectorTx(ctx context.Context, changes *resourceChangeRecorder, id apid.ID) error {
+	now := apctx.GetNowUtcMicrosecond(ctx)
+	deleted, err := changes.updateOneAndRecord(
+		s.sq.Update(ConnectorsTable).
+			Set("state", ConnectorStateDestroyed).
 			Set("updated_at", now).
 			Set("deleted_at", now).
-			Where(sq.Eq{"connector_id": id, "deleted_at": nil}).
-			ExecContext(ctx)
-		if err != nil {
-			return fmt.Errorf("failed to soft delete connector definition generations: %w", err)
-		}
+			Where(sq.Eq{
+				"id":         id,
+				"deleted_at": nil,
+			}),
+		resourceChangeTarget{
+			Kind:       ResourceChangeKindConnector,
+			ResourceId: id,
+			Aspects:    ResourceChangeAspectDeleted,
+		},
+	)
+	if err != nil {
+		return fmt.Errorf("failed to soft delete connector: %w", err)
+	}
+	if !deleted {
+		return ErrNotFound
+	}
 
-		return nil
-	})
+	_, err = s.sq.RunWith(changes.tx).
+		Update(ConnectorGenerationsTable).
+		Set("updated_at", now).
+		Set("deleted_at", now).
+		Where(sq.Eq{"connector_id": id, "deleted_at": nil}).
+		ExecContext(ctx)
+	if err != nil {
+		return fmt.Errorf("failed to soft delete connector definition generations: %w", err)
+	}
+
+	return nil
 }
 
 func (s *service) GetConnectorGenerationForState(
