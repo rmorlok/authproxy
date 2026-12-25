@@ -569,12 +569,12 @@ func TestTools(t *testing.T) {
 		require.NotEmpty(t, page.Metadata.Continue)
 		seen := names(page)
 		for page.Metadata.Continue != "" {
-			page = list("?cursor="+url.QueryEscape(page.Metadata.Continue), all)
+			page = list("?continue="+url.QueryEscape(page.Metadata.Continue), all)
 			seen = append(seen, names(page)...)
 		}
 		require.ElementsMatch(t, []string{"tool-0", "tool-1", "tool-2", "elsewhere"}, seen)
 
-		for _, query := range []string{"?limit=0", "?name=Not_Valid!", "?connectionId=tol_notaconnection", "?cursor=garbage"} {
+		for _, query := range []string{"?limit=0", "?name=Not_Valid!", "?connectionId=tol_notaconnection", "?continue=garbage"} {
 			w := s.do(t, http.MethodGet, "/tools"+query, nil, all)
 			require.Equal(t, http.StatusBadRequest, w.Code, "%s: %s", query, w.Body.String())
 		}

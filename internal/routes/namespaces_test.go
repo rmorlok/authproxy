@@ -602,7 +602,7 @@ func TestNamespaces(t *testing.T) {
 
 			w = httptest.NewRecorder()
 			req, err = tu.AuthUtil.NewSignedRequestForActorExternalId(
-				http.MethodGet, "/namespaces?cursor="+url.QueryEscape(first.Metadata.Continue), nil,
+				http.MethodGet, "/namespaces?continue="+url.QueryEscape(first.Metadata.Continue), nil,
 				"root", "some-actor", aschema.AllPermissions(),
 			)
 			require.NoError(t, err)

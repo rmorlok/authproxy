@@ -185,7 +185,7 @@ func (c *Client) resourceGenerations(
 		}
 
 		cursors[cursor] = true
-		query = url.Values{"cursor": {cursor}}
+		query = url.Values{"continue": {cursor}}
 	}
 }
 

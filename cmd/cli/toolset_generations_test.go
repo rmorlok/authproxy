@@ -53,7 +53,7 @@ func TestToolSetGenerationList(t *testing.T) {
 			writeToolReadList(w, "ToolSetList", cursor, first)
 		case 2:
 			// The continuation carries the original order on the server.
-			assert.Equal(t, url.Values{"cursor": {cursor}}, r.URL.Query())
+			assert.Equal(t, url.Values{"continue": {cursor}}, r.URL.Query())
 			writeToolReadList(w, "ToolSetList", "", second)
 		default:
 			t.Errorf("unexpected request: %s", r.URL)
@@ -88,7 +88,7 @@ func TestToolSetGenerationListRejectsInvalidItems(t *testing.T) {
 					writeToolReadList(w, "ToolSetList", "next", first)
 					return
 				}
-				assert.Equal(t, url.Values{"cursor": {"next"}}, r.URL.Query())
+				assert.Equal(t, url.Values{"continue": {"next"}}, r.URL.Query())
 				writeToolReadList(w, "ToolSetList", "", tc.item)
 			})
 

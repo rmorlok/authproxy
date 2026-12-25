@@ -245,7 +245,7 @@ func TestRequestEventsRoutes(t *testing.T) {
 			w := httptest.NewRecorder()
 			req, err := tu.AuthUtil.NewSignedRequestForActorExternalId(
 				http.MethodGet,
-				"/metrics/request-events?cursor=some-cursor",
+				"/metrics/request-events?continue=some-cursor",
 				nil,
 				"root",
 				"some-actor",
@@ -286,9 +286,9 @@ func TestRequestEventsRoutes(t *testing.T) {
 			// Put two private events after the allowed one. Filtering only the returned
 			// items would still reveal the existence of a third page.
 			store, retriever, _ := app_metrics.MustNewBlankRequestEventsStore(t)
-			tu.MockRetriever.EXPECT().NewListRequestsBuilder().DoAndReturn(retriever.NewListRequestsBuilder).Times(2)
+			tu.MockRetriever.EXPECT().NewListRequestsBuilder().DoAndReturn(retriever.NewListRequestsBuilder).Times(3)
 			tu.MockRetriever.EXPECT().ListRequestsFromCursor(gomock.Any(), gomock.Any()).
-				DoAndReturn(retriever.ListRequestsFromCursor).Times(2)
+				DoAndReturn(retriever.ListRequestsFromCursor).Times(3)
 			now := time.Date(2026, 5, 25, 12, 0, 0, 0, time.UTC)
 			events := []*app_metrics.LogRecord{
 				{RequestId: apid.New(apid.PrefixRequestEvents), Namespace: "root.allowed", Type: httpf.RequestTypeProxy, Timestamp: now},
@@ -315,11 +315,22 @@ func TestRequestEventsRoutes(t *testing.T) {
 			require.Len(t, first.Items, 1)
 			require.Equal(t, events[0].RequestId.String(), first.Items[0].Metadata.ID)
 			require.NotEmpty(t, first.Metadata.Continue)
-			next := "cursor=" + url.QueryEscape(first.Metadata.Continue)
+			next := "continue=" + url.QueryEscape(first.Metadata.Continue)
 			second := list(next, broad)
 			require.Len(t, second.Items, 1)
 			require.Equal(t, events[1].RequestId.String(), second.Items[0].Metadata.ID)
 			require.NotEmpty(t, second.Metadata.Continue)
+
+			// Continuing to the final page returns the last event and omits metadata.continue.
+			third := list("continue="+url.QueryEscape(second.Metadata.Continue), broad)
+			require.Len(t, third.Items, 1)
+			require.Equal(t, events[2].RequestId.String(), third.Items[0].Metadata.ID)
+			require.Empty(t, third.Metadata.Continue)
+
+			// Legacy cursor parameter is not a functioning alias and starts from page 1.
+			ignoredCursor := list("limit=1&cursor="+url.QueryEscape(first.Metadata.Continue), broad)
+			require.Len(t, ignoredCursor.Items, 1)
+			require.Equal(t, first.Items[0].Metadata.ID, ignoredCursor.Items[0].Metadata.ID)
 
 			// A fresh query must intersect the requested namespace with the narrower JWT.
 			fresh := list("limit=1&namespace=root.**", narrow)
@@ -356,7 +367,7 @@ func TestRequestEventsRoutes(t *testing.T) {
 			w := httptest.NewRecorder()
 			req, err := tu.AuthUtil.NewSignedRequestForActorExternalId(
 				http.MethodGet,
-				"/metrics/request-events?cursor=some-cursor",
+				"/metrics/request-events?continue=some-cursor",
 				nil,
 				"root",
 				"some-actor",
@@ -375,6 +386,7 @@ func TestRequestEventsRoutes(t *testing.T) {
 
 			tu.Gin.ServeHTTP(w, req)
 			require.Equal(t, http.StatusBadRequest, w.Code)
+			require.Contains(t, w.Body.String(), "invalid continue token")
 		})
 	})
 

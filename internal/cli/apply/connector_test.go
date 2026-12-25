@@ -102,13 +102,13 @@ func (s *connectorServer) handle(w http.ResponseWriter, r *http.Request) {
 			var items []string
 			cursor := ""
 			for i, g := range keys {
-				if len(keys) > 1 && ((r.URL.Query().Get("cursor") == "" && i > 0) || (r.URL.Query().Get("cursor") != "" && i == 0)) {
+				if len(keys) > 1 && ((r.URL.Query().Get("continue") == "" && i > 0) || (r.URL.Query().Get("continue") != "" && i == 0)) {
 					continue
 				}
 				b, _ := json.Marshal(s.generations[uint64(g)])
 				items = append(items, string(b))
 			}
-			if len(keys) > 1 && r.URL.Query().Get("cursor") == "" {
+			if len(keys) > 1 && r.URL.Query().Get("continue") == "" {
 				cursor = "next"
 			}
 			fmt.Fprint(w, listJSON("Connector", items, cursor))

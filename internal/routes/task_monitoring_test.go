@@ -344,8 +344,25 @@ func TestTaskMonitoringRoutes(t *testing.T) {
 			require.Len(t, resp.Items, 1)
 			require.NotEmpty(t, resp.Metadata.Continue, "cursor should be present when more pages exist")
 
+			// Legacy cursor parameter is ignored and fetches page 1 instead of advancing.
+			tu.MockInspector.EXPECT().ListPendingTasks("default", gomock.Any(), gomock.Any()).
+				Return([]*asynq.TaskInfo{{ID: "task-1", Queue: "default", State: asynq.TaskStatePending}}, nil)
+			tu.MockInspector.EXPECT().GetQueueInfo("default").
+				Return(&asynq.QueueInfo{Queue: "default", Pending: 2, Timestamp: time.Now().UTC()}, nil)
+			w = getListWithScope(t, tu.Gin, tu.AuthUtil, path+"?limit=1&cursor="+url.QueryEscape(resp.Metadata.Continue), all)
+			require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+			var ignoredCursor schemaapi.ListTaskExecutionsResponseJson
+			require.NoError(t, json.Unmarshal(w.Body.Bytes(), &ignoredCursor))
+			require.Len(t, ignoredCursor.Items, 1)
+			require.Equal(t, "task-1", ignoredCursor.Items[0].Metadata.ID)
+
+			// An invalid continue token is rejected before hitting the inspector.
+			w = getListWithScope(t, tu.Gin, tu.AuthUtil, path+"?continue=invalid-token", all)
+			require.Equal(t, http.StatusBadRequest, w.Code, w.Body.String())
+			require.Contains(t, w.Body.String(), "invalid continue token")
+
 			// The new token can still list tasks, but cannot reuse the broader cursor.
-			next := path + "?cursor=" + url.QueryEscape(resp.Metadata.Continue)
+			next := path + "?continue=" + url.QueryEscape(resp.Metadata.Continue)
 			narrow := aschema.PermissionsSingle("root.**", "task_monitoring", "list")
 			w = getListWithScope(t, tu.Gin, tu.AuthUtil, next, narrow)
 			require.Equal(t, http.StatusBadRequest, w.Code, w.Body.String())

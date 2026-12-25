@@ -135,7 +135,7 @@ export interface ListActorsParams {
   externalId?: string;
   namespace?: string;
   labelSelector?: string;
-  cursor?: string;
+  continue?: string;
   limit?: number;
   orderBy?: string;
 }

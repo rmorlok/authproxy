@@ -35,7 +35,7 @@ type OpenAPIConnectorLifecycleActionJson = schemaapiopenapi.ConnectorLifecycleAc
 type OpenAPIConnectorForceStateActionJson = schemaapiopenapi.ConnectorForceStateActionJson
 
 type ListConnectorsRequestQueryParams struct {
-	Cursor        *string                            `form:"cursor"`
+	Continue      *string                            `form:"continue"`
 	LimitVal      *int32                             `form:"limit"`
 	StateVal      *database.ConnectorGenerationState `form:"state"`
 	NamespaceVal  *string                            `form:"namespace"`
@@ -45,7 +45,7 @@ type ListConnectorsRequestQueryParams struct {
 }
 
 type ListConnectorGenerationsRequestQueryParams struct {
-	Cursor        *string                            `form:"cursor"`
+	Continue      *string                            `form:"continue"`
 	LimitVal      *int32                             `form:"limit"`
 	StateVal      *database.ConnectorGenerationState `form:"state"`
 	NamespaceVal  *string                            `form:"namespace"`
@@ -157,7 +157,7 @@ func (r *ConnectorsRoutes) get(gctx *gin.Context) {
 // @Tags			connectors
 // @Accept			json
 // @Produce		json
-// @Param			cursor			query		string	false	"Pagination cursor"
+// @Param			continue		query		string	false	"Opaque continuation token from the preceding page"
 // @Param			limit			query		integer	false	"Maximum number of results to return"
 // @Param			state			query		string	false	"Filter by connector state"
 // @Param			namespace		query		string	false	"Filter by namespace"
@@ -184,10 +184,10 @@ func (r *ConnectorsRoutes) list(gctx *gin.Context) {
 	var err error
 	var ex connIface.ListConnectorsExecutor
 
-	if req.Cursor != nil {
-		ex, err = r.connectors.ListConnectorsFromCursor(ctx, *req.Cursor)
+	if req.Continue != nil {
+		ex, err = r.connectors.ListConnectorsFromCursor(ctx, *req.Continue)
 		if err != nil {
-			apgin.WriteError(gctx, nil, httperr.RequestValidationErr(err, httperr.WithResponseMsg("invalid cursor")))
+			apgin.WriteError(gctx, nil, httperr.RequestValidationErr(err, httperr.WithResponseMsg("invalid continue token")))
 			val.MarkErrorReturn()
 			return
 		}
@@ -321,7 +321,7 @@ func (r *ConnectorsRoutes) getGeneration(gctx *gin.Context) {
 // @Accept			json
 // @Produce		json
 // @Param			id				path		string	true	"Connector UUID"
-// @Param			cursor			query		string	false	"Pagination cursor"
+// @Param			continue		query		string	false	"Opaque continuation token from the preceding page"
 // @Param			limit			query		integer	false	"Maximum number of results to return"
 // @Param			state			query		string	false	"Filter by generation state"
 // @Param			namespace		query		string	false	"Filter by namespace"
@@ -372,10 +372,10 @@ func (r *ConnectorsRoutes) listGenerations(gctx *gin.Context) {
 		return
 	}
 
-	if req.Cursor != nil {
-		ex, err = r.connectors.ListConnectorGenerationsFromCursor(ctx, *req.Cursor)
+	if req.Continue != nil {
+		ex, err = r.connectors.ListConnectorGenerationsFromCursor(ctx, *req.Continue)
 		if err != nil {
-			apgin.WriteError(gctx, nil, httperr.RequestValidationErr(err, httperr.WithResponseMsg("invalid cursor")))
+			apgin.WriteError(gctx, nil, httperr.RequestValidationErr(err, httperr.WithResponseMsg("invalid continue token")))
 			val.MarkErrorReturn()
 			return
 		}

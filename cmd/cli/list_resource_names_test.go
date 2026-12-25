@@ -17,11 +17,13 @@ func TestResourceListCommandsExposeExactNameFilter(t *testing.T) {
 	setConnectionListQuery(connectionRequest, "production-crm", "configured", "updated_at desc", "cursor-1")
 	require.Equal(t, "production-crm", connectionRequest.QueryParam.Get("name"))
 	require.Equal(t, "configured", connectionRequest.QueryParam.Get("state"))
-	require.Equal(t, "cursor-1", connectionRequest.QueryParam.Get("cursor"))
+	require.Equal(t, "cursor-1", connectionRequest.QueryParam.Get("continue"))
+	require.Empty(t, connectionRequest.QueryParam.Get("cursor"))
 
 	connectorRequest := resty.New().R()
 	setConnectorListQuery(connectorRequest, "salesforce", "primary", "crm", "name asc", "cursor-2")
 	require.Equal(t, "salesforce", connectorRequest.QueryParam.Get("name"))
 	require.Equal(t, "crm", connectorRequest.QueryParam.Get("type"))
-	require.Equal(t, "cursor-2", connectorRequest.QueryParam.Get("cursor"))
+	require.Equal(t, "cursor-2", connectorRequest.QueryParam.Get("continue"))
+	require.Empty(t, connectorRequest.QueryParam.Get("cursor"))
 }

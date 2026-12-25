@@ -79,7 +79,7 @@ export type KeyList = ResourceList<Key>;
 
 export interface ListKeysParams {
   name?: string;
-  cursor?: string;
+  continue?: string;
   limit?: number;
   state?: KeyState;
   namespace?: string;

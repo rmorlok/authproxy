@@ -350,7 +350,7 @@ ap get tools tol_01example0000001
 ap get toolsets inventory-tools --namespace root.integrations --generation 2
 ```
 
-Lists follow all cursor pages. Both lists accept a namespace matcher, exact
+Lists follow all pages using continuation tokens. Both lists accept a namespace matcher, exact
 `--name`, label `--selector`, and `--order`. Tools can also be filtered by
 connection ID. A named `get` requires an exact namespace and uses the list
 permission for the resource. An ID lookup uses the get permission. If a resource

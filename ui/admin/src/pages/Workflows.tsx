@@ -71,7 +71,7 @@ export default function Workflows() {
 
                 const prevResp = responsesCacheRef.current[responsesCacheRef.current.length - 1];
                 const resp = await listWorkflowInstances(
-                    prevResp?.metadata.continue ? {cursor: prevResp.metadata.continue} : {limit: pageSize},
+                    prevResp?.metadata.continue ? {continue: prevResp.metadata.continue} : {limit: pageSize},
                 );
 
                 if (resp.status !== 200) {

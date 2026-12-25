@@ -35,7 +35,7 @@ var (
 )
 
 type ListActorsRequestQuery struct {
-	Cursor        *string `form:"cursor"`
+	Continue      *string `form:"continue"`
 	LimitVal      *int32  `form:"limit"`
 	ExternalId    *string `form:"externalId"`
 	NameVal       *string `form:"name"`
@@ -49,7 +49,7 @@ type ListActorsRequestQuery struct {
 // @Tags			actors
 // @Accept			json
 // @Produce		json
-// @Param			cursor			query		string	false	"Pagination cursor"
+// @Param			continue		query		string	false	"Opaque continuation token from the preceding page"
 // @Param			limit			query		integer	false	"Maximum number of results to return"
 // @Param			externalId		query		string	false	"Filter by external ID"
 // @Param			name			query		string	false	"Filter by exact resource name"
@@ -77,10 +77,10 @@ func (r *ActorsRoutes) list(gctx *gin.Context) {
 
 	var ex coreIface.ListActorsExecutor
 
-	if req.Cursor != nil {
-		ex, err = r.core.ListActorsFromCursor(ctx, *req.Cursor)
+	if req.Continue != nil {
+		ex, err = r.core.ListActorsFromCursor(ctx, *req.Continue)
 		if err != nil {
-			apgin.WriteError(gctx, r.logger, httperr.BadRequestErr(err))
+			apgin.WriteError(gctx, r.logger, httperr.BadRequest("invalid continue token", httperr.WithInternalErr(err)))
 			val.MarkErrorReturn()
 			return
 		}

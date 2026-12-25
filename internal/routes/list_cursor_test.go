@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strings"
 	"testing"
 
 	authservice "github.com/rmorlok/authproxy/internal/apauth/service"
@@ -92,7 +93,7 @@ func TestListCursorJWTRestrictions(t *testing.T) {
 		// An intact actor cursor must still be invalid for a key listing.
 		page := list(t, "/actors?limit=1", all)
 		require.NotEmpty(t, page.Metadata.Continue)
-		replay := getListWithScope(t, s.Gin, s.AuthUtil, "/keys?cursor="+url.QueryEscape(page.Metadata.Continue), all)
+		replay := getListWithScope(t, s.Gin, s.AuthUtil, "/keys?continue="+url.QueryEscape(page.Metadata.Continue), all)
 		require.Equal(t, http.StatusBadRequest, replay.Code, replay.Body.String())
 	})
 
@@ -100,7 +101,7 @@ func TestListCursorJWTRestrictions(t *testing.T) {
 		// Leave JWT restrictions unset on both pages to isolate actor changes.
 		page := list(t, "/keys?limit=1", nil)
 		require.NotEmpty(t, page.Metadata.Continue)
-		next := "/keys?cursor=" + url.QueryEscape(page.Metadata.Continue)
+		next := "/keys?continue=" + url.QueryEscape(page.Metadata.Continue)
 		for _, tc := range []struct {
 			actor  string
 			grants []aschema.Permission
@@ -142,14 +143,42 @@ func TestListCursorJWTRestrictions(t *testing.T) {
 		{"connection bindings", "/connections/" + calendar.Id.String() + "/toolsets", connectionGet(calendar.Namespace)},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			// A newly signed JWT with unchanged grants can retrieve a different row.
+			// Walk the entire list one item at a time using continue and verify it
+			// matches an unpaginated fetch with no skipped or repeated items.
+			full := list(t, tc.path, all)
+			require.GreaterOrEqual(t, len(full.Items), 2)
+
+			var walked []json.RawMessage
 			first := list(t, tc.path+"?limit=1", all)
 			require.Len(t, first.Items, 1)
 			require.NotEmpty(t, first.Metadata.Continue)
-			next := tc.path + "?cursor=" + url.QueryEscape(first.Metadata.Continue)
-			second := list(t, next, all)
-			require.Len(t, second.Items, 1)
-			require.NotEqual(t, first.Items[0], second.Items[0])
+			walked = append(walked, first.Items...)
+
+			// A newly signed JWT with unchanged grants can retrieve the next page via continue.
+			next := tc.path + "?continue=" + url.QueryEscape(first.Metadata.Continue)
+			page := list(t, next, all)
+			require.Len(t, page.Items, 1)
+			require.NotEqual(t, first.Items[0], page.Items[0])
+			walked = append(walked, page.Items...)
+
+			for page.Metadata.Continue != "" {
+				page = list(t, tc.path+"?continue="+url.QueryEscape(page.Metadata.Continue), all)
+				require.Len(t, page.Items, 1)
+				walked = append(walked, page.Items...)
+			}
+			require.Empty(t, page.Metadata.Continue)
+			require.Equal(t, full.Items, walked)
+
+			// Legacy cursor parameter is not a functioning alias and returns page 1.
+			ignoredCursor := list(t, tc.path+"?limit=1&cursor="+url.QueryEscape(first.Metadata.Continue), all)
+			require.Len(t, ignoredCursor.Items, 1)
+			require.Equal(t, first.Items[0], ignoredCursor.Items[0])
+
+			// Invalid continue tokens are rejected with 400 Bad Request naming continue.
+			invalid := getListWithScope(t, s.Gin, s.AuthUtil, tc.path+"?continue=invalid-token", all)
+			require.Equal(t, http.StatusBadRequest, invalid.Code, invalid.Body.String())
+			require.Contains(t, invalid.Body.String(), "invalid continue token")
+			require.NotContains(t, strings.ToLower(invalid.Body.String()), "cursor")
 
 			// The narrower JWT may start a fresh list, but must not reuse the
 			// broader query's rows or pagination metadata.

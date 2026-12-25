@@ -130,8 +130,8 @@ func (c *Client) listResources(
 			return nil, fmt.Errorf("repeated resource list cursor")
 		}
 
-		// The server's cursor carries the filters and sort from the first page.
+		// The server's continuation token carries the filters and sort from the first page.
 		seen[cursor] = true
-		query = url.Values{"cursor": {cursor}}
+		query = url.Values{"continue": {cursor}}
 	}
 }

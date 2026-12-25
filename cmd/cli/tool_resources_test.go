@@ -81,7 +81,7 @@ func TestListToolsReadsEveryPage(t *testing.T) {
 			}, r.URL.Query())
 			writeToolReadList(w, "ToolList", cursor, first)
 		case 2:
-			assert.Equal(t, url.Values{"cursor": {cursor}}, r.URL.Query())
+			assert.Equal(t, url.Values{"continue": {cursor}}, r.URL.Query())
 			writeToolReadList(w, "ToolList", "", second)
 		default:
 			t.Errorf("unexpected request %s", r.URL)
@@ -145,7 +145,7 @@ func TestListToolsRejectsBadContinuation(t *testing.T) {
 					writeToolReadList(w, "ToolList", "next", tool)
 					return
 				}
-				assert.Equal(t, url.Values{"cursor": {"next"}}, r.URL.Query())
+				assert.Equal(t, url.Values{"continue": {"next"}}, r.URL.Query())
 				fmt.Fprint(w, tc.body)
 			})
 
@@ -238,7 +238,7 @@ func TestGetToolSetGenerationByName(t *testing.T) {
 			writeToolReadList(w, "ToolSetList", "NEXT+/=", descendant)
 		case 2:
 			assert.Equal(t, "/api/v1/toolsets", r.URL.Path)
-			assert.Equal(t, url.Values{"cursor": {"NEXT+/="}}, r.URL.Query())
+			assert.Equal(t, url.Values{"continue": {"NEXT+/="}}, r.URL.Query())
 			writeToolReadList(w, "ToolSetList", "", logical)
 		case 3:
 			assert.Equal(t, "/api/v1/toolsets/"+id.String()+"/generations/3", r.URL.Path)

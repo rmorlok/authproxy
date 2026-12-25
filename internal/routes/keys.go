@@ -32,7 +32,7 @@ var (
 )
 
 type ListKeysRequestQueryParams struct {
-	Cursor        *string             `form:"cursor"`
+	Continue      *string             `form:"continue"`
 	LimitVal      *int32              `form:"limit"`
 	StateVal      *keyschema.KeyState `form:"state"`
 	NamespaceVal  *string             `form:"namespace"`
@@ -257,7 +257,7 @@ func (r *KeysRoutes) create(gctx *gin.Context) {
 // @Tags			keys
 // @Accept			json
 // @Produce		json
-// @Param			cursor			query		string	false	"Pagination cursor"
+// @Param			continue		query		string	false	"Opaque continuation token from the preceding page"
 // @Param			limit			query		integer	false	"Maximum number of results to return"
 // @Param			state			query		string	false	"Filter by state"
 // @Param			namespace		query		string	false	"Filter by namespace"
@@ -288,10 +288,10 @@ func (r *KeysRoutes) list(gctx *gin.Context) {
 	var err error
 	var ex coreIface.ListKeysExecutor
 
-	if req.Cursor != nil {
-		ex, err = r.core.ListKeysFromCursor(ctx, *req.Cursor)
+	if req.Continue != nil {
+		ex, err = r.core.ListKeysFromCursor(ctx, *req.Continue)
 		if err != nil {
-			apgin.WriteError(gctx, nil, httperr.RequestValidationErr(err, httperr.WithResponseMsg("invalid cursor")))
+			apgin.WriteError(gctx, nil, httperr.RequestValidationErr(err, httperr.WithResponseMsg("invalid continue token")))
 			val.MarkErrorReturn()
 			return
 		}

@@ -31,8 +31,8 @@ const docTemplateadmin_api = `{
                 "parameters": [
                     {
                         "type": "string",
-                        "description": "Pagination cursor",
-                        "name": "cursor",
+                        "description": "Opaque continuation token from the preceding page",
+                        "name": "continue",
                         "in": "query"
                     },
                     {
@@ -845,8 +845,8 @@ const docTemplateadmin_api = `{
                 "parameters": [
                     {
                         "type": "string",
-                        "description": "Pagination cursor",
-                        "name": "cursor",
+                        "description": "Opaque continuation token from the preceding page",
+                        "name": "continue",
                         "in": "query"
                     },
                     {
@@ -3188,8 +3188,8 @@ const docTemplateadmin_api = `{
                     },
                     {
                         "type": "string",
-                        "description": "Pagination cursor",
-                        "name": "cursor",
+                        "description": "Opaque continuation token from the preceding page",
+                        "name": "continue",
                         "in": "query"
                     },
                     {
@@ -3260,8 +3260,8 @@ const docTemplateadmin_api = `{
                 "parameters": [
                     {
                         "type": "string",
-                        "description": "Pagination cursor",
-                        "name": "cursor",
+                        "description": "Opaque continuation token from the preceding page",
+                        "name": "continue",
                         "in": "query"
                     },
                     {
@@ -3729,8 +3729,8 @@ const docTemplateadmin_api = `{
                     },
                     {
                         "type": "string",
-                        "description": "Pagination cursor",
-                        "name": "cursor",
+                        "description": "Opaque continuation token from the preceding page",
+                        "name": "continue",
                         "in": "query"
                     },
                     {
@@ -4136,8 +4136,8 @@ const docTemplateadmin_api = `{
                 "parameters": [
                     {
                         "type": "string",
-                        "description": "Pagination cursor",
-                        "name": "cursor",
+                        "description": "Opaque continuation token from the preceding page",
+                        "name": "continue",
                         "in": "query"
                     },
                     {
@@ -4569,8 +4569,8 @@ const docTemplateadmin_api = `{
                 "parameters": [
                     {
                         "type": "string",
-                        "description": "Pagination cursor",
-                        "name": "cursor",
+                        "description": "Opaque continuation token from the preceding page",
+                        "name": "continue",
                         "in": "query"
                     },
                     {
@@ -4817,8 +4817,8 @@ const docTemplateadmin_api = `{
                 "parameters": [
                     {
                         "type": "string",
-                        "description": "Pagination cursor",
-                        "name": "cursor",
+                        "description": "Opaque continuation token from the preceding page",
+                        "name": "continue",
                         "in": "query"
                     },
                     {
@@ -5323,8 +5323,8 @@ const docTemplateadmin_api = `{
                 "parameters": [
                     {
                         "type": "string",
-                        "description": "Pagination cursor",
-                        "name": "cursor",
+                        "description": "Opaque continuation token from the preceding page",
+                        "name": "continue",
                         "in": "query"
                     },
                     {
@@ -6083,8 +6083,8 @@ const docTemplateadmin_api = `{
                 "parameters": [
                     {
                         "type": "string",
-                        "description": "Pagination cursor",
-                        "name": "cursor",
+                        "description": "Opaque continuation token from the preceding page",
+                        "name": "continue",
                         "in": "query"
                     },
                     {
@@ -6537,8 +6537,8 @@ const docTemplateadmin_api = `{
                 "parameters": [
                     {
                         "type": "string",
-                        "description": "Pagination cursor",
-                        "name": "cursor",
+                        "description": "Opaque continuation token from the preceding page",
+                        "name": "continue",
                         "in": "query"
                     },
                     {
@@ -6898,8 +6898,8 @@ const docTemplateadmin_api = `{
                     },
                     {
                         "type": "string",
-                        "description": "Pagination cursor",
-                        "name": "cursor",
+                        "description": "Opaque continuation token from the preceding page",
+                        "name": "continue",
                         "in": "query"
                     },
                     {

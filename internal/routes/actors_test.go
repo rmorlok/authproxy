@@ -196,9 +196,9 @@ func TestActorsRoutes(t *testing.T) {
 			require.Len(t, resp1.Items, 2)
 			require.NotEmpty(t, resp1.Metadata.Continue)
 
-			// page 2 using cursor
+			// page 2 using continue
 			w2 := httptest.NewRecorder()
-			req2, err := http.NewRequest(http.MethodGet, "/actors?cursor="+url.QueryEscape(resp1.Metadata.Continue), nil)
+			req2, err := http.NewRequest(http.MethodGet, "/actors?continue="+url.QueryEscape(resp1.Metadata.Continue), nil)
 			require.NoError(t, err)
 			req2 = authenticate(t, tu, req2)
 

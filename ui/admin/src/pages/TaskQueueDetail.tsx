@@ -157,7 +157,7 @@ export default function TaskQueueDetail() {
                 const prevResp = responsesCacheRef.current[responsesCacheRef.current.length - 1];
 
                 const params: ListTasksParams = prevResp?.metadata.continue
-                    ? {cursor: prevResp.metadata.continue}
+                    ? {continue: prevResp.metadata.continue}
                     : {limit: pageSize};
 
                 const resp = await listTasksByState(queue, currentState, params);

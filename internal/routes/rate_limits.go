@@ -34,7 +34,7 @@ var (
 )
 
 type ListRateLimitsRequestQueryParams struct {
-	Cursor        *string `form:"cursor"`
+	Continue      *string `form:"continue"`
 	LimitVal      *int32  `form:"limit"`
 	NamespaceVal  *string `form:"namespace"`
 	NameVal       *string `form:"name"`
@@ -228,7 +228,7 @@ func (r *RateLimitsRoutes) create(gctx *gin.Context) {
 // @Tags			rate_limits
 // @Accept			json
 // @Produce		json
-// @Param			cursor			query		string	false	"Pagination cursor"
+// @Param			continue		query		string	false	"Opaque continuation token from the preceding page"
 // @Param			limit			query		integer	false	"Maximum number of results to return"
 // @Param			namespace		query		string	false	"Filter by namespace"
 // @Param			name			query		string	false	"Filter by exact name"
@@ -254,10 +254,10 @@ func (r *RateLimitsRoutes) list(gctx *gin.Context) {
 	var err error
 	var ex coreIface.ListRateLimitsExecutor
 
-	if req.Cursor != nil {
-		ex, err = r.core.ListRateLimitsFromCursor(ctx, *req.Cursor)
+	if req.Continue != nil {
+		ex, err = r.core.ListRateLimitsFromCursor(ctx, *req.Continue)
 		if err != nil {
-			apgin.WriteError(gctx, nil, httperr.RequestValidationErr(err, httperr.WithResponseMsg("invalid cursor")))
+			apgin.WriteError(gctx, nil, httperr.RequestValidationErr(err, httperr.WithResponseMsg("invalid continue token")))
 			val.MarkErrorReturn()
 			return
 		}

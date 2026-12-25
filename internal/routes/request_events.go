@@ -32,7 +32,7 @@ type RequestEventsRoutes struct {
 }
 
 type ListRequestEventsQuery struct {
-	Cursor     *string `form:"cursor"`
+	Continue   *string `form:"continue"`
 	LimitVal   *int32  `form:"limit"`
 	OrderByVal *string `form:"orderBy"`
 
@@ -578,7 +578,7 @@ func requestEventStatus(state app_metrics.CaptureLoadState) *sapi.RequestEventSt
 // @Tags			request-events
 // @Accept			json
 // @Produce		json
-// @Param			cursor				query		string	false	"Pagination cursor"
+// @Param			continue			query		string	false	"Opaque continuation token from the preceding page"
 // @Param			limit				query		integer	false	"Maximum number of results to return"
 // @Param			orderBy			query		string	false	"Order by field (e.g., 'timestamp:desc')"
 // @Param			namespace			query		string	false	"Filter by namespace"
@@ -616,10 +616,10 @@ func (r *RequestEventsRoutes) list(gctx *gin.Context) {
 
 	var ex app_metrics.ListRequestExecutor
 
-	if req.Cursor != nil {
-		ex, err = r.rl.ListRequestsFromCursor(ctx, *req.Cursor)
+	if req.Continue != nil {
+		ex, err = r.rl.ListRequestsFromCursor(ctx, *req.Continue)
 		if err != nil {
-			apgin.WriteError(gctx, nil, httperr.BadRequest("failed to list requests from cursor", httperr.WithInternalErr(err)))
+			apgin.WriteError(gctx, nil, httperr.BadRequest("invalid continue token", httperr.WithInternalErr(err)))
 			val.MarkErrorReturn()
 			return
 		}

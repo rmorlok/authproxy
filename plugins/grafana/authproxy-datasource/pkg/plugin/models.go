@@ -80,9 +80,8 @@ type metricsPoint struct {
 }
 
 type listResponse[T any] struct {
-	Items  []T    `json:"items"`
-	Cursor string `json:"cursor,omitempty"`
-	Total  *int64 `json:"total,omitempty"`
+	Items []T    `json:"items"`
+	Total *int64 `json:"total,omitempty"`
 }
 
 type resourceMetadata struct {

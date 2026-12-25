@@ -70,7 +70,7 @@ export interface ListNamespaceParams {
   state?: NamespaceState;
   namespace?: string;
   labelSelector?: string;
-  cursor?: string;
+  continue?: string;
   limit?: number;
   orderBy?: string;
   childrenOf?: string;

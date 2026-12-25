@@ -183,10 +183,10 @@ func (r *WorkflowMonitoringRoutes) listInstances(gctx *gin.Context) {
 	afterInstanceID := ""
 	afterExecutionID := ""
 
-	if cursorStr := gctx.Query("cursor"); cursorStr != "" {
-		cursor, err := pagination.ParseCursor[workflowListCursor](ctx, r.cursorEncryptor, cursorStr)
+	if continueToken := gctx.Query("continue"); continueToken != "" {
+		cursor, err := pagination.ParseCursor[workflowListCursor](ctx, r.cursorEncryptor, continueToken)
 		if err != nil {
-			apgin.WriteError(gctx, nil, httperr.BadRequest("invalid cursor"))
+			apgin.WriteError(gctx, nil, httperr.BadRequest("invalid continue token"))
 			return
 		}
 		count = cursor.Count

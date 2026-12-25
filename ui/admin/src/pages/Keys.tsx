@@ -208,7 +208,7 @@ export default function Keys() {
                 const thisPage = responsesCacheRef.current.length;
                 const prevResp = responsesCacheRef.current[responsesCacheRef.current.length - 1];
 
-                const params: ListKeysParams = prevResp?.metadata.continue ? {cursor: prevResp.metadata.continue} : {
+                const params: ListKeysParams = prevResp?.metadata.continue ? {continue: prevResp.metadata.continue} : {
                     state: (stateFilter as KeyState) || undefined,
                     namespace: namespaceMatcher,
                     orderBy: sort || undefined,

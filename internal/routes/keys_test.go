@@ -599,11 +599,11 @@ func TestKeys(t *testing.T) {
 			require.Len(t, resp.Items, 1)
 			require.NotEmpty(t, resp.Metadata.Continue)
 
-			// Fetch next page using cursor
+			// Fetch next page using continue
 			w = httptest.NewRecorder()
 			req, err = tu.AuthUtil.NewSignedRequestForActorExternalId(
 				http.MethodGet,
-				fmt.Sprintf("/keys?cursor=%s", url.QueryEscape(resp.Metadata.Continue)),
+				fmt.Sprintf("/keys?continue=%s", url.QueryEscape(resp.Metadata.Continue)),
 				nil,
 				"root",
 				"some-actor",

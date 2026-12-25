@@ -342,7 +342,7 @@ func (c *Client) findByName(
 		}
 
 		seen[cursor] = true
-		query = url.Values{"cursor": {cursor}}
+		query = url.Values{"continue": {cursor}}
 	}
 }
 

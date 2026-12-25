@@ -111,7 +111,7 @@ export interface ListConnectorsParams {
   state?: ConnectorReleaseState;
   namespace?: string;
   labelSelector?: string;
-  cursor?: string;
+  continue?: string;
   limit?: number;
   orderBy?: string;
 }
@@ -120,7 +120,7 @@ export interface ListConnectorGenerationsParams {
   state?: ConnectorReleaseState;
   namespace?: string;
   labelSelector?: string;
-  cursor?: string;
+  continue?: string;
   limit?: number;
   orderBy?: string;
 }

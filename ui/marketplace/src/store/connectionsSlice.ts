@@ -122,7 +122,7 @@ export const fetchConnectionsAsync = createAsyncThunk(
         }
 
         while(response.data.metadata.continue) {
-            response = await connections.list({cursor: response.data.metadata.continue});
+            response = await connections.list({continue: response.data.metadata.continue});
             if(response.status === 200) {
                 allItems = allItems.concat(response.data.items);
             } else {

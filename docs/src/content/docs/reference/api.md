@@ -152,21 +152,25 @@ Each endpoint's Swagger description lists the fields it accepts. Rows with
 equal values are ordered by ID (or by generation number for generation lists),
 so the order is stable from page to page.
 
-To fetch the next page, pass `metadata.continue` as the URL-encoded `cursor`
-query parameter on the same collection path. The cursor carries the original
-filters and order. The server ignores new filters and `orderBy` values sent
-with a cursor. IDs are random, so request `orderBy=created_at` on the first
-page when you need creation order.
+To fetch the next page, pass `metadata.continue` as the URL-encoded `continue`
+query parameter on the same collection path:
+
+```http
+GET /api/v1/connections?continue=<url-encoded-token>
+```
+
+The continuation token carries the original filters and order. The server
+ignores new filters and `orderBy` values sent with `continue`. IDs are random,
+so request `orderBy=created_at` on the first page when you need creation order.
 
 You can refresh the JWT between pages if it identifies the same actor and
 keeps the same permissions. Changes to the actor's grants, namespace, labels,
-annotations, external ID, or JWT restrictions invalidate the cursor. If you
-still have list access, a stale cursor returns `400 Bad Request`. Restart
+annotations, external ID, or JWT restrictions invalidate the token. If you
+still have list access, a stale token returns `400 Bad Request`. Restart
 the list with your original filters.
 
 The [resource event stream](#resource-events) is not a paginated collection. It
-uses a `continue` parameter instead of `cursor`, and its tokens stay valid when
-permissions change.
+also uses `continue`, but its tokens stay valid when permissions change.
 
 ## Resource events
 

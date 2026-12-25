@@ -25,7 +25,7 @@ export const fetchConnectorsAsync = createAsyncThunk(
       }
 
       while(response.data.metadata.continue) {
-          response = await connectors.list({cursor: response.data.metadata.continue});
+          response = await connectors.list({continue: response.data.metadata.continue});
           if(response.status === 200) {
               allItems = allItems.concat(response.data.items);
           } else {

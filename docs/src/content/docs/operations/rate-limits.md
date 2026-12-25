@@ -75,7 +75,7 @@ Update with `PATCH /api/v1/rate-limits/{id}`. Send the resource type plus `metad
 }
 ```
 
-Set `spec.scope` to `null` to restore namespace scope. Delete with `DELETE /api/v1/rate-limits/{id}`. List with `GET /api/v1/rate-limits` (supports `namespace`, `name`, `labelSelector`, and pagination cursor params).
+Set `spec.scope` to `null` to restore namespace scope. Delete with `DELETE /api/v1/rate-limits/{id}`. List with `GET /api/v1/rate-limits` (supports `namespace`, `name`, `labelSelector`, `limit`, `orderBy`, and `continue`).
 
 Labels and annotations are read and replaced through resource metadata on the
 same `GET` and `PATCH` endpoints. See [Labels — API
