@@ -56,22 +56,37 @@ type ReferenceTarget struct {
 // records retrieval and configured base aliases, and honors the $self base of
 // OpenAPI 3.2 documents. No references are followed while building the index.
 // Input documents and the reference map must remain stable until it returns.
-func NewReferenceResolver(ctx context.Context, source *Normalized, limits ReferenceLimits) (*ReferenceResolver, error) {
+func NewReferenceResolver(
+	ctx context.Context,
+	source *Normalized,
+	limits ReferenceLimits,
+) (*ReferenceResolver, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
 	if source == nil {
 		return nil, errors.New("normalized OpenAPI source is required")
 	}
-	if limits.MaxDocuments <= 0 || limits.JSON.MaxBytes <= 0 || limits.JSON.MaxDepth <= 0 || limits.JSON.MaxValues <= 0 {
+	if limits.MaxDocuments <= 0 ||
+		limits.JSON.MaxBytes <= 0 ||
+		limits.JSON.MaxDepth <= 0 ||
+		limits.JSON.MaxValues <= 0 {
 		return nil, errors.New("invalid OpenAPI reference resolution limits")
 	}
 	if len(source.References) >= limits.MaxDocuments {
 		return nil, ErrReferenceResolutionLimit
 	}
 
-	resolver := &ReferenceResolver{documents: make(map[string]*referenceDocument, len(source.References)+1)}
-	root, err := resolver.indexDocument(ctx, source.Document, source.DocumentURI, source.BaseURI, limits.JSON)
+	resolver := &ReferenceResolver{
+		documents: make(map[string]*referenceDocument, len(source.References)+1),
+	}
+	root, err := resolver.indexDocument(
+		ctx,
+		source.Document,
+		source.DocumentURI,
+		source.BaseURI,
+		limits.JSON,
+	)
 	if err != nil {
 		return nil, fmt.Errorf("OpenAPI root document: %w", err)
 	}
@@ -92,6 +107,7 @@ func NewReferenceResolver(ctx context.Context, source *Normalized, limits Refere
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
+
 	return resolver, nil
 }
 
@@ -100,10 +116,14 @@ func NewReferenceResolver(ctx context.Context, source *Normalized, limits Refere
 // inside a target, pass its DocumentURI to use that document's own base. The
 // result preserves any references in the target, so recursive schemas stay
 // finite. Schema-scoped identifiers and anchors belong to schema compilation.
-func (r *ReferenceResolver) Resolve(ctx context.Context, referringDocumentURI, reference string) (*ReferenceTarget, error) {
+func (r *ReferenceResolver) Resolve(
+	ctx context.Context,
+	referringDocumentURI, reference string,
+) (*ReferenceTarget, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
+
 	from := r.root
 	if referringDocumentURI != "" {
 		uri, err := parseDocumentURI(referringDocumentURI)
@@ -115,10 +135,12 @@ func (r *ReferenceResolver) Resolve(ctx context.Context, referringDocumentURI, r
 			return nil, ErrReferenceDocumentNotFound
 		}
 	}
+
 	ref, err := parseReferenceURI(reference)
 	if err != nil {
 		return nil, err
 	}
+
 	resolved, err := resolveDocumentURI(from.base, ref)
 	if err != nil {
 		return nil, err
@@ -131,10 +153,12 @@ func (r *ReferenceResolver) Resolve(ctx context.Context, referringDocumentURI, r
 			return nil, ErrReferenceDocumentNotFound
 		}
 	}
+
 	value, err := referencePointer(ctx, document.value, resolved.Fragment)
 	if err != nil {
 		return nil, err
 	}
+
 	raw, err := json.Marshal(value)
 	if err != nil {
 		return nil, errors.New("OpenAPI reference target could not be encoded as JSON")
@@ -142,17 +166,29 @@ func (r *ReferenceResolver) Resolve(ctx context.Context, referringDocumentURI, r
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	target := &ReferenceTarget{DocumentURI: document.uri, JSONPointer: resolved.Fragment, Value: common.RawJSON(raw)}
+
+	target := &ReferenceTarget{
+		DocumentURI: document.uri,
+		JSONPointer: resolved.Fragment,
+		Value:       common.RawJSON(raw),
+	}
+
 	if document.base != nil {
 		target.BaseURI = document.base.String()
 	}
+
 	return target, nil
 }
 
 // indexDocument registers the decoded document under each of its identities.
 // Aliases for the same document are allowed. Competing documents are rejected
 // before any reference can resolve to an ambiguous value.
-func (r *ReferenceResolver) indexDocument(ctx context.Context, raw common.RawJSON, uri, base string, limits common.JSONDecodeLimits) (*referenceDocument, error) {
+func (r *ReferenceResolver) indexDocument(
+	ctx context.Context,
+	raw common.RawJSON,
+	uri, base string,
+	limits common.JSONDecodeLimits,
+) (*referenceDocument, error) {
 	value, err := common.DecodeBoundedJSON(ctx, raw, limits)
 	if errors.Is(err, common.ErrJSONDecodeLimit) {
 		return nil, ErrReferenceResolutionLimit
@@ -163,6 +199,7 @@ func (r *ReferenceResolver) indexDocument(ctx context.Context, raw common.RawJSO
 		}
 		return nil, errors.New("invalid normalized OpenAPI document")
 	}
+
 	var retrieval, effective *url.URL
 	if uri != "" {
 		retrieval, err = parseDocumentURI(uri)
@@ -171,30 +208,41 @@ func (r *ReferenceResolver) indexDocument(ctx context.Context, raw common.RawJSO
 		}
 		effective = retrieval
 	}
+
 	if base != "" {
 		effective, err = parseDocumentURI(base)
 		if err != nil {
 			return nil, err
 		}
 	}
+
 	self, err := openAPISelfURI(value, effective)
 	if err != nil {
 		return nil, err
 	}
-	document := &referenceDocument{uri: uri, base: effective, value: value}
+
+	document := &referenceDocument{
+		uri:   uri,
+		base:  effective,
+		value: value,
+	}
 	if self != nil {
 		document.base = self
 	}
+
 	for _, alias := range []*url.URL{retrieval, effective, self} {
 		if alias == nil {
 			continue
 		}
+
 		key := documentURIKey(alias)
 		if existing := r.documents[key]; existing != nil && existing != document {
 			return nil, ErrReferenceIdentityConflict
 		}
+
 		r.documents[key] = document
 	}
+
 	return document, nil
 }
 
@@ -214,23 +262,32 @@ func openAPISelfURI(value any, base *url.URL) (*url.URL, error) {
 	object, _ := value.(map[string]any)
 	version, _ := object["openapi"].(string)
 	self, present := object["$self"]
-	if !present || !strings.HasPrefix(version, "3.2.") || !supportedOpenAPIVersion.MatchString(version) {
+
+	if !present ||
+		!strings.HasPrefix(version, "3.2.") ||
+		!supportedOpenAPIVersion.MatchString(version) {
 		return nil, nil
 	}
+
 	invalid := fmt.Errorf("invalid OpenAPI $self: %w", ErrInvalidReferenceURI)
+
 	text, ok := self.(string)
 	if !ok {
 		return nil, invalid
 	}
+
 	ref, err := parseReferenceURI(text)
 	if err != nil {
 		return nil, invalid
 	}
+
 	resolved, err := resolveDocumentURI(base, ref)
 	if err != nil || !resolved.IsAbs() {
 		return nil, invalid
 	}
+
 	// A base URI identifies the document independent of any fragment.
 	resolved.Fragment, resolved.RawFragment = "", ""
+
 	return resolved, nil
 }
