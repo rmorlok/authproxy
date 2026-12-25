@@ -60,3 +60,40 @@ and value limits. YAML keys and expanded aliases count toward traversal work,
 including the scalar bytes repeated by each alias. Duplicate keys, additional
 YAML documents, and recursive aliases fail normalization. The normalized
 capture is ready for offline reference resolution and operation compilation.
+
+## Look up references in the capture
+
+`NewReferenceResolver` indexes the normalized entry document and the
+additional captured documents. Give it a document count limit and JSON
+decoding limits. The byte budget covers the entire capture. Depth and value
+limits apply to each document.
+
+Suppose the entry document has base URI `https://api.example.com/spec/api.yaml`
+and its bundle includes `https://api.example.com/spec/models/calendar.yaml`.
+The resolver can follow `models/calendar.yaml#/Calendar` from the entry
+document and return the `Calendar` value from that bundle entry.
+
+```go
+calendar, err := resolver.Resolve(ctx, "", "models/calendar.yaml#/Calendar")
+if err != nil {
+    return err
+}
+
+// A relative reference inside Calendar starts from calendar.yaml's base.
+event, err := resolver.Resolve(ctx, calendar.DocumentURI, "event.yaml#/Event")
+```
+
+Each lookup returns detached JSON, the captured document URI, its effective
+base URI, and the decoded JSON Pointer. A fragment such as `#/Calendar` stays
+in the current document. An empty fragment selects the whole document. A
+missing document or pointer returns an error. Even a `file:` URI resolves
+only if that document was captured.
+
+The configured base URI supplies the entry document's starting context.
+OpenAPI 3.2 documents can declare `$self` to set their effective base. The
+resolver recognizes the captured retrieval URIs and these base aliases and
+rejects collisions between documents. See the
+[OpenAPI base URI rules](https://spec.openapis.org/oas/v3.2.1.html#establishing-the-base-uri).
+
+Lookup stops at the selected value, preserving any references it contains.
+Schema compilation handles schema-scoped `$id` values and anchors.
