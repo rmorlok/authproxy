@@ -96,4 +96,43 @@ rejects collisions between documents. See the
 [OpenAPI base URI rules](https://spec.openapis.org/oas/v3.2.1.html#establishing-the-base-uri).
 
 Lookup stops at the selected value, preserving any references it contains.
-Schema compilation handles schema-scoped `$id` values and anchors.
+
+## Look up schema references
+
+`IndexSchemas` adds schema-scoped lookup to a `ReferenceResolver`. Supply
+the physical locations of the 2020-12-compatible Schema Objects and bundled
+schema roots the compiler will use. The index walks schema-valued keywords
+such as `properties`, `items`, and `$defs`. Examples, defaults, and extensions
+remain data. Supply a limit on the number of schema locations and the bytes
+of pointer, identifier, and anchor text used to index them.
+
+For example, an entry document retrieved from
+`https://api.example.com/spec/api.yaml` has this component.
+
+```yaml
+components:
+  schemas:
+    Calendar:
+      $id: models/calendar.json
+      $defs:
+        Event:
+          $anchor: event
+          type: object
+      properties:
+        nextEvent:
+          $ref: '#event'
+```
+
+Pass `/components/schemas/Calendar` as a schema root. When looking up `#event`
+from `/components/schemas/Calendar/properties/nextEvent`, the schema resolver
+uses `https://api.example.com/spec/models/calendar.json` as its base. It returns
+`/components/schemas/Calendar/$defs/Event` in the original document. References
+from other indexed schemas can address the same target with the absolute URI
+`https://api.example.com/spec/models/calendar.json#event`.
+
+An anchor belongs to the closest resource that declares `$id`, or to the
+containing document when no schema declares it. Duplicate resource IDs and
+duplicate anchors within one resource are errors. Both `$anchor` and
+`$dynamicAnchor` can be the target of static lookup. The compiler handles
+dynamic scope and validation. See the
+[JSON Schema resource and anchor rules](https://json-schema.org/draft/2020-12/json-schema-core#section-8.2).
