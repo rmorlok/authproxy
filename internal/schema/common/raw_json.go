@@ -47,7 +47,7 @@ func (r *RawJSON) UnmarshalYAML(value *yaml.Node) error {
 		return err
 	}
 
-	converted, err := yamlNodeJSONValue(value)
+	converted, err := yamlNodeJSONValue(value, nil)
 	if err != nil {
 		return err
 	}
@@ -67,7 +67,8 @@ var jsonNumberText = regexp.MustCompile(`^-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE
 // yamlNodeJSONValue converts a YAML node into a value json.Marshal accepts.
 // Aliases are expanded, merge keys are applied with explicit keys taking
 // precedence, and keys that collide after conversion to text are rejected.
-func yamlNodeJSONValue(node *yaml.Node) (any, error) {
+// Scalar number overrides affect values only, preserving the text of keys.
+func yamlNodeJSONValue(node *yaml.Node, scalarNumbers map[*yaml.Node]json.Number) (any, error) {
 	switch node.Kind {
 	case 0:
 		return nil, nil
@@ -75,13 +76,13 @@ func yamlNodeJSONValue(node *yaml.Node) (any, error) {
 		if len(node.Content) == 0 {
 			return nil, nil
 		}
-		return yamlNodeJSONValue(node.Content[0])
+		return yamlNodeJSONValue(node.Content[0], scalarNumbers)
 	case yaml.AliasNode:
-		return yamlNodeJSONValue(node.Alias)
+		return yamlNodeJSONValue(node.Alias, scalarNumbers)
 	case yaml.SequenceNode:
 		items := make([]any, 0, len(node.Content))
 		for _, child := range node.Content {
-			item, err := yamlNodeJSONValue(child)
+			item, err := yamlNodeJSONValue(child, scalarNumbers)
 			if err != nil {
 				return nil, err
 			}
@@ -89,8 +90,11 @@ func yamlNodeJSONValue(node *yaml.Node) (any, error) {
 		}
 		return items, nil
 	case yaml.MappingNode:
-		return yamlMappingJSONValue(node)
+		return yamlMappingJSONValue(node, scalarNumbers)
 	case yaml.ScalarNode:
+		if number, ok := scalarNumbers[node]; ok {
+			return number, nil
+		}
 		tag := node.ShortTag()
 		if (tag == "!!int" || tag == "!!float") &&
 			jsonNumberText.MatchString(node.Value) {
@@ -109,7 +113,7 @@ func yamlNodeJSONValue(node *yaml.Node) (any, error) {
 
 // yamlMappingJSONValue converts a mapping to a string-keyed object. Merged
 // mappings fill keys not set explicitly; earlier merge sources take precedence.
-func yamlMappingJSONValue(node *yaml.Node) (map[string]any, error) {
+func yamlMappingJSONValue(node *yaml.Node, scalarNumbers map[*yaml.Node]json.Number) (map[string]any, error) {
 	object := make(map[string]any, len(node.Content)/2)
 	merged := make(map[string]any)
 
@@ -117,7 +121,7 @@ func yamlMappingJSONValue(node *yaml.Node) (map[string]any, error) {
 		keyNode, valueNode := resolveYAMLAlias(node.Content[i]), node.Content[i+1]
 
 		if keyNode.Kind == yaml.ScalarNode && keyNode.ShortTag() == "!!merge" {
-			if err := mergeYAMLMapping(merged, valueNode); err != nil {
+			if err := mergeYAMLMapping(merged, valueNode, scalarNumbers); err != nil {
 				return nil, err
 			}
 			continue
@@ -130,7 +134,7 @@ func yamlMappingJSONValue(node *yaml.Node) (map[string]any, error) {
 			return nil, fmt.Errorf("line %d: mapping key %q is defined more than once", keyNode.Line, keyNode.Value)
 		}
 
-		value, err := yamlNodeJSONValue(valueNode)
+		value, err := yamlNodeJSONValue(valueNode, scalarNumbers)
 		if err != nil {
 			return nil, err
 		}
@@ -149,7 +153,7 @@ func yamlMappingJSONValue(node *yaml.Node) (map[string]any, error) {
 
 // mergeYAMLMapping applies a << value, which is a mapping or a sequence of
 // mappings, adding only keys that an earlier merge source has not supplied.
-func mergeYAMLMapping(merged map[string]any, source *yaml.Node) error {
+func mergeYAMLMapping(merged map[string]any, source *yaml.Node, scalarNumbers map[*yaml.Node]json.Number) error {
 	source = resolveYAMLAlias(source)
 
 	sources := []*yaml.Node{source}
@@ -158,7 +162,7 @@ func mergeYAMLMapping(merged map[string]any, source *yaml.Node) error {
 	}
 
 	for _, item := range sources {
-		value, err := yamlNodeJSONValue(item)
+		value, err := yamlNodeJSONValue(item, scalarNumbers)
 		if err != nil {
 			return err
 		}
