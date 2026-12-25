@@ -42,6 +42,9 @@ type ToolSetBindingListing struct {
 type ListToolSetBindingsExecutor interface {
 	FetchPage(context.Context) pagination.PageResult[ToolSetBindingListing]
 	Enumerate(context.Context, pagination.EnumerateCallback[ToolSetBindingListing]) error
+	// OverrideLimit sets the page size for this continuation request without
+	// overwriting the original limit saved in the token.
+	OverrideLimit(int32)
 }
 
 // ListToolSetBindingsBuilder pages live assignments whose two parents are live.
@@ -100,6 +103,12 @@ type listToolSetBindingsFilters struct {
 func (l *listToolSetBindingsFilters) Limit(limit int32) ListToolSetBindingsBuilder {
 	l.LimitVal = toolListPageSize(limit, MaxToolSetBindingListLimit)
 	return l
+}
+
+func (l *listToolSetBindingsFilters) OverrideLimit(limit int32) {
+	if limit > 0 {
+		l.listPaging.overrideLimit(int32(toolListPageSize(limit, MaxToolSetBindingListLimit)))
+	}
 }
 
 // ResumeAfter continues after position in key order.

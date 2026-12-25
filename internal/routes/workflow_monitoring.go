@@ -179,30 +179,39 @@ func (r *WorkflowMonitoringRoutes) listInstances(gctx *gin.Context) {
 	val := auth.MustGetValidatorFromGinContext(gctx)
 	val.MarkValidated()
 
-	count := 25
+	savedCount := 25
 	afterInstanceID := ""
 	afterExecutionID := ""
 
 	if continueToken := gctx.Query("continue"); continueToken != "" {
 		cursor, err := pagination.ParseCursor[workflowListCursor](ctx, r.cursorEncryptor, continueToken)
 		if err != nil {
-			apgin.WriteError(gctx, nil, httperr.BadRequest("invalid continue token"))
+			apgin.WriteError(gctx, nil, continueTokenError(err))
 			return
 		}
-		count = cursor.Count
+		savedCount = cursor.Count
 		afterInstanceID = cursor.AfterInstanceID
 		afterExecutionID = cursor.AfterExecutionID
-	} else if countStr := gctx.Query("limit"); countStr != "" {
+	}
+
+	count := savedCount
+	if countStr := gctx.Query("limit"); countStr != "" {
 		parsed, err := strconv.Atoi(countStr)
 		if err != nil || parsed < 1 {
 			apgin.WriteError(gctx, nil, httperr.BadRequest("invalid limit parameter"))
 			return
 		}
 		count = parsed
+		if afterInstanceID == "" && afterExecutionID == "" {
+			savedCount = count
+		}
 	}
 
 	if count > 100 {
 		count = 100
+	}
+	if savedCount > 100 {
+		savedCount = 100
 	}
 
 	items, err := r.backend.GetWorkflowInstances(ctx, afterInstanceID, afterExecutionID, count+1)
@@ -219,7 +228,7 @@ func (r *WorkflowMonitoringRoutes) listInstances(gctx *gin.Context) {
 			cursor, err = pagination.MakeCursor(ctx, r.cursorEncryptor, &workflowListCursor{
 				AfterInstanceID:  last.Instance.InstanceID,
 				AfterExecutionID: last.Instance.ExecutionID,
-				Count:            count,
+				Count:            savedCount,
 			})
 			if err != nil {
 				apgin.WriteError(gctx, nil, httperr.InternalServerError(httperr.WithInternalErr(err)))

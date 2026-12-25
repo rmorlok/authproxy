@@ -85,6 +85,12 @@
                             "$ref": "#/definitions/routes.ErrorResponse"
                         }
                     },
+                    "410": {
+                        "description": "Gone",
+                        "schema": {
+                            "$ref": "#/definitions/routes.ErrorResponse"
+                        }
+                    },
                     "500": {
                         "description": "Internal Server Error",
                         "schema": {
@@ -574,7 +580,7 @@
         },
         "/agent/connections": {
             "get": {
-                "description": "Return minimal connection identities visible through permitted Tools or raw proxy grants, ordered by ID. canProxy reports effective raw proxy permission. Repeat the limit with the opaque continuation to obtain the next page.",
+                "description": "Return minimal connection identities visible through permitted Tools or raw proxy grants, ordered by ID. canProxy reports effective raw proxy permission. Pass the opaque continuation token to obtain the next page; limit may be overridden per request or omitted to reuse the original limit.",
                 "produces": [
                     "application/json"
                 ],
@@ -624,6 +630,12 @@
                             "$ref": "#/definitions/routes.ErrorResponse"
                         }
                     },
+                    "410": {
+                        "description": "Gone",
+                        "schema": {
+                            "$ref": "#/definitions/routes.ErrorResponse"
+                        }
+                    },
                     "500": {
                         "description": "Internal Server Error",
                         "schema": {
@@ -640,7 +652,7 @@
         },
         "/agent/tools": {
             "get": {
-                "description": "List or search permitted Tool usage descriptors. Only ready Tools are included by default. Repeat the search options with the opaque continuation to obtain the next page.",
+                "description": "List or search permitted Tool usage descriptors. Only ready Tools are included by default. Repeat the search options with the opaque continuation to obtain the next page; limit may be overridden per request or omitted to reuse the original limit.",
                 "produces": [
                     "application/json"
                 ],
@@ -729,6 +741,12 @@
                     },
                     "403": {
                         "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/routes.ErrorResponse"
+                        }
+                    },
+                    "410": {
+                        "description": "Gone",
                         "schema": {
                             "$ref": "#/definitions/routes.ErrorResponse"
                         }
@@ -901,6 +919,12 @@
                     },
                     "401": {
                         "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/routes.ErrorResponse"
+                        }
+                    },
+                    "410": {
+                        "description": "Gone",
                         "schema": {
                             "$ref": "#/definitions/routes.ErrorResponse"
                         }
@@ -3224,6 +3248,12 @@
                             "$ref": "#/definitions/routes.ErrorResponse"
                         }
                     },
+                    "410": {
+                        "description": "Gone",
+                        "schema": {
+                            "$ref": "#/definitions/routes.ErrorResponse"
+                        }
+                    },
                     "500": {
                         "description": "Internal Server Error",
                         "schema": {
@@ -3310,6 +3340,12 @@
                     },
                     "401": {
                         "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/routes.ErrorResponse"
+                        }
+                    },
+                    "410": {
+                        "description": "Gone",
                         "schema": {
                             "$ref": "#/definitions/routes.ErrorResponse"
                         }
@@ -3783,6 +3819,12 @@
                             "$ref": "#/definitions/routes.ErrorResponse"
                         }
                     },
+                    "410": {
+                        "description": "Gone",
+                        "schema": {
+                            "$ref": "#/definitions/routes.ErrorResponse"
+                        }
+                    },
                     "500": {
                         "description": "Internal Server Error",
                         "schema": {
@@ -4186,6 +4228,12 @@
                     },
                     "401": {
                         "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/routes.ErrorResponse"
+                        }
+                    },
+                    "410": {
+                        "description": "Gone",
                         "schema": {
                             "$ref": "#/definitions/routes.ErrorResponse"
                         }
@@ -4683,6 +4731,12 @@
                             "$ref": "#/definitions/routes.ErrorResponse"
                         }
                     },
+                    "410": {
+                        "description": "Gone",
+                        "schema": {
+                            "$ref": "#/definitions/routes.ErrorResponse"
+                        }
+                    },
                     "500": {
                         "description": "Internal Server Error",
                         "schema": {
@@ -4873,6 +4927,12 @@
                     },
                     "401": {
                         "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/routes.ErrorResponse"
+                        }
+                    },
+                    "410": {
+                        "description": "Gone",
                         "schema": {
                             "$ref": "#/definitions/routes.ErrorResponse"
                         }
@@ -5367,6 +5427,12 @@
                     },
                     "401": {
                         "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/routes.ErrorResponse"
+                        }
+                    },
+                    "410": {
+                        "description": "Gone",
                         "schema": {
                             "$ref": "#/definitions/routes.ErrorResponse"
                         }
@@ -6137,6 +6203,12 @@
                             "$ref": "#/definitions/routes.ErrorResponse"
                         }
                     },
+                    "410": {
+                        "description": "Gone",
+                        "schema": {
+                            "$ref": "#/definitions/routes.ErrorResponse"
+                        }
+                    },
                     "500": {
                         "description": "Internal Server Error",
                         "schema": {
@@ -6585,6 +6657,12 @@
                             "$ref": "#/definitions/routes.ErrorResponse"
                         }
                     },
+                    "410": {
+                        "description": "Gone",
+                        "schema": {
+                            "$ref": "#/definitions/routes.ErrorResponse"
+                        }
+                    },
                     "500": {
                         "description": "Internal Server Error",
                         "schema": {
@@ -6936,6 +7014,12 @@
                     },
                     "404": {
                         "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/routes.ErrorResponse"
+                        }
+                    },
+                    "410": {
+                        "description": "Gone",
                         "schema": {
                             "$ref": "#/definitions/routes.ErrorResponse"
                         }

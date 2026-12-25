@@ -771,6 +771,9 @@ func IsValidConnectionOrderByField[T string | ConnectionOrderByField](field T) b
 type ListConnectionsExecutor interface {
 	FetchPage(context.Context) pagination.PageResult[Connection]
 	Enumerate(context.Context, pagination.EnumerateCallback[Connection]) error
+	// OverrideLimit sets the page size for this continuation request without
+	// overwriting the original limit saved in the token.
+	OverrideLimit(int32)
 }
 
 type ListConnectionsBuilder interface {
@@ -818,6 +821,10 @@ func (l *listConnectionsFilters) addError(e error) ListConnectionsBuilder {
 func (l *listConnectionsFilters) Limit(limit int32) ListConnectionsBuilder {
 	l.listPaging.setLimit(limit)
 	return l
+}
+
+func (l *listConnectionsFilters) OverrideLimit(limit int32) {
+	l.listPaging.overrideLimit(limit)
 }
 
 // ResumeAfter selects key order, continuing after position.

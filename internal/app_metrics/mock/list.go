@@ -144,6 +144,10 @@ func (l *MockListRequestBuilderExecutor) Limit(limit int32) app_metrics.ListRequ
 	return l
 }
 
+func (l *MockListRequestBuilderExecutor) OverrideLimit(limit int32) {
+	l.LimitVal = limit
+}
+
 func (l *MockListRequestBuilderExecutor) OrderBy(field app_metrics.RequestOrderByField, by pagination.OrderBy) app_metrics.ListRequestBuilder {
 	l.OrderByFieldVal = &field
 	l.OrderByVal = &by

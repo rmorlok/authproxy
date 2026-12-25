@@ -267,6 +267,7 @@ func (r *KeysRoutes) create(gctx *gin.Context) {
 // @Success		200				{object}	schemaapiopenapi.ListKeysResponseJson
 // @Failure		400				{object}	ErrorResponse
 // @Failure		401				{object}	ErrorResponse
+// @Failure		410				{object}	ErrorResponse
 // @Failure		500				{object}	ErrorResponse
 // @Security		BearerAuth
 // @Router			/keys [get]
@@ -291,9 +292,17 @@ func (r *KeysRoutes) list(gctx *gin.Context) {
 	if req.Continue != nil {
 		ex, err = r.core.ListKeysFromCursor(ctx, *req.Continue)
 		if err != nil {
-			apgin.WriteError(gctx, nil, httperr.RequestValidationErr(err, httperr.WithResponseMsg("invalid continue token")))
+			apgin.WriteError(gctx, nil, continueTokenError(err))
 			val.MarkErrorReturn()
 			return
+		}
+		if req.LimitVal != nil {
+			if *req.LimitVal < 1 {
+				apgin.WriteError(gctx, nil, httperr.BadRequest("limit must be positive"))
+				val.MarkErrorReturn()
+				return
+			}
+			ex.OverrideLimit(*req.LimitVal)
 		}
 	} else {
 		b := r.core.ListKeysBuilder()

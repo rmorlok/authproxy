@@ -21,7 +21,7 @@ var _ = schemaapiopenapi.ListAgentConnectionsResponseJson{}
 // at least one permitted current Tool or an independent proxy grant.
 //
 // @Summary     List permitted agent connections
-// @Description Return minimal connection identities visible through permitted Tools or raw proxy grants, ordered by ID. canProxy reports effective raw proxy permission. Repeat the limit with the opaque continuation to obtain the next page.
+// @Description Return minimal connection identities visible through permitted Tools or raw proxy grants, ordered by ID. canProxy reports effective raw proxy permission. Pass the opaque continuation token to obtain the next page; limit may be overridden per request or omitted to reuse the original limit.
 // @Tags        agent
 // @Produce     json
 // @Param       limit    query int    false "Page size" minimum(1) maximum(100) default(5)
@@ -30,6 +30,7 @@ var _ = schemaapiopenapi.ListAgentConnectionsResponseJson{}
 // @Failure     400 {object} ErrorResponse
 // @Failure     401 {object} ErrorResponse
 // @Failure     403 {object} ErrorResponse
+// @Failure     410 {object} ErrorResponse
 // @Failure     500 {object} ErrorResponse
 // @Security    BearerAuth
 // @Router      /agent/connections [get]
@@ -47,9 +48,12 @@ func (r *AgentToolsRoutes) listConnections(gctx *gin.Context) {
 		query,
 	)
 	if err != nil {
-		if errors.Is(err, coreiface.ErrInvalidArgument) {
+		switch {
+		case errors.Is(err, coreiface.ErrStaleContinuation):
+			apgin.WriteError(gctx, nil, httperr.Gone("continue token is stale; restart the list", httperr.WithInternalErr(err)))
+		case errors.Is(err, coreiface.ErrInvalidArgument):
 			apgin.WriteError(gctx, nil, httperr.BadRequestErr(err, httperr.WithPublicErr(err)))
-		} else {
+		default:
 			apgin.WriteError(gctx, nil, httperr.InternalServerError(httperr.WithInternalErr(err)))
 		}
 		return

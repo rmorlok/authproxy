@@ -197,6 +197,7 @@ func (r *NamespacesRoutes) create(gctx *gin.Context) {
 // @Success		200				{object}	schemaapiopenapi.ListNamespacesResponseJson
 // @Failure		400				{object}	ErrorResponse
 // @Failure		401				{object}	ErrorResponse
+// @Failure		410				{object}	ErrorResponse
 // @Failure		500				{object}	ErrorResponse
 // @Security		BearerAuth
 // @Router			/namespaces [get]
@@ -217,9 +218,17 @@ func (r *NamespacesRoutes) list(gctx *gin.Context) {
 	if req.Continue != nil {
 		ex, err = r.core.ListNamespacesFromCursor(ctx, *req.Continue)
 		if err != nil {
-			apgin.WriteError(gctx, nil, httperr.RequestValidationErr(err, httperr.WithResponseMsg("invalid continue token")))
+			apgin.WriteError(gctx, nil, continueTokenError(err))
 			val.MarkErrorReturn()
 			return
+		}
+		if req.LimitVal != nil {
+			if *req.LimitVal < 1 {
+				apgin.WriteError(gctx, nil, httperr.BadRequest("limit must be positive"))
+				val.MarkErrorReturn()
+				return
+			}
+			ex.OverrideLimit(*req.LimitVal)
 		}
 	} else {
 		b := r.core.ListNamespacesBuilder()

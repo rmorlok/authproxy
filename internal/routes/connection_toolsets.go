@@ -37,6 +37,7 @@ type ListConnectionToolSetBindingsQueryParams struct {
 // @Failure		401		{object}	ErrorResponse
 // @Failure		403		{object}	ErrorResponse
 // @Failure		404		{object}	ErrorResponse
+// @Failure		410		{object}	ErrorResponse
 // @Failure		500		{object}	ErrorResponse
 // @Security		BearerAuth
 // @Router			/connections/{id}/toolsets [get]
@@ -90,8 +91,15 @@ func (r *ConnectionsRoutes) listToolSetBindings(gctx *gin.Context) {
 	if req.Continue != nil {
 		ex, err = r.core.ListConnectionToolSetBindingsFromCursor(ctx, *req.Continue)
 		if err != nil {
-			writeError(httperr.BadRequest("invalid continue token", httperr.WithInternalErr(err)))
+			writeError(continueTokenError(err))
 			return
+		}
+		if req.LimitVal != nil {
+			if *req.LimitVal < 1 {
+				writeError(httperr.BadRequest("limit must be positive"))
+				return
+			}
+			ex.OverrideLimit(*req.LimitVal)
 		}
 	} else {
 		b := r.core.

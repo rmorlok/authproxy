@@ -360,6 +360,10 @@ func (l *listRateLimitsWrapper) Limit(lim int32) iface.ListRateLimitsBuilder {
 	return &listRateLimitsWrapper{l: l.l.Limit(lim), s: l.s}
 }
 
+func (l *listRateLimitsWrapper) OverrideLimit(lim int32) {
+	l.executor().OverrideLimit(lim)
+}
+
 func (l *listRateLimitsWrapper) ForNamespaceMatcher(matcher string) iface.ListRateLimitsBuilder {
 	return &listRateLimitsWrapper{l: l.l.ForNamespaceMatcher(matcher), s: l.s}
 }

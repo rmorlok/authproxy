@@ -53,6 +53,9 @@ func IsValidOrderByField(field RequestOrderByField) bool {
 type ListRequestExecutor interface {
 	FetchPage(ctx context.Context) pagination.PageResult[*LogRecord]
 	Enumerate(ctx context.Context, callback pagination.EnumerateCallback[*LogRecord]) error
+	// OverrideLimit sets the page size for this continuation request without
+	// overwriting the original limit saved in the token.
+	OverrideLimit(int32)
 }
 
 type ListRequestBuilder interface {
@@ -89,6 +92,7 @@ type ListRequestBuilder interface {
 // This struct is provider-agnostic and is embedded by provider-specific list builders.
 type ListFilters struct {
 	LimitVal        int32                `json:"limit"`
+	limitOverride   int32                `json:"-"`
 	Offset          int32                `json:"offset"`
 	OrderByFieldVal *RequestOrderByField `json:"orderByField"`
 	OrderByVal      *pagination.OrderBy  `json:"orderBy"`
@@ -128,6 +132,26 @@ func (l *ListFilters) AddError(e error) {
 
 func (l *ListFilters) SetLimit(limit int32) {
 	l.LimitVal = limit
+}
+
+// OverrideLimit overrides the page size for this request without modifying the
+// saved LimitVal encoded in subsequent continuation tokens.
+func (l *ListFilters) OverrideLimit(limit int32) {
+	if limit > 0 {
+		l.limitOverride = limit
+	}
+}
+
+// EffectiveLimit returns the active page size, falling back to LimitVal and
+// finally 100 when unset.
+func (l *ListFilters) EffectiveLimit() int32 {
+	if l.limitOverride > 0 {
+		return l.limitOverride
+	}
+	if l.LimitVal > 0 {
+		return l.LimitVal
+	}
+	return 100
 }
 
 func (l *ListFilters) SetOrderBy(field RequestOrderByField, by pagination.OrderBy) {

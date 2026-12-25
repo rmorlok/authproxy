@@ -30,6 +30,7 @@ type Namespace interface {
 type ListNamespacesExecutor interface {
 	FetchPage(context.Context) pagination.PageResult[Namespace]
 	Enumerate(context.Context, pagination.EnumerateCallback[Namespace]) error
+	OverrideLimit(int32)
 }
 
 type ListNamespacesBuilder interface {

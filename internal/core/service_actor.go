@@ -309,6 +309,10 @@ func (l *listActorWrapper) Limit(limit int32) iface.ListActorsBuilder {
 	return &listActorWrapper{l: l.l.Limit(limit), s: l.s}
 }
 
+func (l *listActorWrapper) OverrideLimit(limit int32) {
+	l.executor().OverrideLimit(limit)
+}
+
 func (l *listActorWrapper) OrderBy(
 	field database.ActorOrderByField,
 	order pagination.OrderBy,

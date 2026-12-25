@@ -26,6 +26,7 @@ type Key interface {
 type ListKeysExecutor interface {
 	FetchPage(context.Context) pagination.PageResult[Key]
 	Enumerate(context.Context, pagination.EnumerateCallback[Key]) error
+	OverrideLimit(int32)
 }
 
 type ListKeysBuilder interface {

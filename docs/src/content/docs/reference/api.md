@@ -159,15 +159,19 @@ query parameter on the same collection path:
 GET /api/v1/connections?continue=<url-encoded-token>
 ```
 
-The continuation token carries the original filters and order. The server
-ignores new filters and `orderBy` values sent with `continue`. IDs are random,
-so request `orderBy=created_at` on the first page when you need creation order.
+The continuation token carries the original filters, order, and page size. The
+server ignores new filters and `orderBy` values sent with `continue`. You can
+pass `limit` with `continue` to override the page size for that request; when
+omitted on a subsequent page, the page size defaults back to the original
+`limit`. IDs are random, so request `orderBy=created_at` on the first page when
+you need creation order.
 
 You can refresh the JWT between pages if it identifies the same actor and
 keeps the same permissions. Changes to the actor's grants, namespace, labels,
 annotations, external ID, or JWT restrictions invalidate the token. If you
-still have list access, a stale token returns `400 Bad Request`. Restart
-the list with your original filters.
+still have list access, a stale token returns `410 Gone` so callers can
+distinguish "restart the list" from malformed or mismatched `400 Bad Request`
+tokens. Restart the list with your original filters.
 
 The [resource event stream](#resource-events) is not a paginated collection. It
 also uses `continue`, but its tokens stay valid when permissions change.
@@ -390,10 +394,12 @@ send raw proxy requests through the connection.
 
 Results are unique by connection ID and ordered by ID ascending. Set `limit`
 between 1 and 100 to control page size (default 5). If `metadata.continue`
-is present, repeat the limit and provide the URL-encoded token in `continue`.
-Changes to caller permissions or the visible catalog require restarting the
-list. Requests without matching grants return an empty `items` array.
-Responses use `Cache-Control: private, no-store`.
+is present, pass the URL-encoded token in `continue`; you can optionally pass
+`limit` to override the page size for that request, or omit it to default back
+to the original limit. Changes to caller permissions or the visible catalog
+return `410 Gone` and require restarting the list. Requests without matching
+grants return an empty `items` array. Responses use
+`Cache-Control: private, no-store`.
 
 ## Agent Tool discovery
 
@@ -417,9 +423,11 @@ with no matching grants returns an empty `items` array. Responses use
 
 For example, `GET /api/v1/agent/tools?query=calendar&limit=5` lists up to five
 permitted calendar Tools. When `metadata.continue` is present, repeat the same
-search options with the URL-encoded token to get the next page. A changed
-authorization scope, query, or matching catalog invalidates the token and
-returns `400 Bad Request`. Restart the search to obtain a fresh page.
+search options with the URL-encoded token to get the next page; `limit` may be
+overridden for that request or omitted to default back to the original limit. A
+changed authorization scope or matching catalog returns `410 Gone`, while
+malformed or query-mismatched tokens return `400 Bad Request`. Restart the
+search to obtain a fresh page.
 
 `GET /api/v1/agent/tools?orderBy=created_at%20desc` lists the most recently
 created permitted Tools first. An explicit ID or timestamp order defaults to

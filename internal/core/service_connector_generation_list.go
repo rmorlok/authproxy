@@ -59,6 +59,10 @@ func (l *listConnectorGenerationWrapper) Limit(lim int32) iface.ListConnectorGen
 	}
 }
 
+func (l *listConnectorGenerationWrapper) OverrideLimit(lim int32) {
+	l.executor().OverrideLimit(lim)
+}
+
 func (l *listConnectorGenerationWrapper) ForId(id apid.ID) iface.ListConnectorGenerationsBuilder {
 	return &listConnectorGenerationWrapper{
 		l: l.l.ForId(id),
