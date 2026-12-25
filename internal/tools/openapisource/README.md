@@ -106,6 +106,11 @@ such as `properties`, `items`, and `$defs`. Examples, defaults, and extensions
 remain data. Supply a limit on the number of schema locations and the bytes
 of pointer, identifier, and anchor text used to index them.
 
+When selecting a schema below a resource that declares `$id`, include the
+declaring schema as a root. For a standalone bundled schema, use the document
+URI with an empty pointer. A nested selection with an unindexed enclosing
+`$id` fails with `ErrUnindexedSchemaScope`.
+
 For example, an entry document retrieved from
 `https://api.example.com/spec/api.yaml` has this component.
 

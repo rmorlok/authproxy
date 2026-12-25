@@ -130,6 +130,80 @@ func TestSchemaReferenceResolverCapturedSchemaRoots(t *testing.T) {
 	}
 }
 
+// TestSchemaReferenceResolverRequiresEnclosingScope exercises a bundled
+// schema selected by a pointer beneath a resource with a different $id.
+func TestSchemaReferenceResolverRequiresEnclosingScope(t *testing.T) {
+	const rootPointer = "/components/schemas/Input"
+	const nestedPointer = "/$defs/A"
+	const retrievalURI = "https://a.example/c.json"
+	const canonicalURI = "https://canon.example/s/c.json?token=private"
+	const retrievalSibling = "https://a.example/other.json"
+	const canonicalSibling = "https://canon.example/s/other.json"
+	documents, err := NewReferenceResolver(t.Context(), &Normalized{
+		Version:     "3.1.0",
+		DocumentURI: "https://a.example/openapi.json",
+		Document:    common.RawJSON(`{"openapi":"3.1.0","components":{"schemas":{"Input":{"$ref":"c.json#/$defs/A"}}}}`),
+		References: map[string]common.RawJSON{
+			retrievalURI:     common.RawJSON(`{"$id":"` + canonicalURI + `","$defs":{"A":{"$ref":"other.json"}}}`),
+			retrievalSibling: common.RawJSON(`false`),
+			canonicalSibling: common.RawJSON(`true`),
+		},
+	}, testReferenceLimits())
+	require.NoError(t, err)
+	from := SchemaLocation{JSONPointer: rootPointer}
+	nested := SchemaLocation{DocumentURI: retrievalURI, JSONPointer: nestedPointer}
+	roots := []SchemaLocation{from, nested, {DocumentURI: retrievalSibling}, {DocumentURI: canonicalSibling}}
+	limits := SchemaReferenceLimits{MaxSchemas: 16, MaxIndexBytes: 8192}
+
+	// Both siblings are captured, so using the retrieval base would silently
+	// yield the wrong schema. Reject indexing until the enclosing root is known.
+	schemas, err := documents.IndexSchemas(t.Context(), roots, limits)
+	require.ErrorIs(t, err, ErrUnindexedSchemaScope)
+	require.NotContains(t, err.Error(), "private")
+	require.Nil(t, schemas)
+
+	// Selecting the declaring resource indexes the child under both addresses.
+	schemas, err = documents.IndexSchemas(t.Context(), append(roots, SchemaLocation{DocumentURI: retrievalURI}), limits)
+	require.NoError(t, err)
+	for _, address := range []string{"c.json#" + nestedPointer, canonicalURI + "#" + nestedPointer} {
+		target, err := schemas.Resolve(t.Context(), from, address)
+		require.NoError(t, err)
+		require.Equal(t, &ReferenceTarget{
+			DocumentURI: retrievalURI,
+			BaseURI:     canonicalURI,
+			JSONPointer: nestedPointer,
+			Value:       common.RawJSON(`{"$ref":"other.json"}`),
+		}, target)
+	}
+
+	// The canonical base selects the schema beside the declaring resource's $id.
+	target, err := schemas.Resolve(t.Context(), nested, "other.json")
+	require.NoError(t, err)
+	require.Equal(t, canonicalSibling, target.DocumentURI)
+	require.Equal(t, common.RawJSON(`true`), target.Value)
+}
+
+// TestSchemaReferenceResolverScopeIgnoresPropertyName allows a properties
+// map to contain a field named $id without declaring a resource identifier.
+func TestSchemaReferenceResolverScopeIgnoresPropertyName(t *testing.T) {
+	const pointer = "/components/schemas/Input/properties/items"
+	documents, err := NewReferenceResolver(t.Context(), &Normalized{
+		Version:  "3.1.0",
+		Document: common.RawJSON(`{"openapi":"3.1.0","components":{"schemas":{"Input":{"properties":{"$id":true,"items":false}}}}}`),
+	}, testReferenceLimits())
+	require.NoError(t, err)
+	from := SchemaLocation{JSONPointer: pointer}
+
+	// A schema-valued property named $id cannot change a sibling's base.
+	schemas, err := documents.IndexSchemas(t.Context(), []SchemaLocation{from}, SchemaReferenceLimits{
+		MaxSchemas: 1, MaxIndexBytes: 4096,
+	})
+	require.NoError(t, err)
+	target, err := schemas.Resolve(t.Context(), from, "#"+pointer)
+	require.NoError(t, err)
+	require.Equal(t, common.RawJSON(`false`), target.Value)
+}
+
 // TestSchemaReferenceResolverIgnoresInstanceData distinguishes schema
 // keywords from objects merely stored in provider metadata and annotations.
 func TestSchemaReferenceResolverIgnoresInstanceData(t *testing.T) {

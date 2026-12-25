@@ -9,11 +9,17 @@ import (
 	"strings"
 )
 
+// ErrUnindexedSchemaScope indicates that a selected schema is beneath an $id
+// without an indexed enclosing scope. Select the declaring resource as a root
+// so its identifier and descendants are indexed together.
+var ErrUnindexedSchemaScope = errors.New("select the enclosing OpenAPI schema resource that declares $id")
+
 // IndexSchemas walks only the 2020-12-compatible schemas identified by roots
 // and their schema-valued keywords. The caller selects Schema Object positions
 // and converts other dialects as needed. A declared OpenAPI default or explicit
 // $schema must be compatible. The index never follows references during this
 // walk, so recursive links require no extra work and examples remain opaque.
+// Include the containing schema root when selecting a descendant of an $id.
 func (r *ReferenceResolver) IndexSchemas(ctx context.Context, roots []SchemaLocation, limits SchemaReferenceLimits) (*SchemaReferenceResolver, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -72,9 +78,22 @@ func (b *schemaIndexer) addRoot(ctx context.Context, root SchemaLocation) error 
 	if len(root.JSONPointer) > b.remaining.MaxIndexBytes {
 		return ErrReferenceResolutionLimit
 	}
-	value, err := referencePointer(ctx, document.value, root.JSONPointer)
+	var hasEnclosingID bool
+	value, err := walkReferencePointer(ctx, document.value, root.JSONPointer, func(ancestor any) {
+		object, _ := ancestor.(map[string]any)
+		// Property maps can also contain a key named $id. A schema-valued
+		// entry is not a resource identifier and cannot change the base.
+		if _, declared := object["$id"].(string); declared {
+			hasEnclosingID = true
+		}
+	})
 	if err != nil {
 		return err
+	}
+	if hasEnclosingID {
+		// Without a recognized schema path from the declaring resource, the
+		// document's retrieval base could resolve links to the wrong target.
+		return ErrUnindexedSchemaScope
 	}
 	if err := checkOpenAPISchemaDefault(location, value); err != nil {
 		return err
