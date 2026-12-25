@@ -236,6 +236,7 @@ func (r *ToolSetsRoutes) create(gctx *gin.Context) {
 // @Success		200				{object}	schemaapiopenapi.ListToolSetsResponseJson
 // @Failure		400				{object}	ErrorResponse
 // @Failure		401				{object}	ErrorResponse
+// @Failure		410				{object}	ErrorResponse
 // @Failure		500				{object}	ErrorResponse
 // @Security		BearerAuth
 // @Router			/toolsets [get]
@@ -255,9 +256,17 @@ func (r *ToolSetsRoutes) list(gctx *gin.Context) {
 		var err error
 		ex, err = r.core.ListToolSetsFromCursor(ctx, *req.Continue)
 		if err != nil {
-			apgin.WriteError(gctx, nil, httperr.BadRequest("invalid continue token", httperr.WithInternalErr(err)))
+			apgin.WriteError(gctx, nil, continueTokenError(err))
 			val.MarkErrorReturn()
 			return
+		}
+		if req.LimitVal != nil {
+			if *req.LimitVal < 1 {
+				apgin.WriteError(gctx, nil, httperr.BadRequest("limit must be positive"))
+				val.MarkErrorReturn()
+				return
+			}
+			ex.OverrideLimit(*req.LimitVal)
 		}
 	} else {
 		b := r.core.
@@ -416,6 +425,7 @@ func (r *ToolSetsRoutes) delete(gctx *gin.Context) {
 // @Failure		401		{object}	ErrorResponse
 // @Failure		403		{object}	ErrorResponse
 // @Failure		404		{object}	ErrorResponse
+// @Failure		410		{object}	ErrorResponse
 // @Failure		500		{object}	ErrorResponse
 // @Security		BearerAuth
 // @Router			/toolsets/{id}/generations [get]
@@ -445,9 +455,12 @@ func (r *ToolSetsRoutes) listGenerations(gctx *gin.Context) {
 		var err error
 		ex, err = r.core.ListToolSetGenerationsFromCursor(ctx, *req.Continue)
 		if err != nil {
-			apgin.WriteError(gctx, nil, httperr.BadRequest("invalid continue token", httperr.WithInternalErr(err)))
+			apgin.WriteError(gctx, nil, continueTokenError(err))
 			val.MarkErrorReturn()
 			return
+		}
+		if req.LimitVal != nil {
+			ex.OverrideLimit(*req.LimitVal)
 		}
 	} else {
 		b := r.core.ListToolSetGenerationsBuilder().ForToolSetId(toolSet.GetId())

@@ -130,22 +130,41 @@ func TestWorkflowMonitoringRoutes(t *testing.T) {
 			require.Contains(t, w.Body.String(), "invalid continue token")
 			require.Zero(t, tu.Backend.listCount)
 
-			// Even a new JWT that retains list access cannot resume a broader query.
+			// Even a new JWT that retains list access gets 410 Gone on a stale token.
 			next := path + "?continue=" + url.QueryEscape(resp.Metadata.Continue)
 			narrow := aschema.PermissionsSingle("root.**", "workflow_monitoring", "list")
 			tu.Backend.listCount = 0
 			w = getListWithScope(t, tu.Gin, tu.Auth, next, narrow)
-			require.Equal(t, http.StatusBadRequest, w.Code, w.Body.String())
+			require.Equal(t, http.StatusGone, w.Code, w.Body.String())
 			require.Zero(t, tu.Backend.listCount)
 
-			// Reissuing the original grant still permits continuation.
-			tu.Backend.instances = tu.Backend.instances[1:]
-			w = getListWithScope(t, tu.Gin, tu.Auth, next, all)
+			// Overriding limit=2 on continuation passes count+1=3 to the backend,
+			// while preserving original count=1 in the next token so omitting
+			// limit on page 3 passes count+1=2.
+			tu.Backend.instances = []*diag.WorkflowInstanceRef{
+				{Instance: wfcore.NewWorkflowInstance("wf-b", "exec-b"), CreatedAt: createdAt.Add(-time.Minute), State: wfcore.WorkflowInstanceStateFinished, Queue: "default"},
+				{Instance: wfcore.NewWorkflowInstance("wf-c", "exec-c"), CreatedAt: createdAt.Add(-2 * time.Minute), State: wfcore.WorkflowInstanceStateFinished, Queue: "default"},
+				{Instance: wfcore.NewWorkflowInstance("wf-d", "exec-d"), CreatedAt: createdAt.Add(-3 * time.Minute), State: wfcore.WorkflowInstanceStateFinished, Queue: "default"},
+			}
+			w = getListWithScope(t, tu.Gin, tu.Auth, next+"&limit=2", all)
 			require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+			require.Equal(t, 3, tu.Backend.listCount)
+			var page2 schemaapi.ListWorkflowInstancesResponseJson
+			require.NoError(t, json.Unmarshal(w.Body.Bytes(), &page2))
+			require.Len(t, page2.Items, 2)
+			require.Equal(t, "exec-b", page2.Items[0].Metadata.ID)
+			require.Equal(t, "exec-c", page2.Items[1].Metadata.ID)
+			require.NotEmpty(t, page2.Metadata.Continue)
+
+			// Page 3 omits limit and defaults back to original limit=1 (listCount=2).
+			tu.Backend.instances = tu.Backend.instances[2:]
+			w = getListWithScope(t, tu.Gin, tu.Auth, path+"?continue="+url.QueryEscape(page2.Metadata.Continue), all)
+			require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+			require.Equal(t, 2, tu.Backend.listCount)
 			var last schemaapi.ListWorkflowInstancesResponseJson
 			require.NoError(t, json.Unmarshal(w.Body.Bytes(), &last))
 			require.Len(t, last.Items, 1)
-			require.Equal(t, "exec-b", last.Items[0].Metadata.ID)
+			require.Equal(t, "exec-d", last.Items[0].Metadata.ID)
 			require.Empty(t, last.Metadata.Continue)
 		})
 	})

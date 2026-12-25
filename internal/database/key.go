@@ -913,6 +913,9 @@ func (s *service) DeleteKeyAnnotations(
 type ListKeysExecutor interface {
 	FetchPage(context.Context) pagination.PageResult[Key]
 	Enumerate(context.Context, pagination.EnumerateCallback[Key]) error
+	// OverrideLimit sets the page size for this continuation request without
+	// overwriting the original limit saved in the token.
+	OverrideLimit(int32)
 }
 
 type ListKeysBuilder interface {
@@ -952,6 +955,10 @@ func (l *listKeysFilters) addError(e error) ListKeysBuilder {
 func (l *listKeysFilters) Limit(limit int32) ListKeysBuilder {
 	l.listPaging.setLimit(limit)
 	return l
+}
+
+func (l *listKeysFilters) OverrideLimit(limit int32) {
+	l.listPaging.overrideLimit(limit)
 }
 
 // ResumeAfter selects key order, continuing after position.

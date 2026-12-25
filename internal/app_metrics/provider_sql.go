@@ -487,10 +487,7 @@ func (l *sqlListRequestsBuilder) buildQuery() sq.SelectBuilder {
 
 	builder = builder.OrderBy(orderColumn + " " + orderDir)
 
-	limit := l.LimitVal
-	if limit <= 0 {
-		limit = 100
-	}
+	limit := l.EffectiveLimit()
 	builder = builder.Limit(uint64(limit + 1))
 	builder = builder.Offset(uint64(l.Offset))
 
@@ -627,10 +624,7 @@ func (l *sqlListRequestsBuilder) FetchPage(ctx context.Context) pagination.PageR
 		entries = append(entries, er)
 	}
 
-	limit := l.LimitVal
-	if limit <= 0 {
-		limit = 100
-	}
+	limit := l.EffectiveLimit()
 
 	l.Offset = l.Offset + int32(len(entries)) - 1
 

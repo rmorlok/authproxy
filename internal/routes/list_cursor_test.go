@@ -47,18 +47,33 @@ func TestListCursorJWTRestrictions(t *testing.T) {
 	NewKeysRoutes(s.Cfg, s.Auth, s.Core).Register(s.Gin)
 	NewRateLimitsRoutes(s.Cfg, s.Auth, s.Core).Register(s.Gin)
 
-	// The fixture already has three connections in two namespaces. Give each a
-	// real connector definition so both connection and connector pages hydrate.
+	// The fixture already has three connections in two namespaces. Add a fourth
+	// connection, namespace, and actor so every list has at least four rows for
+	// multi-page limit override and default-back testing.
+	require.NoError(t, s.Db.CreateNamespace(t.Context(), &database.Namespace{
+		Path:  "root.extra",
+		State: database.NamespaceStateActive,
+	}))
+	fourthConn := &database.Connection{
+		Id:                  apid.New(apid.PrefixConnection),
+		Namespace:           "root.extra",
+		State:               database.ConnectionStateConfigured,
+		ConnectorId:         apid.New(apid.PrefixConnector),
+		ConnectorGeneration: 1,
+	}
+	require.NoError(t, s.Db.CreateConnection(t.Context(), fourthConn))
+	connections["extra"] = fourthConn
 	for _, connection := range connections {
 		installToolJavascriptConnector(t, s, connection, 1, "", database.ConnectorGenerationStatePrimary)
 	}
 	calendar := connections["calendar"]
-	installToolJavascriptConnector(t, s, calendar, 2, "", database.ConnectorGenerationStateDraft)
+	installToolJavascriptConnector(t, s, calendar, 2, "", database.ConnectorGenerationStatePrimary)
+	installToolJavascriptConnector(t, s, calendar, 3, "", database.ConnectorGenerationStatePrimary)
+	installToolJavascriptConnector(t, s, calendar, 4, "", database.ConnectorGenerationStateDraft)
 
-	// Seed at least two rows per list. The management writes and the reader's
-	// first signed request also create two distinct actors.
+	// Seed at least four rows per list.
 	all := aschema.AllPermissions()
-	for _, name := range []string{"first", "second"} {
+	for _, name := range []string{"first", "second", "third", "fourth"} {
 		key := managedKeyCreateBody(calendar.Namespace, name, map[string]any{"value": "test-key-data-value"}, nil)
 		w := s.do(t, http.MethodPost, "/keys", key, all)
 		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
@@ -72,9 +87,25 @@ func TestListCursorJWTRestrictions(t *testing.T) {
 			},
 		}))
 	}
+	for _, extID := range []string{"extra-actor-1", "extra-actor-2"} {
+		require.NoError(t, s.Db.CreateActor(t.Context(), &database.Actor{
+			Id:         apid.New(apid.PrefixActor),
+			Namespace:  calendar.Namespace,
+			ExternalId: extID,
+		}))
+	}
 	toolSet := bindToolSet(t, s, calendar.Namespace, "calendar-tools", calendar.Id)
 	bindToolSet(t, s, calendar.Namespace, "more-tools", calendar.Id)
+	bindToolSet(t, s, calendar.Namespace, "third-tools", calendar.Id)
+	bindToolSet(t, s, calendar.Namespace, "fourth-tools", calendar.Id)
 	generations := "/toolsets/" + toolSet + "/generations"
+	for range 2 {
+		w := s.do(t, http.MethodPost, generations, toolSetPatchBody(nil, map[string]any{
+			"definition": toolSetDefinition(),
+			"release":    map[string]any{"desiredState": "primary"},
+		}), all)
+		require.Equal(t, http.StatusCreated, w.Code, w.Body.String())
+	}
 	w := s.do(t, http.MethodPost, generations, nil, all)
 	require.Equal(t, http.StatusCreated, w.Code, w.Body.String())
 
@@ -103,18 +134,20 @@ func TestListCursorJWTRestrictions(t *testing.T) {
 		require.NotEmpty(t, page.Metadata.Continue)
 		next := "/keys?continue=" + url.QueryEscape(page.Metadata.Continue)
 		for _, tc := range []struct {
-			actor  string
-			grants []aschema.Permission
+			actor      string
+			grants     []aschema.Permission
+			wantStatus int
 		}{
-			{"other-reader", all},
-			{"list-reader", aschema.PermissionsSingle("root.**", "keys", "list")},
+			// A different actor presenting another caller's token gets 400 Bad Request.
+			{"other-reader", all, http.StatusBadRequest},
+			// The same actor with changed base grants gets 410 Gone (stale token).
+			{"list-reader", aschema.PermissionsSingle("root.**", "keys", "list"), http.StatusGone},
 		} {
-			// Both callers can list keys. Neither owns this continuation.
 			req, err := s.AuthUtil.NewSignedRequestForActorExternalId(http.MethodGet, next, nil, "root", tc.actor, tc.grants)
 			require.NoError(t, err)
 			w := httptest.NewRecorder()
 			s.Gin.ServeHTTP(w, req)
-			require.Equal(t, http.StatusBadRequest, w.Code, w.Body.String())
+			require.Equal(t, tc.wantStatus, w.Code, w.Body.String())
 		}
 	})
 
@@ -146,7 +179,7 @@ func TestListCursorJWTRestrictions(t *testing.T) {
 			// Walk the entire list one item at a time using continue and verify it
 			// matches an unpaginated fetch with no skipped or repeated items.
 			full := list(t, tc.path, all)
-			require.GreaterOrEqual(t, len(full.Items), 2)
+			require.GreaterOrEqual(t, len(full.Items), 4)
 
 			var walked []json.RawMessage
 			first := list(t, tc.path+"?limit=1", all)
@@ -169,6 +202,29 @@ func TestListCursorJWTRestrictions(t *testing.T) {
 			require.Empty(t, page.Metadata.Continue)
 			require.Equal(t, full.Items, walked)
 
+			// Overriding limit on a continuation returns the overridden page size,
+			// and omitting limit on the following page defaults back to the original limit=1.
+			var overriddenWalk []json.RawMessage
+			overriddenWalk = append(overriddenWalk, first.Items...)
+			page2 := list(t, next+"&limit=2", all)
+			require.Len(t, page2.Items, 2)
+			require.NotEmpty(t, page2.Metadata.Continue)
+			overriddenWalk = append(overriddenWalk, page2.Items...)
+
+			page3 := list(t, tc.path+"?continue="+url.QueryEscape(page2.Metadata.Continue), all)
+			require.Len(t, page3.Items, 1)
+			overriddenWalk = append(overriddenWalk, page3.Items...)
+			for page3.Metadata.Continue != "" {
+				page3 = list(t, tc.path+"?continue="+url.QueryEscape(page3.Metadata.Continue), all)
+				require.Len(t, page3.Items, 1)
+				overriddenWalk = append(overriddenWalk, page3.Items...)
+			}
+			require.Equal(t, full.Items, overriddenWalk)
+
+			// Non-positive limit override on continuation returns 400 Bad Request.
+			badLimit := getListWithScope(t, s.Gin, s.AuthUtil, next+"&limit=0", all)
+			require.Equal(t, http.StatusBadRequest, badLimit.Code, badLimit.Body.String())
+
 			// Legacy cursor parameter is not a functioning alias and returns page 1.
 			ignoredCursor := list(t, tc.path+"?limit=1&cursor="+url.QueryEscape(first.Metadata.Continue), all)
 			require.Len(t, ignoredCursor.Items, 1)
@@ -180,11 +236,12 @@ func TestListCursorJWTRestrictions(t *testing.T) {
 			require.Contains(t, invalid.Body.String(), "invalid continue token")
 			require.NotContains(t, strings.ToLower(invalid.Body.String()), "cursor")
 
-			// The narrower JWT may start a fresh list, but must not reuse the
-			// broader query's rows or pagination metadata.
+			// The narrower JWT for the same actor may start a fresh list, but
+			// reusing the broader query's continuation returns 410 Gone without
+			// exposing rows or pagination metadata.
 			list(t, tc.path+"?limit=1", tc.narrow)
 			stale := getListWithScope(t, s.Gin, s.AuthUtil, next, tc.narrow)
-			require.Equal(t, http.StatusBadRequest, stale.Code, stale.Body.String())
+			require.Equal(t, http.StatusGone, stale.Code, stale.Body.String())
 			require.NotContains(t, stale.Body.String(), `"items"`)
 			require.NotContains(t, stale.Body.String(), `"continue"`)
 		})

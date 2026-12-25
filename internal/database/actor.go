@@ -758,6 +758,9 @@ func (s *service) DeleteActor(ctx context.Context, id apid.ID) error {
 type ListActorsExecutor interface {
 	FetchPage(context.Context) pagination.PageResult[*Actor]
 	Enumerate(context.Context, pagination.EnumerateCallback[*Actor]) error
+	// OverrideLimit sets the page size for this continuation request without
+	// overwriting the original limit saved in the token.
+	OverrideLimit(int32)
 }
 
 type ListActorsBuilder interface {
@@ -792,6 +795,10 @@ type listActorsFilters struct {
 func (l *listActorsFilters) Limit(limit int32) ListActorsBuilder {
 	l.listPaging.setLimit(limit)
 	return l
+}
+
+func (l *listActorsFilters) OverrideLimit(limit int32) {
+	l.listPaging.overrideLimit(limit)
 }
 
 // ResumeAfter selects key order, continuing after position.

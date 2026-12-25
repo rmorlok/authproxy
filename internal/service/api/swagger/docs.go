@@ -91,6 +91,12 @@ const docTemplateApi = `{
                             "$ref": "#/definitions/routes.ErrorResponse"
                         }
                     },
+                    "410": {
+                        "description": "Gone",
+                        "schema": {
+                            "$ref": "#/definitions/routes.ErrorResponse"
+                        }
+                    },
                     "500": {
                         "description": "Internal Server Error",
                         "schema": {
@@ -580,7 +586,7 @@ const docTemplateApi = `{
         },
         "/agent/connections": {
             "get": {
-                "description": "Return minimal connection identities visible through permitted Tools or raw proxy grants, ordered by ID. canProxy reports effective raw proxy permission. Repeat the limit with the opaque continuation to obtain the next page.",
+                "description": "Return minimal connection identities visible through permitted Tools or raw proxy grants, ordered by ID. canProxy reports effective raw proxy permission. Pass the opaque continuation token to obtain the next page; limit may be overridden per request or omitted to reuse the original limit.",
                 "produces": [
                     "application/json"
                 ],
@@ -630,6 +636,12 @@ const docTemplateApi = `{
                             "$ref": "#/definitions/routes.ErrorResponse"
                         }
                     },
+                    "410": {
+                        "description": "Gone",
+                        "schema": {
+                            "$ref": "#/definitions/routes.ErrorResponse"
+                        }
+                    },
                     "500": {
                         "description": "Internal Server Error",
                         "schema": {
@@ -646,7 +658,7 @@ const docTemplateApi = `{
         },
         "/agent/tools": {
             "get": {
-                "description": "List or search permitted Tool usage descriptors. Only ready Tools are included by default. Repeat the search options with the opaque continuation to obtain the next page.",
+                "description": "List or search permitted Tool usage descriptors. Only ready Tools are included by default. Repeat the search options with the opaque continuation to obtain the next page; limit may be overridden per request or omitted to reuse the original limit.",
                 "produces": [
                     "application/json"
                 ],
@@ -735,6 +747,12 @@ const docTemplateApi = `{
                     },
                     "403": {
                         "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/routes.ErrorResponse"
+                        }
+                    },
+                    "410": {
+                        "description": "Gone",
                         "schema": {
                             "$ref": "#/definitions/routes.ErrorResponse"
                         }
@@ -907,6 +925,12 @@ const docTemplateApi = `{
                     },
                     "401": {
                         "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/routes.ErrorResponse"
+                        }
+                    },
+                    "410": {
+                        "description": "Gone",
                         "schema": {
                             "$ref": "#/definitions/routes.ErrorResponse"
                         }
@@ -3230,6 +3254,12 @@ const docTemplateApi = `{
                             "$ref": "#/definitions/routes.ErrorResponse"
                         }
                     },
+                    "410": {
+                        "description": "Gone",
+                        "schema": {
+                            "$ref": "#/definitions/routes.ErrorResponse"
+                        }
+                    },
                     "500": {
                         "description": "Internal Server Error",
                         "schema": {
@@ -3316,6 +3346,12 @@ const docTemplateApi = `{
                     },
                     "401": {
                         "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/routes.ErrorResponse"
+                        }
+                    },
+                    "410": {
+                        "description": "Gone",
                         "schema": {
                             "$ref": "#/definitions/routes.ErrorResponse"
                         }
@@ -3789,6 +3825,12 @@ const docTemplateApi = `{
                             "$ref": "#/definitions/routes.ErrorResponse"
                         }
                     },
+                    "410": {
+                        "description": "Gone",
+                        "schema": {
+                            "$ref": "#/definitions/routes.ErrorResponse"
+                        }
+                    },
                     "500": {
                         "description": "Internal Server Error",
                         "schema": {
@@ -4192,6 +4234,12 @@ const docTemplateApi = `{
                     },
                     "401": {
                         "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/routes.ErrorResponse"
+                        }
+                    },
+                    "410": {
+                        "description": "Gone",
                         "schema": {
                             "$ref": "#/definitions/routes.ErrorResponse"
                         }
@@ -4689,6 +4737,12 @@ const docTemplateApi = `{
                             "$ref": "#/definitions/routes.ErrorResponse"
                         }
                     },
+                    "410": {
+                        "description": "Gone",
+                        "schema": {
+                            "$ref": "#/definitions/routes.ErrorResponse"
+                        }
+                    },
                     "500": {
                         "description": "Internal Server Error",
                         "schema": {
@@ -4879,6 +4933,12 @@ const docTemplateApi = `{
                     },
                     "401": {
                         "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/routes.ErrorResponse"
+                        }
+                    },
+                    "410": {
+                        "description": "Gone",
                         "schema": {
                             "$ref": "#/definitions/routes.ErrorResponse"
                         }
@@ -5373,6 +5433,12 @@ const docTemplateApi = `{
                     },
                     "401": {
                         "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/routes.ErrorResponse"
+                        }
+                    },
+                    "410": {
+                        "description": "Gone",
                         "schema": {
                             "$ref": "#/definitions/routes.ErrorResponse"
                         }
@@ -6143,6 +6209,12 @@ const docTemplateApi = `{
                             "$ref": "#/definitions/routes.ErrorResponse"
                         }
                     },
+                    "410": {
+                        "description": "Gone",
+                        "schema": {
+                            "$ref": "#/definitions/routes.ErrorResponse"
+                        }
+                    },
                     "500": {
                         "description": "Internal Server Error",
                         "schema": {
@@ -6591,6 +6663,12 @@ const docTemplateApi = `{
                             "$ref": "#/definitions/routes.ErrorResponse"
                         }
                     },
+                    "410": {
+                        "description": "Gone",
+                        "schema": {
+                            "$ref": "#/definitions/routes.ErrorResponse"
+                        }
+                    },
                     "500": {
                         "description": "Internal Server Error",
                         "schema": {
@@ -6942,6 +7020,12 @@ const docTemplateApi = `{
                     },
                     "404": {
                         "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/routes.ErrorResponse"
+                        }
+                    },
+                    "410": {
+                        "description": "Gone",
                         "schema": {
                             "$ref": "#/definitions/routes.ErrorResponse"
                         }

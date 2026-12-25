@@ -77,7 +77,9 @@ func TestSearchToolsPaginatesAuthorizedDescriptors(t *testing.T) {
 	require.Nil(t, first.Metadata.RemainingItemCount)
 	cursor, err := pagination.ParseCursor[toolSearchCursor](ctx, cipher, first.Metadata.Continue)
 	require.NoError(t, err)
-	require.Equal(t, "tool-search:v2", cursor.Purpose)
+	require.Equal(t, "tool-search:v3", cursor.Purpose)
+	require.Equal(t, auth.MustGetActor().GetId(), cursor.ActorID)
+	require.Equal(t, api.DefaultToolSearchLimit, cursor.Limit)
 	require.Equal(t, entries[3].candidate.Id, cursor.AfterID)
 	require.Positive(t, cursor.AfterScore)
 	require.Nil(t, cursor.AfterTimestamp)
@@ -159,33 +161,34 @@ func newOrderedToolSearchContinuationFixture(t *testing.T, orderBy *string) *too
 }
 
 // TestSearchToolsRejectsChangedCursorScope checks that changing any permission
-// input or query option invalidates the continuation before candidate reads.
+// input (stale -> ErrStaleContinuation) or query/caller identity (invalid ->
+// ErrInvalidArgument) rejects the continuation before candidate reads.
 func TestSearchToolsRejectsChangedCursorScope(t *testing.T) {
 	f := newToolSearchContinuationFixture(t)
 	ctx := t.Context()
 	for _, tc := range []struct {
-		name   string
-		change func(*authcore.RequestAuth, *api.ToolSearchQuery)
+		name    string
+		wantErr error
+		change  func(*authcore.RequestAuth, *api.ToolSearchQuery)
 	}{
-		{"different actor", func(a *authcore.RequestAuth, _ *api.ToolSearchQuery) { a.GetActor().Id = apid.New(apid.PrefixActor) }},
-		{"actor external ID", func(a *authcore.RequestAuth, _ *api.ToolSearchQuery) { a.GetActor().ExternalId = "other" }},
-		{"actor namespace", func(a *authcore.RequestAuth, _ *api.ToolSearchQuery) { a.GetActor().Namespace = "root.product" }},
-		{"actor labels", func(a *authcore.RequestAuth, _ *api.ToolSearchQuery) { a.GetActor().Labels["team"] = "two" }},
-		{"actor annotations", func(a *authcore.RequestAuth, _ *api.ToolSearchQuery) { a.GetActor().Annotations["tenant"] = "beta" }},
-		{"actor permissions", func(a *authcore.RequestAuth, _ *api.ToolSearchQuery) {
+		{"different actor", ErrInvalidArgument, func(a *authcore.RequestAuth, _ *api.ToolSearchQuery) { a.GetActor().Id = apid.New(apid.PrefixActor) }},
+		{"actor external ID", ErrStaleContinuation, func(a *authcore.RequestAuth, _ *api.ToolSearchQuery) { a.GetActor().ExternalId = "other" }},
+		{"actor namespace", ErrStaleContinuation, func(a *authcore.RequestAuth, _ *api.ToolSearchQuery) { a.GetActor().Namespace = "root.product" }},
+		{"actor labels", ErrStaleContinuation, func(a *authcore.RequestAuth, _ *api.ToolSearchQuery) { a.GetActor().Labels["team"] = "two" }},
+		{"actor annotations", ErrStaleContinuation, func(a *authcore.RequestAuth, _ *api.ToolSearchQuery) { a.GetActor().Annotations["tenant"] = "beta" }},
+		{"actor permissions", ErrStaleContinuation, func(a *authcore.RequestAuth, _ *api.ToolSearchQuery) {
 			a.GetActor().Permissions = toolInvocationGrant("tool:calendar.lookup")
 		}},
-		{"JWT restrictions", func(a *authcore.RequestAuth, _ *api.ToolSearchQuery) { a.SetPermissions(nil) }},
-		{"query text", func(_ *authcore.RequestAuth, q *api.ToolSearchQuery) { q.Query = "Calendar" }},
-		{"label selector", func(_ *authcore.RequestAuth, q *api.ToolSearchQuery) { q.LabelSelector = "env=staging" }},
-		{"ToolSet", func(_ *authcore.RequestAuth, q *api.ToolSearchQuery) {
+		{"JWT restrictions", ErrStaleContinuation, func(a *authcore.RequestAuth, _ *api.ToolSearchQuery) { a.SetPermissions(nil) }},
+		{"query text", ErrInvalidArgument, func(_ *authcore.RequestAuth, q *api.ToolSearchQuery) { q.Query = "Calendar" }},
+		{"label selector", ErrInvalidArgument, func(_ *authcore.RequestAuth, q *api.ToolSearchQuery) { q.LabelSelector = "env=staging" }},
+		{"ToolSet", ErrInvalidArgument, func(_ *authcore.RequestAuth, q *api.ToolSearchQuery) {
 			q.ToolSetID = apid.New(apid.PrefixToolSet).String()
 		}},
-		{"schema detail", func(_ *authcore.RequestAuth, q *api.ToolSearchQuery) { q.Schema = api.ToolSchemaDetailCompact }},
-		{"availability", func(_ *authcore.RequestAuth, q *api.ToolSearchQuery) { q.IncludeUnavailable = true }},
-		{"limit", func(_ *authcore.RequestAuth, q *api.ToolSearchQuery) { q.Limit = util.ToPtr(2) }},
-		{"different order field", func(_ *authcore.RequestAuth, q *api.ToolSearchQuery) { q.OrderBy = util.ToPtr("id desc") }},
-		{"different order direction", func(_ *authcore.RequestAuth, q *api.ToolSearchQuery) { q.OrderBy = util.ToPtr("relevance asc") }},
+		{"schema detail", ErrInvalidArgument, func(_ *authcore.RequestAuth, q *api.ToolSearchQuery) { q.Schema = api.ToolSchemaDetailCompact }},
+		{"availability", ErrInvalidArgument, func(_ *authcore.RequestAuth, q *api.ToolSearchQuery) { q.IncludeUnavailable = true }},
+		{"different order field", ErrInvalidArgument, func(_ *authcore.RequestAuth, q *api.ToolSearchQuery) { q.OrderBy = util.ToPtr("id desc") }},
+		{"different order direction", ErrInvalidArgument, func(_ *authcore.RequestAuth, q *api.ToolSearchQuery) { q.OrderBy = util.ToPtr("relevance asc") }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			// Copy the original caller scope and change only the selected input.
@@ -201,7 +204,7 @@ func TestSearchToolsRejectsChangedCursorScope(t *testing.T) {
 			// Strict expectations allow decrypting the cursor only and prohibit
 			// any database work for the mismatched scope.
 			page, err := f.fixture.service.SearchTools(ctx, auth, query)
-			require.ErrorIs(t, err, ErrInvalidArgument)
+			require.ErrorIs(t, err, tc.wantErr)
 			require.Nil(t, page)
 		})
 	}
@@ -308,7 +311,7 @@ func TestSearchToolsTimestampCursor(t *testing.T) {
 	f.fixture.db.EXPECT().ListToolCandidates(ctx, f.dbQuery).Return(database.ToolCandidatePage{Items: []database.ToolCandidate{f.entries[0].candidate, changed}}, nil)
 	expectToolSearchCapture(t, f.fixture, &f.entries[0], true)
 	page, err = f.fixture.service.SearchTools(ctx, f.auth, f.query)
-	require.ErrorIs(t, err, ErrInvalidArgument)
+	require.ErrorIs(t, err, ErrStaleContinuation)
 	require.Nil(t, page)
 }
 
@@ -363,7 +366,7 @@ func TestSearchToolsRejectsStaleMatchingCatalog(t *testing.T) {
 			// The ranker still examines earlier candidates for catalog membership,
 			// then rejects the stale cursor before returning any descriptor.
 			page, err := f.fixture.service.SearchTools(ctx, f.auth, f.query)
-			require.ErrorIs(t, err, ErrInvalidArgument)
+			require.ErrorIs(t, err, ErrStaleContinuation)
 			require.Nil(t, page)
 		})
 	}

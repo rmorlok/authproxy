@@ -361,11 +361,11 @@ func TestTaskMonitoringRoutes(t *testing.T) {
 			require.Equal(t, http.StatusBadRequest, w.Code, w.Body.String())
 			require.Contains(t, w.Body.String(), "invalid continue token")
 
-			// The new token can still list tasks, but cannot reuse the broader cursor.
+			// The new token with narrower permissions gets 410 Gone (stale token).
 			next := path + "?continue=" + url.QueryEscape(resp.Metadata.Continue)
 			narrow := aschema.PermissionsSingle("root.**", "task_monitoring", "list")
 			w = getListWithScope(t, tu.Gin, tu.AuthUtil, next, narrow)
-			require.Equal(t, http.StatusBadRequest, w.Code, w.Body.String())
+			require.Equal(t, http.StatusGone, w.Code, w.Body.String())
 
 			// A renewed token with unchanged permissions can fetch the last task.
 			tu.MockInspector.EXPECT().ListPendingTasks("default", gomock.Any(), gomock.Any()).
@@ -377,6 +377,61 @@ func TestTaskMonitoringRoutes(t *testing.T) {
 			require.Len(t, last.Items, 1)
 			require.Equal(t, "task-2", last.Items[0].Metadata.ID)
 			require.Empty(t, last.Metadata.Continue)
+		})
+
+		t.Run("pending tasks limit override and default back", func(t *testing.T) {
+			tu := setup(t, nil)
+			const path = "/task-monitoring/queues/default/tasks/pending"
+			all := aschema.AllPermissions()
+
+			// Four tasks total: page 1 (limit=1) -> task-1; page 2 (limit=2) ->
+			// stitches page 1 (skip 1) + page 2 (take 1) -> task-2, task-3;
+			// page 3 (no limit) -> defaults back to original limit=1 -> task-4.
+			tu.MockInspector.EXPECT().GetQueueInfo("default").
+				Return(&asynq.QueueInfo{Queue: "default", Pending: 4, Timestamp: time.Now().UTC()}, nil).Times(3)
+
+			tu.MockInspector.EXPECT().ListPendingTasks("default", gomock.Any(), gomock.Any()).
+				Return([]*asynq.TaskInfo{{ID: "task-1", Queue: "default", State: asynq.TaskStatePending}}, nil)
+			w := getListWithScope(t, tu.Gin, tu.AuthUtil, path+"?limit=1", all)
+			require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+			var p1 schemaapi.ListTaskExecutionsResponseJson
+			require.NoError(t, json.Unmarshal(w.Body.Bytes(), &p1))
+			require.Len(t, p1.Items, 1)
+			require.Equal(t, "task-1", p1.Items[0].Metadata.ID)
+			require.NotEmpty(t, p1.Metadata.Continue)
+
+			// Offset=1, limit=2 stitches Asynq page 1 ([task-1, task-2]) and page 2 ([task-3, task-4]).
+			gomock.InOrder(
+				tu.MockInspector.EXPECT().ListPendingTasks("default", gomock.Any(), gomock.Any()).
+					Return([]*asynq.TaskInfo{
+						{ID: "task-1", Queue: "default", State: asynq.TaskStatePending},
+						{ID: "task-2", Queue: "default", State: asynq.TaskStatePending},
+					}, nil),
+				tu.MockInspector.EXPECT().ListPendingTasks("default", gomock.Any(), gomock.Any()).
+					Return([]*asynq.TaskInfo{
+						{ID: "task-3", Queue: "default", State: asynq.TaskStatePending},
+						{ID: "task-4", Queue: "default", State: asynq.TaskStatePending},
+					}, nil),
+			)
+			w = getListWithScope(t, tu.Gin, tu.AuthUtil, path+"?continue="+url.QueryEscape(p1.Metadata.Continue)+"&limit=2", all)
+			require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+			var p2 schemaapi.ListTaskExecutionsResponseJson
+			require.NoError(t, json.Unmarshal(w.Body.Bytes(), &p2))
+			require.Len(t, p2.Items, 2)
+			require.Equal(t, "task-2", p2.Items[0].Metadata.ID)
+			require.Equal(t, "task-3", p2.Items[1].Metadata.ID)
+			require.NotEmpty(t, p2.Metadata.Continue)
+
+			// Omitting limit on page 3 defaults back to original limit=1 (offset=3 -> page 4, size 1).
+			tu.MockInspector.EXPECT().ListPendingTasks("default", gomock.Any(), gomock.Any()).
+				Return([]*asynq.TaskInfo{{ID: "task-4", Queue: "default", State: asynq.TaskStatePending}}, nil)
+			w = getListWithScope(t, tu.Gin, tu.AuthUtil, path+"?continue="+url.QueryEscape(p2.Metadata.Continue), all)
+			require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+			var p3 schemaapi.ListTaskExecutionsResponseJson
+			require.NoError(t, json.Unmarshal(w.Body.Bytes(), &p3))
+			require.Len(t, p3.Items, 1)
+			require.Equal(t, "task-4", p3.Items[0].Metadata.ID)
+			require.Empty(t, p3.Metadata.Continue)
 		})
 
 		t.Run("invalid state", func(t *testing.T) {

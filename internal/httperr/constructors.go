@@ -86,6 +86,11 @@ func Conflictf(format string, args ...any) *Error {
 	return &Error{Status: http.StatusConflict, ResponseMsg: fmt.Sprintf(format, args...)}
 }
 
+// Gone creates a 410 error with the given response message.
+func Gone(msg string, opts ...Option) *Error {
+	return apply(&Error{Status: http.StatusGone, ResponseMsg: msg}, opts)
+}
+
 // InternalServerError creates a 500 error with no public message.
 func InternalServerError(opts ...Option) *Error {
 	return apply(&Error{Status: http.StatusInternalServerError}, opts)

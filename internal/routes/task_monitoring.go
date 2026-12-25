@@ -156,10 +156,36 @@ func schedulerEntryToJson(se *asynq.SchedulerEntry) *schemaapi.TaskScheduleJson 
 }
 
 type taskListCursor struct {
-	Page     int    `json:"page"`
+	Offset   int    `json:"offset"`
 	PageSize int    `json:"pageSize"`
 	Queue    string `json:"queue"`
 	State    string `json:"state"`
+}
+
+// listTasksPage fetches one Asynq inspector page for queue and state.
+func (r *TaskMonitoringRoutes) listTasksPage(
+	queue string,
+	state string,
+	page int,
+	pageSize int,
+) ([]*asynq.TaskInfo, error) {
+	opts := []asynq.ListOption{asynq.Page(page), asynq.PageSize(pageSize)}
+	switch state {
+	case "pending":
+		return r.inspector.ListPendingTasks(queue, opts...)
+	case "active":
+		return r.inspector.ListActiveTasks(queue, opts...)
+	case "scheduled":
+		return r.inspector.ListScheduledTasks(queue, opts...)
+	case "retry":
+		return r.inspector.ListRetryTasks(queue, opts...)
+	case "archived":
+		return r.inspector.ListArchivedTasks(queue, opts...)
+	case "completed":
+		return r.inspector.ListCompletedTasks(queue, opts...)
+	default:
+		return nil, nil
+	}
 }
 
 // getTaskCountForState returns the total count of tasks for a given state from QueueInfo
@@ -286,51 +312,65 @@ func (r *TaskMonitoringRoutes) listTasksByState(gctx *gin.Context) {
 		return
 	}
 
-	page := 1
-	pageSize := 30
+	offset := 0
+	savedPageSize := 30
 	continueToken := gctx.Query("continue")
 
 	if continueToken != "" {
 		parsed, err := pagination.ParseCursor[taskListCursor](ctx, r.cursorEncryptor, continueToken)
 		if err != nil {
-			apgin.WriteError(gctx, nil, httperr.BadRequest("invalid continue token"))
+			apgin.WriteError(gctx, nil, continueTokenError(err))
 			return
 		}
-		page = parsed.Page
-		pageSize = parsed.PageSize
+		offset = parsed.Offset
+		savedPageSize = parsed.PageSize
 		queue = parsed.Queue
 		state = parsed.State
-	} else {
-		if l := gctx.Query("limit"); l != "" {
-			if v, err := strconv.Atoi(l); err == nil && v > 0 {
-				pageSize = v
-			}
+	}
+
+	pageSize := savedPageSize
+	if l := gctx.Query("limit"); l != "" {
+		v, err := strconv.Atoi(l)
+		if err != nil || v < 1 {
+			apgin.WriteError(gctx, nil, httperr.BadRequest("invalid limit parameter"))
+			return
+		}
+		pageSize = v
+		if continueToken == "" {
+			savedPageSize = pageSize
 		}
 	}
 
-	opts := []asynq.ListOption{asynq.Page(page), asynq.PageSize(pageSize)}
-
-	var tasks []*asynq.TaskInfo
-	var err error
-
-	switch state {
-	case "pending":
-		tasks, err = r.inspector.ListPendingTasks(queue, opts...)
-	case "active":
-		tasks, err = r.inspector.ListActiveTasks(queue, opts...)
-	case "scheduled":
-		tasks, err = r.inspector.ListScheduledTasks(queue, opts...)
-	case "retry":
-		tasks, err = r.inspector.ListRetryTasks(queue, opts...)
-	case "archived":
-		tasks, err = r.inspector.ListArchivedTasks(queue, opts...)
-	case "completed":
-		tasks, err = r.inspector.ListCompletedTasks(queue, opts...)
-	}
-
+	// Asynq's inspector only exposes fixed-size page reads. When offset aligns
+	// with pageSize, a single read suffices; otherwise stitch across two
+	// adjacent pages so overriding limit never skips or duplicates tasks.
+	startPage := offset/pageSize + 1
+	skip := offset % pageSize
+	firstBatch, err := r.listTasksPage(queue, state, startPage, pageSize)
 	if err != nil {
 		apgin.WriteError(gctx, nil, httperr.InternalServerErrorMsg("failed to list tasks", httperr.WithInternalErr(err)))
 		return
+	}
+
+	var tasks []*asynq.TaskInfo
+	if skip == 0 {
+		tasks = firstBatch
+	} else {
+		if len(firstBatch) > skip {
+			tasks = append(tasks, firstBatch[skip:]...)
+		}
+		if len(firstBatch) == pageSize && len(tasks) < pageSize {
+			secondBatch, err := r.listTasksPage(queue, state, startPage+1, pageSize)
+			if err != nil {
+				apgin.WriteError(gctx, nil, httperr.InternalServerErrorMsg("failed to list tasks", httperr.WithInternalErr(err)))
+				return
+			}
+			need := pageSize - len(tasks)
+			if len(secondBatch) > need {
+				secondBatch = secondBatch[:need]
+			}
+			tasks = append(tasks, secondBatch...)
+		}
 	}
 
 	items := make([]schemaapi.TaskExecutionJson, 0, len(tasks))
@@ -338,15 +378,18 @@ func (r *TaskMonitoringRoutes) listTasksByState(gctx *gin.Context) {
 		items = append(items, *taskInfoToJson(t))
 	}
 
-	// Determine if there are more pages by checking total count from queue info
+	// Determine if there are more pages by checking total count from queue info.
+	// Preserve savedPageSize in the next token so omitting limit later defaults
+	// back to the original page size.
 	var cursor string
+	nextOffset := offset + len(tasks)
 	qi, qiErr := r.inspector.GetQueueInfo(queue)
 	if qiErr == nil {
 		total := getTaskCountForState(qi, state)
-		if page*pageSize < total {
+		if nextOffset < total {
 			nextCursor := taskListCursor{
-				Page:     page + 1,
-				PageSize: pageSize,
+				Offset:   nextOffset,
+				PageSize: savedPageSize,
 				Queue:    queue,
 				State:    state,
 			}

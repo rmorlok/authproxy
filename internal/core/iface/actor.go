@@ -30,6 +30,7 @@ type Actor interface {
 type ListActorsExecutor interface {
 	FetchPage(context.Context) pagination.PageResult[Actor]
 	Enumerate(context.Context, pagination.EnumerateCallback[Actor]) error
+	OverrideLimit(int32)
 }
 
 type ListActorsBuilder interface {

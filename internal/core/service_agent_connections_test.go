@@ -266,17 +266,19 @@ func TestListAgentConnectionsPaginatesAuthorizedCatalog(t *testing.T) {
 	require.Equal(t, []api.AgentConnectionSummary{agentConnectionSummaryForTest(thirdConnection, false)}, last.Items)
 	require.Empty(t, last.Metadata.Continue)
 
-	// The cursor is rejected for a different actor, JWT scope or page limit
-	// before any candidates are read.
+	// The cursor is rejected for a different actor (invalid) or changed JWT
+	// scope (stale) before any candidates are read.
 	for _, tc := range []struct {
-		name   string
-		change func(*authcore.RequestAuth, *api.AgentConnectionListQuery)
+		name    string
+		wantErr error
+		change  func(*authcore.RequestAuth, *api.AgentConnectionListQuery)
 	}{
-		{"actor", func(a *authcore.RequestAuth, _ *api.AgentConnectionListQuery) {
+		{"actor", ErrInvalidArgument, func(a *authcore.RequestAuth, _ *api.AgentConnectionListQuery) {
 			a.GetActor().Id = apid.New(apid.PrefixActor)
 		}},
-		{"JWT", func(a *authcore.RequestAuth, _ *api.AgentConnectionListQuery) { a.SetPermissions(nil) }},
-		{"limit", func(_ *authcore.RequestAuth, q *api.AgentConnectionListQuery) { q.Limit = util.ToPtr(3) }},
+		{"JWT", ErrStaleContinuation, func(a *authcore.RequestAuth, _ *api.AgentConnectionListQuery) {
+			a.SetPermissions(nil)
+		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			actor := *auth.GetActor()
@@ -285,27 +287,63 @@ func TestListAgentConnectionsPaginatesAuthorizedCatalog(t *testing.T) {
 			tc.change(changedAuth, &changedQuery)
 			expectToolSearchCursorDecrypt(t, f, cipher, changedQuery.Continue)
 			page, err := f.service.ListAgentConnections(ctx, changedAuth, changedQuery)
-			require.ErrorIs(t, err, ErrInvalidArgument)
+			require.ErrorIs(t, err, tc.wantErr)
 			require.Nil(t, page)
 		})
 	}
 
-	// Renaming an already-emitted connection changes the authorized catalog.
+	// Overriding limit on a continuation succeeds, and omitting limit defaults
+	// back to the original page size encoded in the token.
+	t.Run("limit override and default back", func(t *testing.T) {
+		expectScan()
+		f.encrypt.EXPECT().EncryptGlobal(ctx, gomock.Any()).DoAndReturn(cipher.EncryptGlobal)
+		p1, err := f.service.ListAgentConnections(ctx, auth, api.AgentConnectionListQuery{Limit: util.ToPtr(1)})
+		require.NoError(t, err)
+		require.Len(t, p1.Items, 1)
+		require.NotEmpty(t, p1.Metadata.Continue)
+
+		// Override limit=2 on page 2 returns the remaining 2 connections.
+		expectToolSearchCursorDecrypt(t, f, cipher, p1.Metadata.Continue)
+		expectScan()
+		p2Override, err := f.service.ListAgentConnections(ctx, auth, api.AgentConnectionListQuery{
+			Limit:    util.ToPtr(2),
+			Continue: p1.Metadata.Continue,
+		})
+		require.NoError(t, err)
+		require.Equal(t, []api.AgentConnectionSummary{
+			agentConnectionSummaryForTest(secondConnection, false),
+			agentConnectionSummaryForTest(thirdConnection, false),
+		}, p2Override.Items)
+		require.Empty(t, p2Override.Metadata.Continue)
+
+		// Omitting limit on page 2 defaults back to the original limit=1.
+		expectToolSearchCursorDecrypt(t, f, cipher, p1.Metadata.Continue)
+		expectScan()
+		f.encrypt.EXPECT().EncryptGlobal(ctx, gomock.Any()).DoAndReturn(cipher.EncryptGlobal)
+		p2Default, err := f.service.ListAgentConnections(ctx, auth, api.AgentConnectionListQuery{
+			Continue: p1.Metadata.Continue,
+		})
+		require.NoError(t, err)
+		require.Equal(t, []api.AgentConnectionSummary{agentConnectionSummaryForTest(secondConnection, false)}, p2Default.Items)
+		require.NotEmpty(t, p2Default.Metadata.Continue)
+	})
+
+	// Renaming an already-emitted connection makes the continuation stale.
 	firstConnection.Name = "renamed-first"
 	expectToolSearchCursorDecrypt(t, f, cipher, query.Continue)
 	expectScan()
 	stale, err := f.service.ListAgentConnections(ctx, auth, query)
-	require.ErrorIs(t, err, ErrInvalidArgument)
+	require.ErrorIs(t, err, ErrStaleContinuation)
 	require.Nil(t, stale)
 
 	// Losing the only permitted Tool on an already-emitted connection also
-	// changes its visibility, even when the candidate metadata is unchanged.
+	// makes the continuation stale, even when candidate metadata is unchanged.
 	firstConnection.Name = "first"
 	entries[1].definition.Verbs = []string{"tool:calendar.write"}
 	expectToolSearchCursorDecrypt(t, f, cipher, query.Continue)
 	expectScan()
 	stale, err = f.service.ListAgentConnections(ctx, auth, query)
-	require.ErrorIs(t, err, ErrInvalidArgument)
+	require.ErrorIs(t, err, ErrStaleContinuation)
 	require.Nil(t, stale)
 }
 

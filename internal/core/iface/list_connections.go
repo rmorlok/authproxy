@@ -12,6 +12,7 @@ import (
 type ListConnectionsExecutor interface {
 	FetchPage(context.Context) pagination.PageResult[Connection]
 	Enumerate(context.Context, pagination.EnumerateCallback[Connection]) error
+	OverrideLimit(int32)
 }
 
 type ListConnectionsBuilder interface {

@@ -80,6 +80,10 @@ func (l *listToolSetsWrapper) Limit(limit int32) iface.ListToolSetsBuilder {
 	return &listToolSetsWrapper{l: l.l.Limit(limit), s: l.s}
 }
 
+func (l *listToolSetsWrapper) OverrideLimit(limit int32) {
+	l.executor().OverrideLimit(limit)
+}
+
 func (l *listToolSetsWrapper) ForNamespaceMatcher(matcher string) iface.ListToolSetsBuilder {
 	return &listToolSetsWrapper{l: l.l.ForNamespaceMatcher(matcher), s: l.s}
 }
@@ -109,6 +113,9 @@ func (s *service) ListToolSetsBuilder() iface.ListToolSetsBuilder {
 func (s *service) ListToolSetsFromCursor(ctx context.Context, cursor string) (iface.ListToolSetsExecutor, error) {
 	e, err := s.db.ListToolSetsFromCursor(ctx, cursor)
 	if err != nil {
+		if errors.Is(err, pagination.ErrStaleCursor) {
+			return nil, fmt.Errorf("%w: %w", ErrStaleContinuation, err)
+		}
 		return nil, fmt.Errorf("%w: %w", ErrInvalidArgument, err)
 	}
 	return &listToolSetsWrapper{e: e, s: s}, nil
@@ -186,6 +193,10 @@ func (l *listToolSetGenerationsWrapper) Limit(limit int32) iface.ListToolSetGene
 	return &listToolSetGenerationsWrapper{l: l.l.Limit(limit), s: l.s}
 }
 
+func (l *listToolSetGenerationsWrapper) OverrideLimit(limit int32) {
+	l.executor().OverrideLimit(limit)
+}
+
 func (l *listToolSetGenerationsWrapper) ForToolSetId(id apid.ID) iface.ListToolSetGenerationsBuilder {
 	return &listToolSetGenerationsWrapper{l: l.l.ForToolSetId(id), s: l.s}
 }
@@ -210,6 +221,9 @@ func (s *service) ListToolSetGenerationsFromCursor(
 ) (iface.ListToolSetGenerationsExecutor, error) {
 	e, err := s.db.ListToolSetGenerationsFromCursor(ctx, cursor)
 	if err != nil {
+		if errors.Is(err, pagination.ErrStaleCursor) {
+			return nil, fmt.Errorf("%w: %w", ErrStaleContinuation, err)
+		}
 		return nil, fmt.Errorf("%w: %w", ErrInvalidArgument, err)
 	}
 	return &listToolSetGenerationsWrapper{e: e, s: s}, nil
