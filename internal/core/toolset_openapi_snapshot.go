@@ -25,17 +25,25 @@ func (s *service) encryptOpenAPISourceSnapshot(
 	if toolSet == nil || toolSet.GetNamespace() == "" {
 		return encfield.EncryptedField{}, "", errors.New("OpenAPI source snapshot requires an owning ToolSet namespace")
 	}
+
 	plaintext, digest, err := openapisource.EncodeSnapshot(ctx, source, maxBytes)
 	if err != nil {
 		return encfield.EncryptedField{}, "", err
 	}
+
 	field, err := s.encrypt.EncryptForNamespace(ctx, toolSet.GetNamespace(), plaintext)
-	if err := openAPISnapshotEncryptionError(ctx, err, errEncryptOpenAPISourceSnapshot); err != nil {
+	if err := openAPISnapshotEncryptionError(
+		ctx,
+		err,
+		errEncryptOpenAPISourceSnapshot,
+	); err != nil {
 		return encfield.EncryptedField{}, "", err
 	}
+
 	if field.ID.IsNil() || field.Data == "" {
 		return encfield.EncryptedField{}, "", errEncryptOpenAPISourceSnapshot
 	}
+
 	return field, digest, nil
 }
 
@@ -57,10 +65,16 @@ func (s *service) decryptOpenAPISourceSnapshot(
 	if field.ID.IsNil() || field.Data == "" {
 		return nil, openapisource.ErrInvalidSnapshot
 	}
+
 	plaintext, err := s.encrypt.Decrypt(ctx, field)
-	if err := openAPISnapshotEncryptionError(ctx, err, errDecryptOpenAPISourceSnapshot); err != nil {
+	if err := openAPISnapshotEncryptionError(
+		ctx,
+		err,
+		errDecryptOpenAPISourceSnapshot,
+	); err != nil {
 		return nil, err
 	}
+	
 	return openapisource.DecodeSnapshot(ctx, plaintext, digest, maxBytes)
 }
 

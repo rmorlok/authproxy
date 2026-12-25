@@ -39,21 +39,33 @@ type snapshotEnvelope struct {
 // Preserve the captured base URI so the resolver can apply content-defined
 // identities such as $self on replay. The caller must encrypt the bytes before
 // storing them and keep source unchanged during this call.
-func EncodeSnapshot(ctx context.Context, source *Normalized, maxBytes int) ([]byte, string, error) {
+func EncodeSnapshot(
+	ctx context.Context,
+	source *Normalized,
+	maxBytes int,
+) ([]byte, string, error) {
 	if err := checkSnapshotSource(ctx, source, maxBytes); err != nil {
 		return nil, "", err
 	}
-	encoded, err := json.Marshal(snapshotEnvelope{FormatVersion: snapshotFormatVersion, Source: source})
+
+	encoded, err := json.Marshal(snapshotEnvelope{
+		FormatVersion: snapshotFormatVersion,
+		Source:        source,
+	})
 	if err != nil {
 		return nil, "", ErrInvalidSnapshot
 	}
+
 	if len(encoded) > maxBytes {
 		return nil, "", ErrSnapshotLimit
 	}
+
 	digest := snapshotDigest(encoded)
+
 	if err := ctx.Err(); err != nil {
 		return nil, "", err
 	}
+
 	return encoded, digest, nil
 }
 
@@ -61,7 +73,12 @@ func EncodeSnapshot(ctx context.Context, source *Normalized, maxBytes int) ([]by
 // captured JSON and versions without renormalizing or retrieving documents.
 // The result owns its JSON buffers. The caller can rebuild the offline resolver
 // with the restored capture and its usual traversal limits.
-func DecodeSnapshot(ctx context.Context, raw []byte, expectedDigest string, maxBytes int) (*Normalized, error) {
+func DecodeSnapshot(
+	ctx context.Context,
+	raw []byte,
+	expectedDigest string,
+	maxBytes int,
+) (*Normalized, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -76,18 +93,23 @@ func DecodeSnapshot(ctx context.Context, raw []byte, expectedDigest string, maxB
 	}
 
 	var envelope snapshotEnvelope
-	if err := util.DecodeJSONStrict(raw, &envelope); err != nil || envelope.FormatVersion != snapshotFormatVersion {
+	if err := util.DecodeJSONStrict(raw, &envelope); err != nil ||
+		envelope.FormatVersion != snapshotFormatVersion {
 		return nil, ErrInvalidSnapshot
 	}
+
 	if err := checkSnapshotSource(ctx, envelope.Source, maxBytes); err != nil {
 		return nil, err
 	}
+
 	if envelope.Source.References == nil {
 		envelope.Source.References = make(map[string]common.RawJSON)
 	}
+
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
+
 	return envelope.Source, nil
 }
 
@@ -95,38 +117,58 @@ func DecodeSnapshot(ctx context.Context, raw []byte, expectedDigest string, maxB
 // the envelope. Encoding can add escaping and framing, so EncodeSnapshot also
 // checks the final size. The caller admits document depth/values in Normalize
 // or NewReferenceResolver.
-func checkSnapshotSource(ctx context.Context, source *Normalized, maxBytes int) error {
+func checkSnapshotSource(
+	ctx context.Context,
+	source *Normalized,
+	maxBytes int,
+) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
 	if maxBytes <= 0 {
 		return ErrSnapshotLimit
 	}
-	if source == nil || len(source.Document) == 0 || source.Document[0] != '{' || source.NormalizationVersion <= 0 {
+	if source == nil ||
+		len(source.Document) == 0 ||
+		source.Document[0] != '{' ||
+		source.NormalizationVersion <= 0 {
 		return ErrInvalidSnapshot
 	}
+
 	remaining := maxBytes
-	for _, size := range [...]int{len(source.Document), len(source.DocumentURI), len(source.BaseURI), len(source.Version)} {
+	for _, size := range [...]int{
+		len(source.Document),
+		len(source.DocumentURI),
+		len(source.BaseURI),
+		len(source.Version),
+	} {
 		if size > remaining {
 			return ErrSnapshotLimit
 		}
 		remaining -= size
 	}
-	if source.Version != "2.0" && !supportedOpenAPIVersion.MatchString(source.Version) {
+
+	if source.Version != "2.0" &&
+		!supportedOpenAPIVersion.MatchString(source.Version) {
 		return ErrInvalidSnapshot
 	}
+
 	for uri, document := range source.References {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
+
 		if uri == "" || len(document) == 0 {
 			return ErrInvalidSnapshot
 		}
+
 		if len(uri) > remaining || len(document) > remaining-len(uri) {
 			return ErrSnapshotLimit
 		}
+
 		remaining -= len(uri) + len(document)
 	}
+
 	return nil
 }
 
