@@ -16,8 +16,9 @@ import (
 // ErrReferenceResolutionLimit identifies a capture exceeding a resolver limit.
 var ErrReferenceResolutionLimit = errors.New("OpenAPI reference resolution limit exceeded")
 
-// ErrReferenceIdentityConflict indicates two captured documents claim one URI.
-var ErrReferenceIdentityConflict = errors.New("OpenAPI reference document identity conflict")
+// ErrReferenceIdentityConflict indicates competing documents, schema resource
+// IDs, or anchors claim the same reference identity.
+var ErrReferenceIdentityConflict = errors.New("OpenAPI reference identity conflict")
 
 // ErrReferenceDocumentNotFound indicates a URI absent from the capture.
 var ErrReferenceDocumentNotFound = errors.New("OpenAPI reference document was not captured")
@@ -47,7 +48,7 @@ type referenceDocument struct {
 // bytes and may be a scalar or null. URIs and values can contain private data.
 type ReferenceTarget struct {
 	DocumentURI string // Authored retrieval URI, empty for an inline entry document.
-	BaseURI     string // Effective base of this document, including any OpenAPI $self.
+	BaseURI     string // Effective base at the target, including any OpenAPI $self or schema $id.
 	JSONPointer string // Decoded RFC 6901 pointer. Empty means the document root.
 	Value       common.RawJSON
 }
@@ -124,16 +125,9 @@ func (r *ReferenceResolver) Resolve(
 		return nil, err
 	}
 
-	from := r.root
-	if referringDocumentURI != "" {
-		uri, err := parseDocumentURI(referringDocumentURI)
-		if err != nil {
-			return nil, err
-		}
-		from = r.documents[documentURIKey(uri)]
-		if from == nil {
-			return nil, ErrReferenceDocumentNotFound
-		}
+	from, err := r.documentByURI(referringDocumentURI)
+	if err != nil {
+		return nil, err
 	}
 
 	ref, err := parseReferenceURI(reference)
@@ -159,6 +153,35 @@ func (r *ReferenceResolver) Resolve(
 		return nil, err
 	}
 
+	return newReferenceTarget(ctx, document, document.base, resolved.Fragment, value)
+}
+
+// documentByURI finds a captured document by any of its URI aliases. The
+// empty URI selects the entry document, including when it was fetched.
+func (r *ReferenceResolver) documentByURI(raw string) (*referenceDocument, error) {
+	if raw == "" {
+		return r.root, nil
+	}
+	uri, err := parseDocumentURI(raw)
+	if err != nil {
+		return nil, err
+	}
+	document := r.documents[documentURIKey(uri)]
+	if document == nil {
+		return nil, ErrReferenceDocumentNotFound
+	}
+	return document, nil
+}
+
+// newReferenceTarget encodes a selected value without exposing the index's
+// internal tree or any private value in an encoding error.
+func newReferenceTarget(
+	ctx context.Context,
+	document *referenceDocument,
+	base *url.URL,
+	pointer string,
+	value any,
+) (*ReferenceTarget, error) {
 	raw, err := json.Marshal(value)
 	if err != nil {
 		return nil, errors.New("OpenAPI reference target could not be encoded as JSON")
@@ -169,12 +192,12 @@ func (r *ReferenceResolver) Resolve(
 
 	target := &ReferenceTarget{
 		DocumentURI: document.uri,
-		JSONPointer: resolved.Fragment,
+		JSONPointer: pointer,
 		Value:       common.RawJSON(raw),
 	}
 
-	if document.base != nil {
-		target.BaseURI = document.base.String()
+	if base != nil {
+		target.BaseURI = base.String()
 	}
 
 	return target, nil

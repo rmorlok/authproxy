@@ -22,6 +22,17 @@ var ErrReferenceTargetNotFound = errors.New("OpenAPI reference target not found"
 // has already been percent-decoded. A nil result without an error represents
 // JSON null, including when the root document is null.
 func referencePointer(ctx context.Context, value any, pointer string) (any, error) {
+	return walkReferencePointer(ctx, value, pointer, nil)
+}
+
+// walkReferencePointer optionally visits the enclosing nodes on the direct
+// pointer path. The callback does not visit the selected value or siblings.
+func walkReferencePointer(
+	ctx context.Context,
+	value any,
+	pointer string,
+	visitAncestor func(any),
+) (any, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -45,6 +56,9 @@ func referencePointer(ctx context.Context, value any, pointer string) (any, erro
 		token, err := pointerToken(rawToken)
 		if err != nil {
 			return nil, err
+		}
+		if visitAncestor != nil {
+			visitAncestor(value)
 		}
 		switch node := value.(type) {
 		case map[string]any:

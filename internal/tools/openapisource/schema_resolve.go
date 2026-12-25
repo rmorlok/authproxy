@@ -1,0 +1,182 @@
+package openapisource
+
+import (
+	"context"
+	"errors"
+	"net/url"
+	"strings"
+)
+
+// ErrInvalidSchemaLocation indicates that a declared schema location or
+// schema-valued keyword did not identify an object or boolean schema.
+var ErrInvalidSchemaLocation = errors.New("invalid OpenAPI schema location")
+
+// ErrInvalidSchemaIdentifier indicates a $id that cannot name a resource.
+var ErrInvalidSchemaIdentifier = errors.New("invalid OpenAPI schema identifier")
+
+// ErrInvalidSchemaAnchor indicates an invalid $anchor or $dynamicAnchor name.
+var ErrInvalidSchemaAnchor = errors.New("invalid OpenAPI schema anchor")
+
+// ErrUnsupportedSchemaDialect indicates an explicit declaration outside the
+// supported 2020-12 dialects used by this index.
+var ErrUnsupportedSchemaDialect = errors.New("unsupported OpenAPI schema dialect")
+
+// SchemaLocation identifies a schema by its physical location in the capture.
+// An empty document URI selects the entry document. The pointer uses decoded
+// RFC 6901 syntax, with an empty pointer identifying a whole schema document.
+type SchemaLocation struct {
+	DocumentURI string
+	JSONPointer string
+}
+
+// SchemaReferenceLimits bounds the work and retained text of indexing. Root
+// declarations and unique indexed schemas each fit MaxSchemas. MaxIndexBytes
+// charges full pointers, identifier text and URI keys, and anchor names.
+type SchemaReferenceLimits struct {
+	MaxSchemas    int
+	MaxIndexBytes int
+}
+
+// SchemaReferenceResolver resolves schema links against selected schemas in a
+// captured document resolver. It is read-only after indexing and safe for
+// concurrent lookups. The two index types share the immutable document data.
+type SchemaReferenceResolver struct {
+	documents *ReferenceResolver
+	schemas   map[schemaLocation]indexedSchema
+	scopes    map[*referenceDocument]*schemaScope // Scope reached via a document alias.
+	ids       map[string]*schemaScope             // Scope reached via a canonical $id.
+}
+
+// schemaLocation identifies one node using the shared document object, so
+// alternate URIs for that document map to the same location.
+type schemaLocation struct {
+	document *referenceDocument
+	pointer  string
+}
+
+// schemaScope is the document or nested resource that supplies the reference
+// base and its anchor namespace. root makes pointers relative to that resource.
+type schemaScope struct {
+	root    schemaLocation
+	base    *url.URL
+	value   any
+	anchors map[string]string // Decoded anchor name to physical schema pointer.
+}
+
+// indexedSchema associates a recognized schema value with its lexical scope.
+type indexedSchema struct {
+	value any
+	scope *schemaScope
+}
+
+// Resolve follows one schema URI reference from an indexed physical location.
+// Pointers and anchor names are interpreted within the selected resource.
+// The result retains its physical location and the target's own lexical base.
+// This is static lookup, including the static target of a dynamic anchor.
+// It preserves any links inside the target for the compiler to handle.
+func (r *SchemaReferenceResolver) Resolve(
+	ctx context.Context,
+	from SchemaLocation,
+	reference string,
+) (*ReferenceTarget, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+
+	document, err := r.documents.documentByURI(from.DocumentURI)
+	if err != nil {
+		return nil, err
+	}
+
+	schema, ok := r.schemas[schemaLocation{document, from.JSONPointer}]
+	if !ok {
+		return nil, ErrReferenceTargetNotFound
+	}
+
+	ref, err := parseReferenceURI(reference)
+	if err != nil {
+		return nil, err
+	}
+
+	resolved, err := resolveDocumentURI(schema.scope.base, ref)
+	if err != nil {
+		return nil, err
+	}
+
+	scope := schema.scope
+	if resolved.IsAbs() {
+		scope, err = r.scopeByURI(resolved)
+		if err != nil {
+			return nil, err
+		}
+	}
+
+	target, err := scope.targetLocation(ctx, resolved.Fragment)
+	if err != nil {
+		return nil, err
+	}
+
+	indexed, ok := r.schemas[target]
+	if !ok {
+		return nil, ErrReferenceTargetNotFound
+	}
+
+	return newReferenceTarget(
+		ctx,
+		target.document,
+		indexed.scope.base,
+		target.pointer,
+		indexed.value,
+	)
+}
+
+// scopeByURI accepts either a schema resource ID or a captured document alias.
+// A captured document without selected schemas cannot supply a schema target.
+func (r *SchemaReferenceResolver) scopeByURI(uri *url.URL) (*schemaScope, error) {
+	key := documentURIKey(uri)
+	if scope := r.ids[key]; scope != nil {
+		return scope, nil
+	}
+
+	document := r.documents.documents[key]
+	if document == nil {
+		return nil, ErrReferenceDocumentNotFound
+	}
+
+	scope := r.scopes[document]
+	if scope == nil {
+		return nil, ErrReferenceTargetNotFound
+	}
+
+	return scope, nil
+}
+
+// targetLocation expands a resource-relative pointer to a physical location.
+// Only anchors declared within this resource can match a plain name fragment.
+func (s *schemaScope) targetLocation(
+	ctx context.Context,
+	fragment string,
+) (schemaLocation, error) {
+	target := s.root
+
+	if fragment == "" {
+		return target, nil
+	}
+	if strings.HasPrefix(fragment, "/") {
+		// Reuse strict pointer traversal for escape and array index validation.
+		if _, err := referencePointer(ctx, s.value, fragment); err != nil {
+			return schemaLocation{}, err
+		}
+		target.pointer += fragment
+		return target, nil
+	}
+
+	pointer, ok := s.anchors[fragment]
+	if !ok {
+		return schemaLocation{}, ErrReferenceTargetNotFound
+	}
+
+	target.pointer = pointer
+
+	return target, nil
+}
