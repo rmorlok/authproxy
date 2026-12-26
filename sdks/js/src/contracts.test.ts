@@ -14,7 +14,7 @@ import {
   ConnectionSetupResponseType,
   ConnectionState,
 } from './connections';
-import { Connector, ConnectorReleaseState } from './connectors';
+import { Connector, ConnectorReleaseState, ConnectorState } from './connectors';
 import { Key, KeyMaterialType, KeyState, KeyUsage } from './keys';
 import { Namespace, NamespaceState } from './namespaces';
 import { Notification, NotificationLevel, NotificationState } from './notifications';
@@ -67,7 +67,7 @@ const connector = {
     release: { desiredState: ConnectorReleaseState.PRIMARY },
     definition: { displayName: 'Provider', auth: { type: 'no-auth' } },
   },
-  status: { release: { state: ConnectorReleaseState.PRIMARY } },
+  status: { state: ConnectorState.ACTIVE, release: { state: ConnectorReleaseState.PRIMARY } },
 } satisfies Connector;
 
 const connection = {
@@ -170,6 +170,9 @@ describe('v1alpha1 managed resource contracts', () => {
     expect(resources.every(({ apiVersion }) => apiVersion === API_VERSION)).toBe(true);
     expect(connection.spec.connectorRef.generation).toBe(2);
     expect(connector.metadata.generation).toBe(2);
+    // Lifecycle and release reflect the connector and its selected generation.
+    expect(connector.status.state).toBe('active');
+    expect(connector.status.release.state).toBe('primary');
   });
 
   it('round trips optional metadata and status without flattening them', () => {

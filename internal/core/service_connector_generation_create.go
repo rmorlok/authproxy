@@ -65,7 +65,7 @@ func (s *service) CreateConnector(
 		WithDefinition(&normalized.Spec.Definition).
 		WithId(id).
 		WithGeneration(1).
-		WithState(state).
+		WithGenerationState(state).
 		Build()
 	if err != nil {
 		return nil, fmt.Errorf("failed to build connector generation: %w", err)
@@ -148,7 +148,7 @@ func (s *service) CreateDraftConnectorGeneration(
 		WithDefinition(def).
 		WithId(id).
 		WithGeneration(newGeneration).
-		WithState(database.ConnectorGenerationStateDraft).
+		WithGenerationState(database.ConnectorGenerationStateDraft).
 		Build()
 	if err != nil {
 		return nil, fmt.Errorf("failed to build connector generation: %w", err)
@@ -240,7 +240,7 @@ func (s *service) CreateConnectorGeneration(
 	}
 
 	if desiredState == cschema.ConnectorReleaseStatePrimary {
-		if err := created.SetState(
+		if err := created.SetGenerationState(
 			ctx,
 			database.ConnectorGenerationStatePrimary,
 		); err != nil {

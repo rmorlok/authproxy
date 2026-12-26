@@ -309,16 +309,6 @@ definitions:
       desiredState:
         type: string
     type: object
-  connectors.ConnectorReleaseStatus:
-    properties:
-      state:
-        type: string
-    type: object
-  connectors.ConnectorStatus:
-    properties:
-      release:
-        $ref: '#/definitions/connectors.ConnectorReleaseStatus'
-    type: object
   key.KeyStatus:
     properties:
       keyDataConfigured:
@@ -805,7 +795,9 @@ definitions:
       spec:
         $ref: '#/definitions/openapi.ConnectorSpecJson'
       status:
-        $ref: '#/definitions/connectors.ConnectorStatus'
+        allOf:
+        - $ref: '#/definitions/openapi.ConnectorStatusJson'
+        readOnly: true
     required:
     - apiVersion
     - kind
@@ -820,6 +812,18 @@ definitions:
         - primary
         type: string
     type: object
+  openapi.ConnectorReleaseStatusJson:
+    properties:
+      state:
+        enum:
+        - draft
+        - primary
+        - active
+        - archived
+        type: string
+    required:
+    - state
+    type: object
   openapi.ConnectorSpecJson:
     properties:
       definition:
@@ -833,6 +837,20 @@ definitions:
         type: object
       release:
         $ref: '#/definitions/openapi.ConnectorReleaseSpecPatchJson'
+    type: object
+  openapi.ConnectorStatusJson:
+    properties:
+      release:
+        $ref: '#/definitions/openapi.ConnectorReleaseStatusJson'
+      state:
+        enum:
+        - active
+        - destroying
+        - destroyed
+        type: string
+    required:
+    - release
+    - state
     type: object
   openapi.DryRunMatchJson:
     properties:
@@ -2850,7 +2868,9 @@ definitions:
       spec:
         $ref: '#/definitions/openapi.ConnectorSpecJson'
       status:
-        $ref: '#/definitions/connectors.ConnectorStatus'
+        allOf:
+        - $ref: '#/definitions/openapi.ConnectorStatusJson'
+        readOnly: true
     required:
     - apiVersion
     - kind
@@ -2899,8 +2919,6 @@ definitions:
         $ref: '#/definitions/meta.ObjectMetaPatch'
       spec:
         $ref: '#/definitions/openapi.ConnectorSpecPatchJson'
-      status:
-        $ref: '#/definitions/connectors.ConnectorStatus'
     required:
     - apiVersion
     - kind
@@ -5647,9 +5665,22 @@ paths:
         in: query
         name: limit
         type: integer
-      - description: Filter by connector state
+      - description: Filter by generation release state
+        enum:
+        - draft
+        - primary
+        - active
+        - archived
         in: query
         name: state
+        type: string
+      - description: Filter by connector lifecycle state
+        enum:
+        - active
+        - destroying
+        - destroyed
+        in: query
+        name: connectorState
         type: string
       - description: Filter by namespace
         in: query
@@ -5959,9 +5990,22 @@ paths:
         in: query
         name: limit
         type: integer
-      - description: Filter by generation state
+      - description: Filter by generation release state
+        enum:
+        - draft
+        - primary
+        - active
+        - archived
         in: query
         name: state
+        type: string
+      - description: Filter by connector lifecycle state
+        enum:
+        - active
+        - destroying
+        - destroyed
+        in: query
+        name: connectorState
         type: string
       - description: Filter by namespace
         in: query

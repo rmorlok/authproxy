@@ -2374,7 +2374,7 @@ func TestConnectorLabelChangePropagation(t *testing.T) {
 			Name:                "drive",
 			Generation:          1,
 			Namespace:           "root.cv",
-			State:               ConnectorGenerationStateDraft,
+			GenerationState:     ConnectorGenerationStateDraft,
 			Labels:              Labels{"type": "google-drive"},
 			EncryptedDefinition: encfield.EncryptedField{ID: apid.MustParse("dek_test000000000001"), Data: "d"},
 		}))
@@ -2398,7 +2398,7 @@ func TestConnectorLabelChangePropagation(t *testing.T) {
 			Id:                  cvID,
 			Generation:          1,
 			Namespace:           "root.cv",
-			State:               ConnectorGenerationStateDraft,
+			GenerationState:     ConnectorGenerationStateDraft,
 			Labels:              Labels{"type": "slack", "extra": "x"},
 			EncryptedDefinition: encfield.EncryptedField{ID: apid.MustParse("dek_test000000000001"), Data: "d2"},
 		}))
@@ -2431,7 +2431,7 @@ func TestReconcileCarryForwardLabels(t *testing.T) {
 		cvID := apid.New(apid.PrefixConnector)
 		require.NoError(t, db.UpsertConnectorGeneration(ctx, &ConnectorWithDefinition{
 			Id: cvID, Name: "recon-connector", Generation: 1, Namespace: "root.recon",
-			State: ConnectorGenerationStateDraft, Labels: Labels{"type": "google-drive"},
+			GenerationState: ConnectorGenerationStateDraft, Labels: Labels{"type": "google-drive"},
 			EncryptedDefinition: encfield.EncryptedField{ID: apid.MustParse("dek_test000000000001"), Data: "d"},
 		}))
 		connID := apid.New(apid.PrefixConnection)

@@ -25,11 +25,14 @@ spec:
     auth:
       type: no-auth
 status:
+  state: active
   release:
     state: primary
 ```
 
-Configuration may use `metadata.id` or `metadata.name` to identify a connector and may set `metadata.generation` explicitly. It must omit `status`, which is server-owned. Connector API create and response bodies use `Connector` directly, while updates use the presence-aware `ConnectorPatch`; only endpoint-specific lifecycle actions remain in `internal/schema/api`.
+`status.state` reports the logical connector's lifecycle (`active`, `destroying`, or `destroyed`) across all generations. `status.release.state` describes only the selected generation. For example, an active connector can have a draft generation.
+
+Configuration may use `metadata.id` or `metadata.name` to identify a connector and may set `metadata.generation` explicitly. Configuration and API writes must omit the server-owned `status`. Connector API create and response bodies use `Connector` directly, while updates use the presence-aware `ConnectorPatch`. Endpoint-specific lifecycle actions live in `internal/schema/api`.
 
 Connector-author setup-flow guidance lives in [`docs/src/content/docs/integration/connector-setup-flow.md`](../../../../docs/src/content/docs/integration/connector-setup-flow.md). Shared predicate behavior for setup steps, OAuth scopes, and probes lives in [`docs/src/content/docs/integration/connector-predicates.md`](../../../../docs/src/content/docs/integration/connector-predicates.md).
 

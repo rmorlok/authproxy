@@ -14,19 +14,21 @@ import (
 	"github.com/rmorlok/authproxy/internal/schema/resources/meta"
 )
 
+// Connector presents one definition generation of a logical test connector.
 type Connector struct {
-	Id          apid.ID
-	Namespace   string
-	Name        common.ResourceName
-	Generation  uint64
-	State       database.ConnectorGenerationState
-	Type        string
-	Hash        string
-	CreatedAt   time.Time
-	UpdatedAt   time.Time
-	Labels      map[string]string
-	Annotations map[string]string
-	Definition  *cschema.ConnectorDefinition
+	Id              apid.ID
+	Namespace       string
+	Name            common.ResourceName
+	Generation      uint64
+	ConnectorState  database.ConnectorState
+	GenerationState database.ConnectorGenerationState
+	Type            string
+	Hash            string
+	CreatedAt       time.Time
+	UpdatedAt       time.Time
+	Labels          map[string]string
+	Annotations     map[string]string
+	Definition      *cschema.ConnectorDefinition
 }
 
 func (m *Connector) GetId() apid.ID {
@@ -45,8 +47,17 @@ func (m *Connector) GetGeneration() uint64 {
 	return m.Generation
 }
 
-func (m *Connector) GetState() database.ConnectorGenerationState {
-	return m.State
+// GetConnectorState defaults a fixture without an explicit lifecycle to active.
+func (m *Connector) GetConnectorState() database.ConnectorState {
+	if m.ConnectorState == "" {
+		return database.ConnectorStateActive
+	}
+	return m.ConnectorState
+}
+
+// GetGenerationState returns the release state of the mocked generation.
+func (m *Connector) GetGenerationState() database.ConnectorGenerationState {
+	return m.GenerationState
 }
 
 func (m *Connector) GetType() string {
@@ -77,8 +88,9 @@ func (m *Connector) GetDefinition() *cschema.ConnectorDefinition {
 	return m.Definition
 }
 
+// GetResource projects both lifecycle and release state like a persisted connector.
 func (m *Connector) GetResource() *cschema.Connector {
-	observed := cschema.ConnectorReleaseState(m.State)
+	observed := cschema.ConnectorReleaseState(m.GenerationState)
 	definition := cschema.ConnectorDefinition{}
 	if m.Definition != nil {
 		definition = *m.Definition.Clone()
@@ -100,13 +112,15 @@ func (m *Connector) GetResource() *cschema.Connector {
 			Definition: definition,
 		},
 		Status: &cschema.ConnectorStatus{
+			State:   cschema.ConnectorState(m.GetConnectorState()),
 			Release: cschema.ConnectorReleaseStatus{State: observed},
 		},
 	}
 }
 
-func (m *Connector) SetState(_ context.Context, state database.ConnectorGenerationState) error {
-	m.State = state
+// SetGenerationState updates only the mocked generation's release state.
+func (m *Connector) SetGenerationState(_ context.Context, state database.ConnectorGenerationState) error {
+	m.GenerationState = state
 	return nil
 }
 

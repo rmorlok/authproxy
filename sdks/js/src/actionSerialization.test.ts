@@ -13,11 +13,13 @@ import { API_VERSION, objectReference } from './common';
 import {
   archiveConnector,
   ConnectorReleaseState,
+  ConnectorState,
   createConnectorGeneration,
   disconnectAllConnectorConnections,
   forceConnectorGenerationState,
   getConnectorGeneration,
   listConnectorGenerations,
+  listConnectors,
   updateConnectorGeneration,
 } from './connectors';
 import {
@@ -38,6 +40,18 @@ describe('v1alpha1 action serialization', () => {
     patchMock.mockReset();
     postMock.mockReset();
     putMock.mockReset();
+  });
+
+  it('sends independent lifecycle and generation state filters on both connector lists', () => {
+    // The same logical connector may still have an active generation during cleanup.
+    const filters = {connectorState: ConnectorState.DESTROYING, state: ConnectorReleaseState.ACTIVE};
+    listConnectors(filters);
+    listConnectorGenerations('cxr_test', filters);
+
+    // Preserve the existing state parameter alongside the new lifecycle filter.
+    const params = {connectorState: 'destroying', state: 'active'};
+    expect(getMock).toHaveBeenCalledWith('/api/v1/connectors', {params});
+    expect(getMock).toHaveBeenCalledWith('/api/v1/connectors/cxr_test/generations', {params});
   });
 
   it('uses generation paths for connector generation operations', () => {

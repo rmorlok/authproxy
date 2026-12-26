@@ -20,6 +20,8 @@ import (
 	"github.com/rmorlok/authproxy/internal/util/pagination"
 )
 
+// ConnectorGenerationState is the release state of one definition. Promotion
+// and archival do not change the logical connector's lifecycle.
 type ConnectorGenerationState string
 
 type ConnectorGenerationId struct {
@@ -287,7 +289,7 @@ func (s *service) UpsertConnectorGeneration(ctx context.Context, cv *ConnectorWi
 		return validationErr
 	}
 
-	if cv.State != ConnectorGenerationStateDraft && cv.State != ConnectorGenerationStatePrimary {
+	if cv.GenerationState != ConnectorGenerationStateDraft && cv.GenerationState != ConnectorGenerationStatePrimary {
 		return errors.New("can only upsert connector generation as draft or primary")
 	}
 
@@ -321,7 +323,7 @@ func (s *service) UpsertConnectorGeneration(ctx context.Context, cv *ConnectorWi
 			}
 
 			result, err := sqb.Update(ConnectorGenerationsTable).
-				Set("state", cv.State).
+				Set("state", cv.GenerationState).
 				Set("encrypted_definition", cv.EncryptedDefinition).
 				Set("updated_at", now).
 				Set("encrypted_at", cv.EncryptedAt).
@@ -383,7 +385,7 @@ func (s *service) UpsertConnectorGeneration(ctx context.Context, cv *ConnectorWi
 			cv.DefinitionUpdatedAt = definitionGeneration.UpdatedAt
 		}
 
-		if cv.State == ConnectorGenerationStatePrimary {
+		if cv.GenerationState == ConnectorGenerationStatePrimary {
 			// New primary generation, update any previous primary to active
 			result, err := sqb.Update(ConnectorGenerationsTable).
 				Set("state", ConnectorGenerationStateActive).
@@ -408,9 +410,9 @@ func (s *service) UpsertConnectorGeneration(ctx context.Context, cv *ConnectorWi
 			s.logger.Debug("updated connector generations from primary to active", "count", count)
 
 			// Writing a primary generation of an existing connector promotes it,
-			// and demotes any previous primary, so the connector's lifecycle
-			// state changed alongside its definition. A new connector's Created
-			// already covers its first primary.
+			// and demotes any previous primary. The State event covers these
+			// release changes even while the connector itself remains active.
+			// A new connector's Created already covers its first primary.
 			if aspects&ResourceChangeAspectCreated == 0 {
 				aspects |= ResourceChangeAspectState
 			}
@@ -433,8 +435,7 @@ func (s *service) SetConnectorGenerationState(ctx context.Context, id apid.ID, g
 		sqb := s.sq.RunWith(tx)
 		now := apctx.GetClock(ctx).Now()
 
-		// A generation's state is part of its connector's lifecycle, so the
-		// change is recorded against the connector.
+		// Generations share their connector's outbox identity.
 		touched, err := changes.updateOneAndRecord(
 			s.sq.Update(ConnectorsTable).
 				Set("updated_at", now).
@@ -510,7 +511,7 @@ func (s *service) SetConnectorGenerationState(ctx context.Context, id apid.ID, g
 	})
 }
 
-// DeleteConnector soft-deletes the logical connector, hiding all of its
+// DeleteConnector marks the logical connector destroyed, hiding all of its
 // definition generations while retaining their history until the connector is
 // hard-purged. Returns ErrNotFound if the logical connector is not live.
 func (s *service) DeleteConnector(ctx context.Context, id apid.ID) error {
@@ -524,6 +525,7 @@ func (s *service) DeleteConnector(ctx context.Context, id apid.ID) error {
 
 		deleted, err := changes.updateOneAndRecord(
 			s.sq.Update(ConnectorsTable).
+				Set("state", ConnectorStateDestroyed).
 				Set("updated_at", now).
 				Set("deleted_at", now).
 				Where(sq.Eq{"id": id, "deleted_at": nil}),
@@ -645,6 +647,8 @@ type ListConnectorGenerationsBuilder interface {
 	ResumeAfter(position string) ListConnectorGenerationsBuilder
 	ForId(apid.ID) ListConnectorGenerationsBuilder
 	ForGeneration(uint64) ListConnectorGenerationsBuilder
+	ForConnectorState(ConnectorState) ListConnectorGenerationsBuilder
+	// ForState and ForStates filter each generation's release state.
 	ForState(ConnectorGenerationState) ListConnectorGenerationsBuilder
 	ForStates([]ConnectorGenerationState) ListConnectorGenerationsBuilder
 	ForNamespaceMatcher(string) ListConnectorGenerationsBuilder
@@ -660,6 +664,7 @@ type ListConnectorGenerationsBuilder interface {
 // serialized into encrypted cursors, so field JSON names are part of the cursor format.
 type listConnectorGenerationsFilters struct {
 	s                 *service                   `json:"-"`
+	ConnectorStateVal *ConnectorState            `json:"connectorState,omitempty"`
 	StatesVal         []ConnectorGenerationState `json:"states,omitempty"`
 	NamespaceMatchers []string                   `json:"namespaceMatchers,omitempty"`
 	// IdsVal restricts to generations of these connectors.
@@ -691,6 +696,12 @@ func (l *listConnectorGenerationsFilters) OverrideLimit(limit int32) {
 // ResumeAfter selects key order by generation row id, continuing after position.
 func (l *listConnectorGenerationsFilters) ResumeAfter(position string) ListConnectorGenerationsBuilder {
 	l.listPaging.resumeAfter(position)
+	return l
+}
+
+// ForConnectorState selects generations by their logical connector's lifecycle.
+func (l *listConnectorGenerationsFilters) ForConnectorState(state ConnectorState) ListConnectorGenerationsBuilder {
+	l.ConnectorStateVal = &state
 	return l
 }
 
@@ -773,6 +784,7 @@ func (l *listConnectorGenerationsFilters) FromCursor(ctx context.Context, cursor
 	return l, nil
 }
 
+// applyRestrictions filters the joined connector and generation rows before paging.
 func (l *listConnectorGenerationsFilters) applyRestrictions(ctx context.Context) sq.SelectBuilder {
 	q := l.s.selectConnectorGenerations()
 
@@ -795,6 +807,10 @@ func (l *listConnectorGenerationsFilters) applyRestrictions(ctx context.Context)
 
 	if l.NameVal != nil {
 		q = q.Where(sq.Eq{"c.name": *l.NameVal})
+	}
+
+	if l.ConnectorStateVal != nil {
+		q = q.Where(sq.Eq{"c.state": *l.ConnectorStateVal})
 	}
 
 	if len(l.StatesVal) > 0 {

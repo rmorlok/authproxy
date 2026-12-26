@@ -48,7 +48,8 @@ func TestWrapConnector(t *testing.T) {
 		Id:                  connectorId,
 		Generation:          1,
 		Labels:              map[string]string{"type": "test-connector"},
-		State:               database.ConnectorGenerationStateDraft,
+		ConnectorState:      database.ConnectorStateActive,
+		GenerationState:     database.ConnectorGenerationStateDraft,
 		EncryptedDefinition: encfield.EncryptedField{ID: "dek_test", Data: "encrypted-data"},
 	}
 
@@ -77,7 +78,8 @@ func TestConnector_GetDefinition(t *testing.T) {
 		Id:                  connectorId,
 		Generation:          1,
 		Labels:              map[string]string{"type": "test-connector"},
-		State:               database.ConnectorGenerationStateDraft,
+		ConnectorState:      database.ConnectorStateActive,
+		GenerationState:     database.ConnectorGenerationStateDraft,
 		EncryptedDefinition: encfield.EncryptedField{ID: "dek_test", Data: "encrypted-data"},
 	}
 
@@ -107,7 +109,10 @@ func TestConnector_GetDefinition(t *testing.T) {
 	assert.Equal(t, result, result2)
 }
 
+// TestConnector_GetResource checks that the logical lifecycle and release
+// remain distinct on the public resource, including for retired definitions.
 func TestConnector_GetResource(t *testing.T) {
+	// The selected generation is already retired while connector cleanup runs.
 	createdAt := time.Date(2026, time.September, 5, 14, 0, 0, 0, time.UTC)
 	updatedAt := createdAt.Add(time.Minute)
 	id := apid.MustParse("cxr_testresource00001")
@@ -119,19 +124,21 @@ func TestConnector_GetResource(t *testing.T) {
 	annotations := database.Annotations{"example.com/owner": "integrations"}
 	c := &Connector{
 		ConnectorWithDefinition: database.ConnectorWithDefinition{
-			Id:          id,
-			Name:        "test-connector",
-			Namespace:   "root.acme",
-			Generation:  3,
-			State:       database.ConnectorGenerationStateArchived,
-			Labels:      labels,
-			Annotations: annotations,
-			CreatedAt:   createdAt,
-			UpdatedAt:   updatedAt,
+			Id:              id,
+			Name:            "test-connector",
+			Namespace:       "root.acme",
+			Generation:      3,
+			ConnectorState:  database.ConnectorStateDestroying,
+			GenerationState: database.ConnectorGenerationStateArchived,
+			Labels:          labels,
+			Annotations:     annotations,
+			CreatedAt:       createdAt,
+			UpdatedAt:       updatedAt,
 		},
 		def: definition,
 	}
 
+	// The observed states are independent and the generation keeps its release intent.
 	resource := c.GetResource()
 	require.Equal(t, cschema.ConnectorKind, resource.Kind)
 	require.Equal(t, id.String(), resource.Metadata.ID)
@@ -141,16 +148,46 @@ func TestConnector_GetResource(t *testing.T) {
 	require.Equal(t, createdAt, *resource.Metadata.CreatedAt)
 	require.Equal(t, updatedAt, *resource.Metadata.UpdatedAt)
 	require.Equal(t, cschema.ConnectorReleaseStatePrimary, resource.Spec.Release.DesiredState)
+	require.Equal(t, cschema.ConnectorStateDestroying, resource.Status.State)
 	require.Equal(t, cschema.ConnectorReleaseStateArchived, resource.Status.Release.State)
 	require.Equal(t, definition, &resource.Spec.Definition)
 	require.NoError(t, resource.ValidateFor(meta.ValidationModeResponse, nil))
 
+	// Mutating the rendered resource leaves the stored values unchanged.
 	resource.Metadata.Labels["team"] = "changed"
 	resource.Metadata.Annotations["example.com/owner"] = "changed"
 	resource.Spec.Definition.Description = "changed"
 	require.Equal(t, "platform", labels["team"])
 	require.Equal(t, "integrations", annotations["example.com/owner"])
 	require.Equal(t, "A test connector", definition.Description)
+}
+
+// TestConnector_SetGenerationState ensures a release write only changes the
+// selected generation in memory, and only after a successful database update.
+func TestConnector_SetGenerationState(t *testing.T) {
+	// The connector is being destroyed and the last active generation can retire.
+	ctx := context.Background()
+	s, db, _, _, _, _ := FullMockService(t, gomock.NewController(t))
+	id := apid.New(apid.PrefixConnector)
+	c := wrapConnector(database.ConnectorWithDefinition{
+		Id: id, Generation: 2,
+		ConnectorState:  database.ConnectorStateDestroying,
+		GenerationState: database.ConnectorGenerationStateActive,
+	}, s)
+
+	// A failed attempt must leave the loaded state untouched.
+	archived := database.ConnectorGenerationStateArchived
+	writeErr := errors.New("write failed")
+	db.EXPECT().SetConnectorGenerationState(ctx, id, uint64(2), archived).Return(writeErr)
+	require.ErrorIs(t, c.SetGenerationState(ctx, archived), writeErr)
+	require.Equal(t, database.ConnectorGenerationStateActive, c.GetGenerationState())
+	require.Equal(t, database.ConnectorStateDestroying, c.GetConnectorState())
+
+	// The retry retires the generation while the logical connector is still destroying.
+	db.EXPECT().SetConnectorGenerationState(ctx, id, uint64(2), archived).Return(nil)
+	require.NoError(t, c.SetGenerationState(ctx, archived))
+	require.Equal(t, archived, c.GetGenerationState())
+	require.Equal(t, database.ConnectorStateDestroying, c.GetConnectorState())
 }
 
 func TestConnector_GetHashDerivesFromEncryptedDefinition(t *testing.T) {
@@ -192,7 +229,8 @@ func TestConnector_SetDefinition(t *testing.T) {
 		Id:                  connectorId,
 		Generation:          1,
 		Labels:              map[string]string{"type": "test-connector"},
-		State:               database.ConnectorGenerationStateDraft,
+		ConnectorState:      database.ConnectorStateActive,
+		GenerationState:     database.ConnectorGenerationStateDraft,
 		EncryptedDefinition: encfield.EncryptedField{ID: "dek_test", Data: "encrypted-data"},
 	}
 
@@ -394,7 +432,8 @@ func NewTestConnector(c cschema.ConnectorDefinition) *Connector {
 		Id:                  connectorId,
 		Generation:          1,
 		Labels:              map[string]string{"type": "test-connector"},
-		State:               database.ConnectorGenerationStatePrimary,
+		ConnectorState:      database.ConnectorStateActive,
+		GenerationState:     database.ConnectorGenerationStatePrimary,
 		EncryptedDefinition: encryptedDefinition,
 	}
 

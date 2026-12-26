@@ -90,11 +90,12 @@ The [current archive workflow](https://github.com/rmorlok/authproxy/blob/d374ca0
 leaves archived connectors readable. The new workflow owns the entire
 lifecycle for both direct requests and namespace cleanup.
 
-1. **Prepare generations.** Lock the connector, archive drafts and demote
-   the primary to active. The logical connector currently has no lifecycle
-   state. Add an internal `destroying` flag on both database providers and
-   set it in this transaction, recording a State change. Check it under the
-   same connector lock in connection creation (including pinned generations),
+1. **Prepare generations.** Lock the logical connector, transition its
+   `state` from `active` to `destroying`, archive drafts and demote the
+   primary to active. Record one State change in this transaction. The
+   connector lifecycle appears in `status.state`. Each generation retains
+   its own `status.release.state` while disconnection proceeds. Require
+   an active connector under the same lock in connection creation (including pinned generations),
    generation creation, promotion, restore and force-state. This prevents
    later writes from reopening a connector after preparation releases its
    lock. Keep existing definitions available to disconnect workflows.
@@ -112,8 +113,8 @@ lifecycle for both direct requests and namespace cleanup.
    and no live connection remains, then use the
    [DeleteConnector](https://github.com/rmorlok/authproxy/blob/d374ca06/internal/database/connector_generation.go#L513-L554)
    write path. Extract a helper that shares the verification transaction.
-   Set `deleted_at` on the logical connector and all its live
-   generations together. Record one connector Deleted change. A blocker
+   Set the logical connector's state to `destroyed` and write `deleted_at`
+   on it and all its live generations together. Record one connector Deleted change. A blocker
    sends the workflow back to cleanup. Retrying a committed delete succeeds
    without moving timestamps or duplicating events.
 

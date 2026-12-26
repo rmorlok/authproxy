@@ -39,7 +39,7 @@ func toolSetJavascriptConnector(t *testing.T, r *toolSetReconcileTest, connectio
 	require.NoError(t, err)
 	require.NoError(t, r.db.UpsertConnectorGeneration(r.ctx, &database.ConnectorWithDefinition{
 		Id: connection.ConnectorId, Namespace: connection.Namespace,
-		Generation: generation, State: database.ConnectorGenerationStatePrimary,
+		Generation: generation, GenerationState: database.ConnectorGenerationStatePrimary,
 		EncryptedDefinition: encrypted,
 	}))
 }
@@ -192,7 +192,7 @@ func TestToolSetJavaScriptAllowsEditedHelpers(t *testing.T) {
 	require.NoError(t, err)
 	connector := &database.ConnectorWithDefinition{
 		Id: connection.ConnectorId, Namespace: connection.Namespace,
-		Generation: 1, State: database.ConnectorGenerationStateDraft, EncryptedDefinition: encrypted,
+		Generation: 1, GenerationState: database.ConnectorGenerationStateDraft, EncryptedDefinition: encrypted,
 	}
 	require.NoError(t, r.db.UpsertConnectorGeneration(r.ctx, connector))
 	template := javascriptToolTemplate("lookup", `if (!selected()) throw "bad helper"; async function execute() { return true; }`)

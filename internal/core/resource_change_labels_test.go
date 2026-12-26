@@ -72,7 +72,7 @@ func TestLabelChangeSubscribers(t *testing.T) {
 			Id:                  connectorId,
 			Generation:          1,
 			Namespace:           "root.team_a",
-			State:               database.ConnectorGenerationStateDraft,
+			GenerationState:     database.ConnectorGenerationStateDraft,
 			Labels:              map[string]string{"type": "calendar"},
 			EncryptedDefinition: encfield.EncryptedField{ID: apid.MustParse("dek_test000000000001"), Data: "d"},
 		}))

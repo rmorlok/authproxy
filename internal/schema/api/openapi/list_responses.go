@@ -87,16 +87,27 @@ type ConnectorSpecJson struct {
 	Definition map[string]interface{}       `json:"definition" swaggertype:"object"`
 }
 
+// ConnectorReleaseStatusJson describes the release of the selected definition.
+type ConnectorReleaseStatusJson struct {
+	State string `json:"state" binding:"required" enums:"draft,primary,active,archived"`
+}
+
+// ConnectorStatusJson distinguishes the shared lifecycle from each generation's release.
+type ConnectorStatusJson struct {
+	State   string                     `json:"state" binding:"required" enums:"active,destroying,destroyed"`
+	Release ConnectorReleaseStatusJson `json:"release" binding:"required"`
+}
+
 // ConnectorJson documents one logical connector generation. Every connector
 // endpoint uses this same kind; metadata.generation selects the generation.
 //
 //	@Description	Kubernetes-style Connector resource
 type ConnectorJson struct {
-	APIVersion string                   `json:"apiVersion" binding:"required" enums:"authproxy.net/v1alpha1" example:"authproxy.net/v1alpha1"`
-	Kind       string                   `json:"kind" binding:"required" enums:"Connector" example:"Connector"`
-	Metadata   meta.ObjectMeta          `json:"metadata" binding:"required"`
-	Spec       ConnectorSpecJson        `json:"spec" binding:"required"`
-	Status     *cschema.ConnectorStatus `json:"status,omitempty"`
+	APIVersion string               `json:"apiVersion" binding:"required" enums:"authproxy.net/v1alpha1" example:"authproxy.net/v1alpha1"`
+	Kind       string               `json:"kind" binding:"required" enums:"Connector" example:"Connector"`
+	Metadata   meta.ObjectMeta      `json:"metadata" binding:"required"`
+	Spec       ConnectorSpecJson    `json:"spec" binding:"required"`
+	Status     *ConnectorStatusJson `json:"status,omitempty" readonly:"true"`
 }
 
 // ConnectorReleaseSpecPatchJson documents desired release-state updates.
@@ -114,11 +125,10 @@ type ConnectorSpecPatchJson struct {
 //
 //	@Description	Kubernetes-style Connector patch
 type ConnectorPatchJson struct {
-	APIVersion string                   `json:"apiVersion" binding:"required" enums:"authproxy.net/v1alpha1" example:"authproxy.net/v1alpha1"`
-	Kind       string                   `json:"kind" binding:"required" enums:"Connector" example:"Connector"`
-	Metadata   *meta.ObjectMetaPatch    `json:"metadata" binding:"required"`
-	Spec       *ConnectorSpecPatchJson  `json:"spec" binding:"required"`
-	Status     *cschema.ConnectorStatus `json:"status,omitempty"`
+	APIVersion string                  `json:"apiVersion" binding:"required" enums:"authproxy.net/v1alpha1" example:"authproxy.net/v1alpha1"`
+	Kind       string                  `json:"kind" binding:"required" enums:"Connector" example:"Connector"`
+	Metadata   *meta.ObjectMetaPatch   `json:"metadata" binding:"required"`
+	Spec       *ConnectorSpecPatchJson `json:"spec" binding:"required"`
 }
 
 // ListConnectorsResponseJson documents the paginated connector list response.

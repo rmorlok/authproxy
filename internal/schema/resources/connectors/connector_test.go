@@ -13,6 +13,8 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
+// testConnectorResource returns an active connector with one draft generation
+// selected for an API response.
 func testConnectorResource() Connector {
 	refreshInBackground := true
 	refreshDuration := common.HumanDuration{Duration: 5 * time.Minute}
@@ -57,6 +59,7 @@ func testConnectorResource() Connector {
 			},
 		},
 		Status: &ConnectorStatus{
+			State:   ConnectorStateActive,
 			Release: ConnectorReleaseStatus{State: ConnectorReleaseStateDraft},
 		},
 	}
@@ -114,7 +117,10 @@ func TestConnectorValidation(t *testing.T) {
 	require.ErrorContains(t, connector.Validate(nil), "status: is server-owned")
 }
 
+// TestConnectorValidationModesAndCreateDefaults exercises the transition from
+// user-supplied input to a resource with server-assigned identity and status.
 func TestConnectorValidationModesAndCreateDefaults(t *testing.T) {
+	// Omit identity, generation and status before validating the create request.
 	create := testConnectorResource()
 	create.Metadata.ID = ""
 	create.Metadata.Name = ""
@@ -131,9 +137,14 @@ func TestConnectorValidationModesAndCreateDefaults(t *testing.T) {
 	require.Equal(t, ConnectorReleaseStateDraft, normalized.Spec.Release.DesiredState)
 	require.Empty(t, create.Metadata.ID, "defaulting must not mutate the request")
 
-	normalized.Status = &ConnectorStatus{Release: ConnectorReleaseStatus{State: ConnectorReleaseStateDraft}}
+	// A newly created connector is active even while its first generation is a draft.
+	normalized.Status = &ConnectorStatus{
+		State:   ConnectorStateActive,
+		Release: ConnectorReleaseStatus{State: ConnectorReleaseStateDraft},
+	}
 	require.NoError(t, normalized.ValidateFor(meta.ValidationModeResponse, nil))
 
+	// Publishing changes the generation's release intent and observed state.
 	normalized.Status.Release.State = ConnectorReleaseStatePrimary
 	require.ErrorContains(t, normalized.ValidateFor(meta.ValidationModeResponse, nil), "must be draft")
 
@@ -141,6 +152,40 @@ func TestConnectorValidationModesAndCreateDefaults(t *testing.T) {
 	require.NoError(t, normalized.ValidateFor(meta.ValidationModeResponse, nil))
 	normalized.Status.Release.State = ConnectorReleaseStateArchived
 	require.NoError(t, normalized.ValidateFor(meta.ValidationModeResponse, nil))
+}
+
+// TestConnectorLifecycleState keeps connector lifecycle independent of the
+// generation's release and ensures callers cannot set either through status.
+func TestConnectorLifecycleState(t *testing.T) {
+	// An archived generation can belong to a connector at any lifecycle stage.
+	resource := testConnectorResource()
+	resource.Spec.Release.DesiredState = ConnectorReleaseStatePrimary
+	resource.Status.Release.State = ConnectorReleaseStateArchived
+	for _, mode := range []meta.ValidationMode{meta.ValidationModeResponse, meta.ValidationModePersistence} {
+		for _, state := range []ConnectorState{ConnectorStateActive, ConnectorStateDestroying, ConnectorStateDestroyed} {
+			resource.Status.State = state
+			require.NoError(t, resource.ValidateFor(mode, nil))
+		}
+
+		// A missing lifecycle state and release-only values are both invalid.
+		for _, invalid := range []ConnectorState{"", "primary", "archived"} {
+			resource.Status.State = invalid
+			require.ErrorContains(t, resource.ValidateFor(mode, nil), "status.state")
+		}
+	}
+
+	// Reject lifecycle values in the release field, and reject supplied
+	// status on both creation and patch requests.
+	resource.Status.State = ConnectorStateDestroying
+	resource.Status.Release.State = "destroying"
+	require.ErrorContains(t, resource.ValidateFor(meta.ValidationModeResponse, nil), "status.release.state")
+	resource.Status.Release.State = ConnectorReleaseStateActive
+	resource.Metadata.ID = ""
+	resource.Metadata.Generation = 0
+	require.ErrorContains(t, resource.ValidateFor(meta.ValidationModeCreate, nil), "status: is server-owned")
+	patch := NewConnectorPatch()
+	patch.Status = resource.Status
+	require.ErrorContains(t, patch.ValidateFor(meta.ValidationModeUpdate, nil), "status: is server-owned")
 }
 
 func TestConnectorDesiredReleaseStateForObserved(t *testing.T) {

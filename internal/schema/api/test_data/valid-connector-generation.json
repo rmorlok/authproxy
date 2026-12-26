@@ -25,6 +25,7 @@
     }
   },
   "status": {
+    "state": "active",
     "release": {
       "state": "draft"
     }

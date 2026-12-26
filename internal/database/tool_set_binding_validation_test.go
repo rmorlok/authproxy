@@ -34,7 +34,7 @@ func storeToolSetValidationConnector(t *testing.T, f *toolSetInventoryFixture, c
 		Id:                  connector.Id,
 		Namespace:           f.connection.Namespace,
 		Generation:          connector.Generation,
-		State:               ConnectorGenerationStateDraft,
+		GenerationState:     ConnectorGenerationStateDraft,
 		EncryptedDefinition: f.request.Tools[0].EncryptedDefinition,
 	}))
 }

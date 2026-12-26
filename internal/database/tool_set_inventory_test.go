@@ -243,7 +243,7 @@ func TestExplicitToolSetInventoryConnectorFence(t *testing.T) {
 					}
 					current := ConnectorWithDefinition{
 						Id: f.connection.ConnectorId, Namespace: f.connection.Namespace,
-						Generation: f.connection.ConnectorGeneration, State: ConnectorGenerationStatePrimary,
+						Generation: f.connection.ConnectorGeneration, GenerationState: ConnectorGenerationStatePrimary,
 						EncryptedDefinition: f.request.Tools[0].EncryptedDefinition,
 					}
 					require.NoError(t, f.db.UpsertConnectorGeneration(f.ctx, &current))
@@ -281,7 +281,7 @@ func TestExplicitToolSetInventoryConnectorFence(t *testing.T) {
 						require.NoError(t, f.db.SetConnectorGenerationState(f.ctx, current.Id,
 							current.Generation, ConnectorGenerationStateDraft))
 						if changed == "draft definition" {
-							current.State = ConnectorGenerationStateDraft
+							current.GenerationState = ConnectorGenerationStateDraft
 						}
 						require.NoError(t, f.db.UpsertConnectorGeneration(f.ctx, &current))
 					case "key rotation":
@@ -396,7 +396,7 @@ func TestExplicitToolSetInventoryConnectorLocks(t *testing.T) {
 			expected := &ConnectorGenerationId{Id: f.connection.ConnectorId, Generation: f.connection.ConnectorGeneration}
 			require.NoError(t, f.db.UpsertConnectorGeneration(f.ctx, &ConnectorWithDefinition{
 				Id: expected.Id, Namespace: f.connection.Namespace,
-				Generation: expected.Generation, State: ConnectorGenerationStatePrimary,
+				Generation: expected.Generation, GenerationState: ConnectorGenerationStatePrimary,
 				EncryptedDefinition: encfield.EncryptedField{
 					ID: apid.New(apid.PrefixDataEncryptionKey), Data: "e30=",
 				},

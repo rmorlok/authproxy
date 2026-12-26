@@ -20,10 +20,14 @@ func TestResourceListCommandsExposeExactNameFilter(t *testing.T) {
 	require.Equal(t, "cursor-1", connectionRequest.QueryParam.Get("continue"))
 	require.Empty(t, connectionRequest.QueryParam.Get("cursor"))
 
+	// The release and lifecycle filters must travel as separate parameters.
+	require.NotNil(t, connectorCommand.Flags().Lookup("connector-state"))
 	connectorRequest := resty.New().R()
-	setConnectorListQuery(connectorRequest, "salesforce", "primary", "crm", "name asc", "cursor-2")
+	setConnectorListQuery(connectorRequest, "salesforce", "primary", "active", "crm", "name asc", "cursor-2")
 	require.Equal(t, "salesforce", connectorRequest.QueryParam.Get("name"))
 	require.Equal(t, "crm", connectorRequest.QueryParam.Get("type"))
+	require.Equal(t, "primary", connectorRequest.QueryParam.Get("state"))
+	require.Equal(t, "active", connectorRequest.QueryParam.Get("connectorState"))
 	require.Equal(t, "cursor-2", connectorRequest.QueryParam.Get("continue"))
 	require.Empty(t, connectorRequest.QueryParam.Get("cursor"))
 }

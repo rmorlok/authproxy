@@ -205,12 +205,13 @@ func (h *ResourceSnapshotTaskHandler) snapshotConnectors(ctx context.Context, sa
 			for _, connector := range page.Results {
 				connector := connector
 				samples = append(samples, &ConnectorResourceSample{
-					SampledAt:           sampledAt,
-					ResourceType:        ResourceTypeConnector,
-					ResourceID:          connector.Id,
-					Namespace:           connector.Namespace,
-					Labels:              connector.Labels,
-					State:               connector.State,
+					SampledAt:    sampledAt,
+					ResourceType: ResourceTypeConnector,
+					ResourceID:   connector.Id,
+					Namespace:    connector.Namespace,
+					Labels:       connector.Labels,
+					// Preserve the release state tracked by historical samples.
+					State:               connector.GenerationState,
 					ConnectorGeneration: connector.Generation,
 					ResourceCreatedAt:   connector.CreatedAt,
 					ResourceUpdatedAt:   connector.UpdatedAt,
@@ -243,7 +244,7 @@ func (h *ResourceSnapshotTaskHandler) snapshotConnectorGenerations(ctx context.C
 					ResourceID:          connectorGeneration.Id,
 					Namespace:           connectorGeneration.Namespace,
 					Labels:              connectorGeneration.Labels,
-					State:               connectorGeneration.State,
+					State:               connectorGeneration.GenerationState,
 					ConnectorGeneration: connectorGeneration.Generation,
 					ResourceCreatedAt:   connectorGeneration.CreatedAt,
 					ResourceUpdatedAt:   connectorGeneration.UpdatedAt,

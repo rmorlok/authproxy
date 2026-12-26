@@ -116,6 +116,19 @@ Labels and annotations are also updated only through the parent resource's
 `metadata` patch. The former `/labels`, `/annotations`, and namespace `/key`
 subroutes do not exist in the resource contract.
 
+### Connector lifecycle and release state
+
+The read-only `status.state` field describes the whole connector. Its lifecycle
+is `active` → `destroying` → `destroyed`. A connector starts active even if its
+only generation is a draft. Soft-deleted connectors disappear from GET and list
+responses.
+
+Each generation has its own `status.release.state` (`draft`, `primary`, `active`,
+or `archived`). On both connector and generation lists, `state` and
+`orderBy=state` refer to this release state. Filter the lifecycle separately
+with `connectorState`. For example, to find active connectors whose selected
+generation is a draft, use `GET /api/v1/connectors?connectorState=active&state=draft`.
+
 ### Query by name
 
 Collection APIs accept an exact `name` filter in addition to namespace and

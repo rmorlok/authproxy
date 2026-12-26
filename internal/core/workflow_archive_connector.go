@@ -110,7 +110,7 @@ func (s *service) prepareArchiveConnectorGenerationsV1(ctx context.Context, conn
 		Enumerate(ctx, func(page pagination.PageResult[database.ConnectorWithDefinition]) (pagination.KeepGoing, error) {
 			for _, generation := range page.Results {
 				found = true
-				switch generation.State {
+				switch generation.GenerationState {
 				case database.ConnectorGenerationStateDraft:
 					logger.Info("archiving draft connector generation", "generation_id", generation.Id)
 					if err := s.db.SetConnectorGenerationState(ctx, generation.Id, generation.Generation, database.ConnectorGenerationStateArchived); err != nil {
@@ -157,7 +157,7 @@ func (s *service) finalizeArchiveConnectorGenerationsV1(ctx context.Context, con
 		Enumerate(ctx, func(page pagination.PageResult[database.ConnectorWithDefinition]) (pagination.KeepGoing, error) {
 			for _, generation := range page.Results {
 				found = true
-				if generation.State == database.ConnectorGenerationStateArchived {
+				if generation.GenerationState == database.ConnectorGenerationStateArchived {
 					continue
 				}
 

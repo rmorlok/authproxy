@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+// testConnectorWithDefinition builds a draft with a placeholder encrypted definition.
 func testConnectorWithDefinition(
 	id apid.ID,
 	namespace string,
@@ -20,11 +21,11 @@ func testConnectorWithDefinition(
 	generation uint64,
 ) *ConnectorWithDefinition {
 	return &ConnectorWithDefinition{
-		Id:         id,
-		Namespace:  namespace,
-		Name:       name,
-		Generation: generation,
-		State:      ConnectorGenerationStateDraft,
+		Id:              id,
+		Namespace:       namespace,
+		Name:            name,
+		Generation:      generation,
+		GenerationState: ConnectorGenerationStateDraft,
 		EncryptedDefinition: encfield.EncryptedField{
 			ID:   apid.New(apid.PrefixDataEncryptionKey),
 			Data: fmt.Sprintf("encrypted-%d", generation),
@@ -195,21 +196,41 @@ func TestConnectorNameExactListPaginationAndNamespaceRestrictions(t *testing.T) 
 	require.Equal(t, "other", unchanged.Labels["apxy/cxr/-/name"])
 }
 
+// TestConnectorGenerationLifecyclePreservesName verifies that publishing and
+// archiving a definition leave its logical connector active and named.
 func TestConnectorGenerationLifecyclePreservesName(t *testing.T) {
 	_, db := MustApplyBlankTestDbConfig(t, nil)
 	ctx := context.Background()
 	id := apid.New(apid.PrefixConnector)
 
-	require.NoError(t, db.UpsertConnectorGeneration(ctx, testConnectorWithDefinition(id, "root", "lifecycle", 1)))
+	// The server supplies the lifecycle even if a caller sets it on a new draft.
+	draft := testConnectorWithDefinition(id, "root", "lifecycle", 1)
+	draft.ConnectorState = ConnectorStateDestroying
+	require.NoError(t, db.UpsertConnectorGeneration(ctx, draft))
+	require.Equal(t, ConnectorStateActive, draft.ConnectorState)
+
+	// Publishing and archiving only affect release state.
 	require.NoError(t, db.SetConnectorGenerationState(ctx, id, 1, ConnectorGenerationStatePrimary))
 	require.NoError(t, db.SetConnectorGenerationState(ctx, id, 1, ConnectorGenerationStateArchived))
 
 	projected, err := db.GetConnectorGeneration(ctx, id, 1)
 	require.NoError(t, err)
 	require.Equal(t, scommon.ResourceName("lifecycle"), projected.Name)
-	require.Equal(t, ConnectorGenerationStateArchived, projected.State)
+	require.Equal(t, ConnectorStateActive, projected.ConnectorState)
+	require.Equal(t, ConnectorGenerationStateArchived, projected.GenerationState)
+
+	// The terminal state is visible only to callers that include tombstones.
+	require.NoError(t, db.DeleteConnector(ctx, id))
+	deleted := db.ListConnectorsBuilder().IncludeDeleted().ForConnectorState(ConnectorStateDestroyed).FetchPage(ctx)
+	require.NoError(t, deleted.Error)
+	require.Len(t, deleted.Results, 1)
+	require.Equal(t, ConnectorStateDestroyed, deleted.Results[0].ConnectorState)
+	require.Equal(t, ConnectorGenerationStateArchived, deleted.Results[0].GenerationState)
+	require.NotNil(t, deleted.Results[0].DeletedAt)
 }
 
+// TestConnectorMigrationBackfillsDeterministically covers the original split
+// of logical connectors from their previously self-contained generations.
 func TestConnectorMigrationBackfillsDeterministically(t *testing.T) {
 	_, db, rawDB := MustApplyBlankTestDbConfigRaw(t, nil)
 	service := db.(*service)
@@ -311,16 +332,17 @@ func TestConnectorMigrationBackfillsDeterministically(t *testing.T) {
 	`, liveID))
 	require.Error(t, err, "(connector_id, generation) must be unique")
 
+	// Current projections and writes require the lifecycle column and outbox.
+	migrateDatabaseToLatest(t, service)
 	projected, err := db.GetConnectorGeneration(context.Background(), liveID, 2)
 	require.NoError(t, err)
 	require.Equal(t, "root.live", projected.Namespace)
 	require.Equal(t, scommon.ResourceName(liveID.String()), projected.Name)
+	require.Equal(t, ConnectorStateActive, projected.ConnectorState)
 
 	// A connector that was already soft-deleted before the table split must
 	// release its backfilled name after the upgrade. Reusing the name creates a
 	// new logical connector without reviving or rewriting the old generations.
-	// Writes record resource changes, so migrate up to the outbox first.
-	migrateDatabaseToLatest(t, service)
 	replacementID := apid.New(apid.PrefixConnector)
 	require.NoError(t, db.UpsertConnectorGeneration(
 		context.Background(),

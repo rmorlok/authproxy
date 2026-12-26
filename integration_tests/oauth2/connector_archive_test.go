@@ -69,7 +69,7 @@ func createArchiveGenerationShape(t *testing.T, rig *connectorDisconnectAllRig, 
 	draft, err := rig.env.Core.CreateDraftConnectorGeneration(ctx, connector.id, nil, nil, nil)
 	require.NoError(t, err)
 	require.Equal(t, uint64(2), draft.GetGeneration())
-	require.NoError(t, draft.SetState(ctx, database.ConnectorGenerationStatePrimary))
+	require.NoError(t, draft.SetGenerationState(ctx, database.ConnectorGenerationStatePrimary))
 
 	nextDraft, err := rig.env.Core.CreateDraftConnectorGeneration(ctx, connector.id, nil, nil, nil)
 	require.NoError(t, err)
@@ -93,7 +93,7 @@ func requireConnectorGenerationState(
 
 	connectorGeneration, err := db.GetConnectorGeneration(context.Background(), connectorID, generation)
 	require.NoError(t, err)
-	require.Equal(t, expected, connectorGeneration.State)
+	require.Equal(t, expected, connectorGeneration.GenerationState)
 }
 
 func requireConnectorGenerationsArchived(

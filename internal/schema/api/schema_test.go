@@ -233,6 +233,44 @@ func TestNotificationAndSearchSchemasRejectLegacyFlatIdentity(t *testing.T) {
 	}))
 }
 
+// TestConnectorStatusSchemas verifies that responses carry both observed
+// states and that neither create nor patch requests can supply status.
+func TestConnectorStatusSchemas(t *testing.T) {
+	// A retiring connector may still have active generations.
+	schema := compileRefSchema(t, "./schema.json#/$defs/Connector")
+	data, err := os.ReadFile("test_data/valid-connector.json")
+	require.NoError(t, err)
+	var connector map[string]any
+	require.NoError(t, json.Unmarshal(data, &connector))
+	status := map[string]any{"state": "destroying", "release": map[string]any{"state": "active"}}
+	connector["status"] = status
+	require.NoError(t, schema.Validate(connector))
+
+	// Omitting the lifecycle or substituting a generation state must fail.
+	status["state"] = "primary"
+	require.Error(t, schema.Validate(connector))
+	delete(status, "state")
+	require.Error(t, schema.Validate(connector))
+	delete(connector, "status")
+	require.Error(t, schema.Validate(connector))
+
+	// The same shape is read-only on the two write operations.
+	status["state"] = "destroying"
+	for request, file := range map[string]string{
+		"CreateConnectorRequest": "valid-create-connector.json",
+		"UpdateConnectorRequest": "valid-update-connector.json",
+	} {
+		schema := compileRefSchema(t, "./schema.json#/$defs/"+request)
+		data, err := os.ReadFile(filepath.Join("test_data", file))
+		require.NoError(t, err)
+		var body map[string]any
+		require.NoError(t, json.Unmarshal(data, &body))
+		require.NoError(t, schema.Validate(body))
+		body["status"] = status
+		require.Error(t, schema.Validate(body))
+	}
+}
+
 func TestConnectorSchemasRejectLegacyFlatShape(t *testing.T) {
 	schema := compileRefSchema(t, "./schema.json#/$defs/CreateConnectorRequest")
 	require.Error(t, schema.Validate(map[string]any{

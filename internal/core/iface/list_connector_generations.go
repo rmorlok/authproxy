@@ -24,6 +24,9 @@ type ListConnectorGenerationsBuilder interface {
 	Limit(int32) ListConnectorGenerationsBuilder
 	ForId(apid.ID) ListConnectorGenerationsBuilder
 	ForGeneration(generation uint64) ListConnectorGenerationsBuilder
+	// ForConnectorState filters generations by their logical connector's lifecycle.
+	ForConnectorState(database.ConnectorState) ListConnectorGenerationsBuilder
+	// ForState filters by each generation's release state.
 	ForState(database.ConnectorGenerationState) ListConnectorGenerationsBuilder
 	ForStates([]database.ConnectorGenerationState) ListConnectorGenerationsBuilder
 	ForNamespaceMatcher(string) ListConnectorGenerationsBuilder

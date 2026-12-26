@@ -47,7 +47,7 @@ func TestGetConnectorTracksRedactedResponseHeader(t *testing.T) {
 		}
 		response.Header().Set("Content-Type", "application/json")
 		response.Header().Set("X-AuthProxy-Data-Redacted", "true")
-		_, _ = response.Write([]byte(`{"apiVersion":"authproxy.net/v1alpha1","kind":"Connector","metadata":{"id":"cxr_test","generation":1},"spec":{"definition":{}},"status":{"release":{"state":"primary"}}}`))
+		_, _ = response.Write([]byte(`{"apiVersion":"authproxy.net/v1alpha1","kind":"Connector","metadata":{"id":"cxr_test","generation":1},"spec":{"definition":{}},"status":{"state":"active","release":{"state":"primary"}}}`))
 	}))
 	defer server.Close()
 
@@ -58,6 +58,10 @@ func TestGetConnectorTracksRedactedResponseHeader(t *testing.T) {
 	connector, err := api.GetConnector(t.Context(), "cxr_test")
 	if err != nil {
 		t.Fatal(err)
+	}
+	// Preserve both states when decoding a redacted connector.
+	if connector.Status == nil || connector.Status.State != "active" || connector.Status.Release.State != "primary" {
+		t.Fatalf("unexpected connector status: %+v", connector.Status)
 	}
 	if !connector.DataRedacted {
 		t.Fatal("redaction response header was not retained")

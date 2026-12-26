@@ -451,12 +451,18 @@
       "required": ["state"],
       "additionalProperties": false
     },
+    "ConnectorState": {
+      "type": "string",
+      "enum": ["active", "destroying", "destroyed"]
+    },
     "ConnectorStatus": {
       "type": "object",
+      "readOnly": true,
       "properties": {
+        "state": { "$ref": "#/$defs/ConnectorState" },
         "release": { "$ref": "#/$defs/ConnectorReleaseStatus" }
       },
-      "required": ["release"],
+      "required": ["state", "release"],
       "additionalProperties": false
     },
     "ConnectorCreate": {
@@ -481,7 +487,7 @@
               ]
             },
             "spec": { "$ref": "#/$defs/ConnectorSpec" },
-            "status": { "$ref": "#/$defs/ConnectorStatus" }
+            "status": false
           }
         }
       ],
@@ -526,7 +532,7 @@
               ]
             },
             "spec": { "$ref": "#/$defs/ConnectorSpecPatch" },
-            "status": { "$ref": "#/$defs/ConnectorStatus" }
+            "status": false
           }
         }
       ],

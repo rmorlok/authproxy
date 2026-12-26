@@ -14,6 +14,14 @@ import {
 
 export const CONNECTOR_KIND = 'Connector' as const;
 
+/** Server-observed lifecycle shared by every generation of a connector. */
+export enum ConnectorState {
+  ACTIVE = 'active',
+  DESTROYING = 'destroying',
+  DESTROYED = 'destroyed',
+}
+
+/** Release of one definition generation. */
 export enum ConnectorReleaseState {
   DRAFT = 'draft',
   PRIMARY = 'primary',
@@ -46,6 +54,8 @@ export interface ConnectorSpec {
 }
 
 export interface ConnectorStatus {
+  /** Older servers omit the logical connector's lifecycle. */
+  readonly state?: ConnectorState;
   release: {
     state: ConnectorReleaseState;
   };
@@ -108,6 +118,8 @@ export type ConnectorForceStateRequest = ActionRequest<
 
 export interface ListConnectorsParams {
   name?: string;
+  connectorState?: ConnectorState;
+  /** Release state of the generation selected for the connector list. */
   state?: ConnectorReleaseState;
   namespace?: string;
   labelSelector?: string;
@@ -117,6 +129,8 @@ export interface ListConnectorsParams {
 }
 
 export interface ListConnectorGenerationsParams {
+  connectorState?: ConnectorState;
+  /** Release state of each matching generation. */
   state?: ConnectorReleaseState;
   namespace?: string;
   labelSelector?: string;

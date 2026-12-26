@@ -34,25 +34,21 @@ type OpenAPIListConnectorGenerationsResponseJson = schemaapiopenapi.ListConnecto
 type OpenAPIConnectorLifecycleActionJson = schemaapiopenapi.ConnectorLifecycleActionJson
 type OpenAPIConnectorForceStateActionJson = schemaapiopenapi.ConnectorForceStateActionJson
 
+// ListConnectorsRequestQueryParams separates the connector lifecycle from the
+// release state of the generation displayed by either listing.
 type ListConnectorsRequestQueryParams struct {
-	Continue      *string                            `form:"continue"`
-	LimitVal      *int32                             `form:"limit"`
-	StateVal      *database.ConnectorGenerationState `form:"state"`
-	NamespaceVal  *string                            `form:"namespace"`
-	NameVal       *string                            `form:"name"`
-	LabelSelector *string                            `form:"labelSelector"`
-	OrderByVal    *string                            `form:"orderBy"`
+	Continue        *string                            `form:"continue"`
+	LimitVal        *int32                             `form:"limit"`
+	GenerationState *database.ConnectorGenerationState `form:"state"`
+	ConnectorState  *database.ConnectorState           `form:"connectorState"`
+	NamespaceVal    *string                            `form:"namespace"`
+	NameVal         *string                            `form:"name"`
+	LabelSelector   *string                            `form:"labelSelector"`
+	OrderByVal      *string                            `form:"orderBy"`
 }
 
-type ListConnectorGenerationsRequestQueryParams struct {
-	Continue      *string                            `form:"continue"`
-	LimitVal      *int32                             `form:"limit"`
-	StateVal      *database.ConnectorGenerationState `form:"state"`
-	NamespaceVal  *string                            `form:"namespace"`
-	NameVal       *string                            `form:"name"`
-	LabelSelector *string                            `form:"labelSelector"`
-	OrderByVal    *string                            `form:"orderBy"`
-}
+// ListConnectorGenerationsRequestQueryParams uses the same filters on exact generations.
+type ListConnectorGenerationsRequestQueryParams = ListConnectorsRequestQueryParams
 
 // connectorGenerationID is the composite identifier parsed from generation-level
 // connector routes.
@@ -159,7 +155,8 @@ func (r *ConnectorsRoutes) get(gctx *gin.Context) {
 // @Produce		json
 // @Param			continue		query		string	false	"Opaque continuation token from the preceding page"
 // @Param			limit			query		integer	false	"Maximum number of results to return"
-// @Param			state			query		string	false	"Filter by connector state"
+// @Param			state			query		string	false	"Filter by generation release state" Enums(draft, primary, active, archived)
+// @Param			connectorState	query		string	false	"Filter by connector lifecycle state" Enums(active, destroying, destroyed)
 // @Param			namespace		query		string	false	"Filter by namespace"
 // @Param			name			query		string	false	"Filter by exact resource name"
 // @Param			labelSelector	query		string	false	"Filter by label selector"
@@ -207,8 +204,16 @@ func (r *ConnectorsRoutes) list(gctx *gin.Context) {
 			b = b.Limit(*req.LimitVal)
 		}
 
-		if req.StateVal != nil {
-			b = b.ForState(*req.StateVal)
+		if req.GenerationState != nil {
+			b = b.ForState(*req.GenerationState)
+		}
+		if req.ConnectorState != nil {
+			if !database.IsValidConnectorState(*req.ConnectorState) {
+				apgin.WriteError(gctx, nil, httperr.BadRequest("invalid connectorState"))
+				val.MarkErrorReturn()
+				return
+			}
+			b = b.ForConnectorState(*req.ConnectorState)
 		}
 
 		b = b.ForNamespaceMatchers(val.GetEffectiveNamespaceMatchers(req.NamespaceVal))
@@ -332,7 +337,8 @@ func (r *ConnectorsRoutes) getGeneration(gctx *gin.Context) {
 // @Param			id				path		string	true	"Connector UUID"
 // @Param			continue		query		string	false	"Opaque continuation token from the preceding page"
 // @Param			limit			query		integer	false	"Maximum number of results to return"
-// @Param			state			query		string	false	"Filter by generation state"
+// @Param			state			query		string	false	"Filter by generation release state" Enums(draft, primary, active, archived)
+// @Param			connectorState	query		string	false	"Filter by connector lifecycle state" Enums(active, destroying, destroyed)
 // @Param			namespace		query		string	false	"Filter by namespace"
 // @Param			name			query		string	false	"Filter by exact resource name"
 // @Param			labelSelector	query		string	false	"Filter by label selector"
@@ -405,8 +411,16 @@ func (r *ConnectorsRoutes) listGenerations(gctx *gin.Context) {
 			b = b.Limit(*req.LimitVal)
 		}
 
-		if req.StateVal != nil {
-			b = b.ForState(*req.StateVal)
+		if req.GenerationState != nil {
+			b = b.ForState(*req.GenerationState)
+		}
+		if req.ConnectorState != nil {
+			if !database.IsValidConnectorState(*req.ConnectorState) {
+				apgin.WriteError(gctx, nil, httperr.BadRequest("invalid connectorState"))
+				val.MarkErrorReturn()
+				return
+			}
+			b = b.ForConnectorState(*req.ConnectorState)
 		}
 
 		// Apply namespace restrictions at query level
@@ -732,7 +746,7 @@ func (r *ConnectorsRoutes) updateGeneration(gctx *gin.Context) {
 		return
 	}
 
-	if existing.GetState() != database.ConnectorGenerationStateDraft {
+	if existing.GetGenerationState() != database.ConnectorGenerationStateDraft {
 		apgin.WriteError(gctx, nil, httperr.Conflictf("connector generation '%s:%d' is not a draft", connectorId, generation))
 		val.MarkErrorReturn()
 		return
@@ -827,7 +841,7 @@ func (r *ConnectorsRoutes) forceGenerationState(gctx *gin.Context) {
 		return
 	}
 
-	if c.GetState() == state {
+	if c.GetGenerationState() == state {
 		if err := apgin.RenderResourceJSON(gctx, http.StatusOK, c.GetResource()); err != nil {
 			apgin.WriteError(gctx, nil, httperr.InternalServerError(httperr.WithInternalErr(err)))
 			val.MarkErrorReturn()
@@ -835,7 +849,7 @@ func (r *ConnectorsRoutes) forceGenerationState(gctx *gin.Context) {
 		return
 	}
 
-	err = c.SetState(ctx, state)
+	err = c.SetGenerationState(ctx, state)
 	if err != nil {
 		apgin.WriteError(gctx, nil, httperr.FromError(err))
 		val.MarkErrorReturn()

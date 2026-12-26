@@ -262,7 +262,7 @@ func TestReEncryptRegistry(t *testing.T) {
 			Id:                  cvId,
 			Generation:          1,
 			Namespace:           "root",
-			State:               ConnectorGenerationStateDraft,
+			GenerationState:     ConnectorGenerationStateDraft,
 			EncryptedDefinition: encfield.EncryptedField{ID: oldEKVId, Data: "ZGVm"},
 			Labels:              Labels{},
 		}
@@ -588,7 +588,7 @@ func TestReEncryptBatchPreservesPublishedDefinition(t *testing.T) {
 		require.NoError(t, db.BatchUpdateReEncryptedFields(apctx.WithFixedClock(ctx, attemptAt), updates))
 		published, err := db.GetConnectorGeneration(ctx, connector.Id, connector.Generation)
 		require.NoError(t, err)
-		require.Equal(t, ConnectorGenerationStatePrimary, published.State)
+		require.Equal(t, ConnectorGenerationStatePrimary, published.GenerationState)
 		require.Equal(t, newDefinition, published.EncryptedDefinition)
 		require.NotNil(t, published.EncryptedAt)
 		require.True(t, editedAt.Equal(*published.EncryptedAt))

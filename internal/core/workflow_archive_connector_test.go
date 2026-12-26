@@ -177,12 +177,14 @@ func upsertConnectorGeneration(
 		Id:                  connectorID,
 		Generation:          generation,
 		Namespace:           sconfig.RootNamespace,
-		State:               state,
+		GenerationState:     state,
 		EncryptedDefinition: encfield.EncryptedField{ID: apid.MustParse("dek_test000000000001"), Data: "encrypted-definition"},
 		Labels:              database.Labels{"type": "test"},
 	}))
 }
 
+// requireConnectorGenerationState checks that the legacy archive workflow
+// changes only the generation release, preserving the logical connector.
 func requireConnectorGenerationState(
 	t *testing.T,
 	db database.DB,
@@ -193,5 +195,6 @@ func requireConnectorGenerationState(
 	t.Helper()
 	connectorGeneration, err := db.GetConnectorGeneration(context.Background(), connectorID, generation)
 	require.NoError(t, err)
-	require.Equal(t, expected, connectorGeneration.State)
+	require.Equal(t, database.ConnectorStateActive, connectorGeneration.ConnectorState)
+	require.Equal(t, expected, connectorGeneration.GenerationState)
 }

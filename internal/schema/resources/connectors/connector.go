@@ -12,6 +12,17 @@ import (
 
 const ConnectorKind meta.Kind = "Connector"
 
+// ConnectorState is the server-observed lifecycle shared by all generations
+// of a logical connector. An active connector can have only a draft.
+type ConnectorState string
+
+const (
+	ConnectorStateActive     ConnectorState = "active"
+	ConnectorStateDestroying ConnectorState = "destroying"
+	ConnectorStateDestroyed  ConnectorState = "destroyed"
+)
+
+// ConnectorReleaseState describes the release of a single definition generation.
 type ConnectorReleaseState string
 
 const (
@@ -23,7 +34,7 @@ const (
 
 // Connector is the generation-addressed Kubernetes-style resource for a connector.
 // Metadata identifies the logical connector and generation; Spec.Definition
-// contains provider behavior; Status contains server-observed release state.
+// contains provider behavior. Status reports both lifecycle and release state.
 type Connector struct {
 	meta.TypeMeta `json:",inline" yaml:",inline"`
 	Metadata      meta.ObjectMeta  `json:"metadata" yaml:"metadata"`
@@ -43,7 +54,10 @@ type ConnectorReleaseSpec struct {
 	DesiredState ConnectorReleaseState `json:"desiredState,omitempty" yaml:"desiredState,omitempty"`
 }
 
+// ConnectorStatus reports the logical connector's lifecycle independently
+// of the release state of the generation identified by metadata.generation.
 type ConnectorStatus struct {
+	State   ConnectorState         `json:"state" yaml:"state"`
 	Release ConnectorReleaseStatus `json:"release" yaml:"release"`
 }
 
@@ -130,6 +144,8 @@ func (c *Connector) Validate(vc *common.ValidationContext) error {
 	return c.ValidateFor(meta.ValidationModeConfig, vc)
 }
 
+// ValidateFor checks the connector envelope at the requested API or storage
+// boundary. Only stored resources and responses may carry the observed states.
 func (c *Connector) ValidateFor(
 	mode meta.ValidationMode,
 	vc *common.ValidationContext,
@@ -183,6 +199,11 @@ func (c *Connector) ValidateFor(
 		result = multierror.Append(result, err)
 	}
 	if c.Status != nil {
+		switch c.Status.State {
+		case ConnectorStateActive, ConnectorStateDestroying, ConnectorStateDestroyed:
+		default:
+			result = multierror.Append(result, vc.NewErrorForField("status.state", "is not a recognized connector lifecycle state"))
+		}
 		switch c.Status.Release.State {
 		case ConnectorReleaseStateDraft,
 			ConnectorReleaseStatePrimary,

@@ -55,7 +55,7 @@ func Seed(t testing.TB, db database.DB, e encrypt.E, resources ...cschema.Connec
 				Name:                resource.Metadata.Name,
 				Labels:              resource.Metadata.Labels,
 				Annotations:         resource.Metadata.Annotations,
-				State:               state,
+				GenerationState:     state,
 				EncryptedDefinition: encrypted,
 			},
 		))

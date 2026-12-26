@@ -44,6 +44,7 @@ func (s *connectorServer) add(g uint64, state connectors.ConnectorReleaseState, 
 
 	c.Spec.Release.DesiredState = connectors.DesiredReleaseStateForObserved(state)
 	c.Status = &connectors.ConnectorStatus{
+		State: connectors.ConnectorStateActive,
 		Release: connectors.ConnectorReleaseStatus{
 			State: state,
 		},
@@ -475,7 +476,7 @@ func TestConnectorPublicationCannotReplayMaskedSecrets(t *testing.T) {
 	old := batchDoc(t, "Connector", "example", "root", spec)
 	live := withHistory(t, reconcileLive(t, "Connector", apid.New(apid.PrefixConnector).String(), strings.ReplaceAll(spec, "confidential-material", "********"), nil), old)
 	selected := live.Resource.(*connectors.Connector).Clone()
-	selected.Status = &connectors.ConnectorStatus{Release: connectors.ConnectorReleaseStatus{State: connectors.ConnectorReleaseStatePrimary}}
+	selected.Status = &connectors.ConnectorStatus{State: connectors.ConnectorStateActive, Release: connectors.ConnectorReleaseStatus{State: connectors.ConnectorReleaseStatePrimary}}
 	intent := selected.Clone()
 	intent.Spec.Release.DesiredState = connectors.ConnectorReleaseStatePrimary
 	descriptor, err := resourceType("Connector")

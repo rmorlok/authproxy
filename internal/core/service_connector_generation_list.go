@@ -77,6 +77,14 @@ func (l *listConnectorGenerationWrapper) ForGeneration(generation uint64) iface.
 	}
 }
 
+// ForConnectorState restricts generations to connectors in the given lifecycle state.
+func (l *listConnectorGenerationWrapper) ForConnectorState(state database.ConnectorState) iface.ListConnectorGenerationsBuilder {
+	return &listConnectorGenerationWrapper{
+		l: l.l.ForConnectorState(state),
+		s: l.s,
+	}
+}
+
 func (l *listConnectorGenerationWrapper) ForState(s database.ConnectorGenerationState) iface.ListConnectorGenerationsBuilder {
 	return &listConnectorGenerationWrapper{
 		l: l.l.ForState(s),

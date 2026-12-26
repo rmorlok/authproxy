@@ -144,11 +144,11 @@ func TestResourceNamesEndToEndAcrossVersionsAndAuthorization(t *testing.T) {
 	createConnectorGeneration := func(id apid.ID, ns, name string, generation uint64, state database.ConnectorGenerationState) {
 		t.Helper()
 		require.NoError(t, setup.db.UpsertConnectorGeneration(ctx, &database.ConnectorWithDefinition{
-			Id:         id,
-			Name:       scommon.ResourceName(name),
-			Namespace:  ns,
-			Generation: generation,
-			State:      state,
+			Id:              id,
+			Name:            scommon.ResourceName(name),
+			Namespace:       ns,
+			Generation:      generation,
+			GenerationState: state,
 			EncryptedDefinition: encfield.EncryptedField{
 				ID:   apid.New(apid.PrefixDataEncryptionKey),
 				Data: fmt.Sprintf("definition-%d", generation),

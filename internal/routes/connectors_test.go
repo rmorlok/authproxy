@@ -339,6 +339,53 @@ func TestConnectors(t *testing.T) {
 		})
 	})
 
+	t.Run("connector and generation state filters", func(t *testing.T) {
+		// Both listings show active connectors with primary generations.
+		tu := setup(t, nil)
+		for _, list := range []struct {
+			path, verb string
+			count      int
+		}{
+			{"/connectors", "list", 2},
+			{"/connectors/cxr_test0000000000001/generations", "list/generations", 1},
+		} {
+			for _, tc := range []struct {
+				query       string
+				code, count int
+			}{
+				{"connectorState=active&state=primary", http.StatusOK, list.count},
+				{"connectorState=destroying&state=primary", http.StatusOK, 0},
+				{"connectorState=active&state=active", http.StatusOK, 0},
+				{"connectorState=primary", http.StatusBadRequest, 0},
+			} {
+				t.Run(list.verb+"/"+tc.query, func(t *testing.T) {
+					// Query each endpoint under its own list permission.
+					w := httptest.NewRecorder()
+					req, err := tu.AuthUtil.NewSignedRequestForActorExternalId(
+						http.MethodGet, list.path+"?"+tc.query, nil, "root", "some-actor",
+						aschema.PermissionsSingle("root.**", "connectors", list.verb),
+					)
+					require.NoError(t, err)
+					tu.Gin.ServeHTTP(w, req)
+					require.Equal(t, tc.code, w.Code, w.Body.String())
+					if tc.code != http.StatusOK {
+						return
+					}
+
+					// The two state filters and the two response fields are independent.
+					var resp schemaapi.ListConnectorsResponseJson
+					require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
+					require.Len(t, resp.Items, tc.count)
+					for _, item := range resp.Items {
+						require.NotNil(t, item.Status)
+						require.Equal(t, cschema.ConnectorStateActive, item.Status.State)
+						require.Equal(t, cschema.ConnectorReleaseStatePrimary, item.Status.Release.State)
+					}
+				})
+			}
+		}
+	})
+
 	t.Run("connector lifecycle operations", func(t *testing.T) {
 		t.Run("disconnect all unauthorized", func(t *testing.T) {
 			tu := setup(t, nil)
@@ -1192,6 +1239,8 @@ func TestConnectors(t *testing.T) {
 			require.Equal(t, uint64(1), resp.Metadata.Generation)
 			require.Equal(t, "root", resp.Metadata.Namespace)
 			require.NotNil(t, resp.Status)
+			// A draft-only connector starts its lifecycle as active.
+			require.Equal(t, cschema.ConnectorStateActive, resp.Status.State)
 			require.Equal(t, cschema.ConnectorReleaseStateDraft, resp.Status.Release.State)
 			require.Equal(t, cschema.ConnectorReleaseStateDraft, resp.Spec.Release.DesiredState)
 			require.Equal(t, "New Connector", resp.Spec.Definition.DisplayName)

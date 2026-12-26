@@ -26,7 +26,7 @@ func TestConnectorBuilderBuildWithDefinition(t *testing.T) {
 		WithDefinition(definition).
 		WithId(id).
 		WithGeneration(1).
-		WithState("draft").
+		WithGenerationState("draft").
 		Build()
 	require.NoError(t, err)
 	require.Equal(t, id, connector.Id)

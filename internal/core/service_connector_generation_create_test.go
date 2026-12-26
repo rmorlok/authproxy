@@ -72,9 +72,11 @@ func TestCreateConnector(t *testing.T) {
 
 		result, err := s.CreateConnector(ctx, resource)
 		require.NoError(t, err)
+		// An unpublished draft belongs to an active logical connector.
 		require.Equal(t, fixedId, result.GetId())
 		require.Equal(t, uint64(1), result.GetGeneration())
-		require.Equal(t, database.ConnectorGenerationStateDraft, result.GetState())
+		require.Equal(t, database.ConnectorStateActive, result.GetConnectorState())
+		require.Equal(t, database.ConnectorGenerationStateDraft, result.GetGenerationState())
 		require.Equal(t, "test", result.GetLabels()["env"])
 	})
 
@@ -205,11 +207,12 @@ func TestCreateDraftConnectorGeneration(t *testing.T) {
 		db.EXPECT().
 			NewestConnectorGenerationForId(gomock.Any(), id).
 			Return(&database.ConnectorWithDefinition{
-				Id:         id,
-				Generation: 1,
-				Namespace:  "root",
-				State:      database.ConnectorGenerationStatePrimary,
-				Labels:     map[string]string{"type": "test"},
+				Id:              id,
+				Generation:      1,
+				Namespace:       "root",
+				ConnectorState:  database.ConnectorStateActive,
+				GenerationState: database.ConnectorGenerationStatePrimary,
+				Labels:          map[string]string{"type": "test"},
 			}, nil)
 
 		// Build encrypts
@@ -236,7 +239,7 @@ func TestCreateDraftConnectorGeneration(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, id, result.GetId())
 		require.Equal(t, uint64(2), result.GetGeneration())
-		require.Equal(t, database.ConnectorGenerationStateDraft, result.GetState())
+		require.Equal(t, database.ConnectorGenerationStateDraft, result.GetGenerationState())
 	})
 
 	t.Run("success with nil definition clones latest", func(t *testing.T) {
@@ -263,7 +266,8 @@ func TestCreateDraftConnectorGeneration(t *testing.T) {
 				Id:                  id,
 				Generation:          3,
 				Namespace:           "root.child",
-				State:               database.ConnectorGenerationStatePrimary,
+				ConnectorState:      database.ConnectorStateActive,
+				GenerationState:     database.ConnectorGenerationStatePrimary,
 				Labels:              map[string]string{"type": "original"},
 				EncryptedDefinition: encryptedDef,
 			}, nil)
@@ -307,9 +311,10 @@ func TestCreateDraftConnectorGeneration(t *testing.T) {
 		db.EXPECT().
 			GetConnectorGenerationForState(gomock.Any(), id, database.ConnectorGenerationStateDraft).
 			Return(&database.ConnectorWithDefinition{
-				Id:         id,
-				Generation: 2,
-				State:      database.ConnectorGenerationStateDraft,
+				Id:              id,
+				Generation:      2,
+				ConnectorState:  database.ConnectorStateActive,
+				GenerationState: database.ConnectorGenerationStateDraft,
 			}, nil)
 
 		_, err := s.CreateDraftConnectorGeneration(ctx, id, nil, nil, nil)
@@ -389,10 +394,11 @@ func TestCreateDraftConnectorGeneration(t *testing.T) {
 		db.EXPECT().
 			NewestConnectorGenerationForId(gomock.Any(), id).
 			Return(&database.ConnectorWithDefinition{
-				Id:         id,
-				Generation: 1,
-				Namespace:  "root",
-				State:      database.ConnectorGenerationStatePrimary,
+				Id:              id,
+				Generation:      1,
+				Namespace:       "root",
+				ConnectorState:  database.ConnectorStateActive,
+				GenerationState: database.ConnectorGenerationStatePrimary,
 			}, nil)
 
 		e.EXPECT().

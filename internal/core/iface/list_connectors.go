@@ -19,6 +19,9 @@ type ListConnectorsBuilder interface {
 	ListConnectorsExecutor
 	Limit(int32) ListConnectorsBuilder
 	ForId(apid.ID) ListConnectorsBuilder
+	// ForConnectorState filters logical connectors independently of the displayed generation.
+	ForConnectorState(database.ConnectorState) ListConnectorsBuilder
+	// ForState filters by the displayed generation's release state.
 	ForState(database.ConnectorGenerationState) ListConnectorsBuilder
 	ForStates([]database.ConnectorGenerationState) ListConnectorsBuilder
 	ForNamespaceMatcher(string) ListConnectorsBuilder

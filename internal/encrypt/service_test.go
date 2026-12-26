@@ -76,7 +76,7 @@ func TestService(t *testing.T) {
 		Id:                  apid.New(apid.PrefixConnector),
 		Generation:          1,
 		Namespace:           "root.some-namespace",
-		State:               database.ConnectorGenerationStatePrimary,
+		GenerationState:     database.ConnectorGenerationStatePrimary,
 		Labels:              map[string]string{"type": "test"},
 		EncryptedDefinition: encfield.EncryptedField{ID: "dek_test", Data: "test"},
 	}

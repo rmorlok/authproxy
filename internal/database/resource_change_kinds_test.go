@@ -233,7 +233,7 @@ func TestEveryResourceKindRecordsChanges(t *testing.T) {
 			Id:                  id,
 			Generation:          1,
 			Namespace:           "root.team",
-			State:               ConnectorGenerationStateDraft,
+			GenerationState:     ConnectorGenerationStateDraft,
 			EncryptedDefinition: encfield.EncryptedField{ID: apid.MustParse("dek_test000000000001"), Data: "d"},
 		}))
 		require.Equal(t, []ResourceChangeRecord{at(aCreated | aLabels)}, drain())
@@ -251,11 +251,11 @@ func TestEveryResourceKindRecordsChanges(t *testing.T) {
 			Id:                  id,
 			Generation:          2,
 			Namespace:           "root.team",
-			State:               ConnectorGenerationStateDraft,
+			GenerationState:     ConnectorGenerationStateDraft,
 			EncryptedDefinition: encfield.EncryptedField{ID: apid.MustParse("dek_test000000000001"), Data: "d2"},
 		}
 		require.NoError(t, f.s.UpsertConnectorGeneration(f.ctx, generation2))
-		generation2.State = ConnectorGenerationStatePrimary
+		generation2.GenerationState = ConnectorGenerationStatePrimary
 		require.NoError(t, f.s.UpsertConnectorGeneration(f.ctx, generation2))
 		require.Equal(t, []ResourceChangeRecord{at(aSpec), at(aSpec | aState)}, drain())
 

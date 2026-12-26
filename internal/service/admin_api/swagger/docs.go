@@ -3301,9 +3301,26 @@ const docTemplateadmin_api = `{
                         "in": "query"
                     },
                     {
+                        "enum": [
+                            "draft",
+                            "primary",
+                            "active",
+                            "archived"
+                        ],
                         "type": "string",
-                        "description": "Filter by connector state",
+                        "description": "Filter by generation release state",
                         "name": "state",
+                        "in": "query"
+                    },
+                    {
+                        "enum": [
+                            "active",
+                            "destroying",
+                            "destroyed"
+                        ],
+                        "type": "string",
+                        "description": "Filter by connector lifecycle state",
+                        "name": "connectorState",
                         "in": "query"
                     },
                     {
@@ -3776,9 +3793,26 @@ const docTemplateadmin_api = `{
                         "in": "query"
                     },
                     {
+                        "enum": [
+                            "draft",
+                            "primary",
+                            "active",
+                            "archived"
+                        ],
                         "type": "string",
-                        "description": "Filter by generation state",
+                        "description": "Filter by generation release state",
                         "name": "state",
+                        "in": "query"
+                    },
+                    {
+                        "enum": [
+                            "active",
+                            "destroying",
+                            "destroyed"
+                        ],
+                        "type": "string",
+                        "description": "Filter by connector lifecycle state",
+                        "name": "connectorState",
                         "in": "query"
                     },
                     {
@@ -7826,22 +7860,6 @@ const docTemplateadmin_api = `{
                 }
             }
         },
-        "connectors.ConnectorReleaseStatus": {
-            "type": "object",
-            "properties": {
-                "state": {
-                    "type": "string"
-                }
-            }
-        },
-        "connectors.ConnectorStatus": {
-            "type": "object",
-            "properties": {
-                "release": {
-                    "$ref": "#/definitions/connectors.ConnectorReleaseStatus"
-                }
-            }
-        },
         "key.KeyStatus": {
             "type": "object",
             "properties": {
@@ -8555,7 +8573,12 @@ const docTemplateadmin_api = `{
                     "$ref": "#/definitions/openapi.ConnectorSpecJson"
                 },
                 "status": {
-                    "$ref": "#/definitions/connectors.ConnectorStatus"
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/openapi.ConnectorStatusJson"
+                        }
+                    ],
+                    "readOnly": true
                 }
             }
         },
@@ -8567,6 +8590,23 @@ const docTemplateadmin_api = `{
                     "enum": [
                         "draft",
                         "primary"
+                    ]
+                }
+            }
+        },
+        "openapi.ConnectorReleaseStatusJson": {
+            "type": "object",
+            "required": [
+                "state"
+            ],
+            "properties": {
+                "state": {
+                    "type": "string",
+                    "enum": [
+                        "draft",
+                        "primary",
+                        "active",
+                        "archived"
                     ]
                 }
             }
@@ -8590,6 +8630,26 @@ const docTemplateadmin_api = `{
                 },
                 "release": {
                     "$ref": "#/definitions/openapi.ConnectorReleaseSpecPatchJson"
+                }
+            }
+        },
+        "openapi.ConnectorStatusJson": {
+            "type": "object",
+            "required": [
+                "release",
+                "state"
+            ],
+            "properties": {
+                "release": {
+                    "$ref": "#/definitions/openapi.ConnectorReleaseStatusJson"
+                },
+                "state": {
+                    "type": "string",
+                    "enum": [
+                        "active",
+                        "destroying",
+                        "destroyed"
+                    ]
                 }
             }
         },
@@ -11450,7 +11510,12 @@ const docTemplateadmin_api = `{
                     "$ref": "#/definitions/openapi.ConnectorSpecJson"
                 },
                 "status": {
-                    "$ref": "#/definitions/connectors.ConnectorStatus"
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/openapi.ConnectorStatusJson"
+                        }
+                    ],
+                    "readOnly": true
                 }
             }
         },
@@ -11518,9 +11583,6 @@ const docTemplateadmin_api = `{
                 },
                 "spec": {
                     "$ref": "#/definitions/openapi.ConnectorSpecPatchJson"
-                },
-                "status": {
-                    "$ref": "#/definitions/connectors.ConnectorStatus"
                 }
             }
         },
