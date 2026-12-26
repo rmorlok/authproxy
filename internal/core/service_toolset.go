@@ -67,7 +67,12 @@ func (s *service) CreateToolSet(
 	candidate := resource.ApplyAPICreateDefaults(id)
 
 	publish := candidate.Spec.Release.DesiredState == toolsetschema.ToolSetReleaseStatePrimary
-	encrypted, err := s.prepareToolSetDefinition(ctx, candidate.Metadata.Namespace, &candidate.Spec.Definition, publish)
+	encrypted, err := s.prepareToolSetDefinition(
+		ctx,
+		candidate.Metadata.Namespace,
+		&candidate.Spec.Definition,
+		publish,
+	)
 	if err != nil {
 		return nil, err
 	}
@@ -467,7 +472,12 @@ func (s *service) createToolSetDraft(
 	selector *toolSetSelectorChange,
 ) (iface.ToolSet, error) {
 	publish := desiredState == toolsetschema.ToolSetReleaseStatePrimary
-	encrypted, err := s.prepareToolSetDefinition(ctx, logical.Namespace, definition, publish)
+	encrypted, err := s.prepareToolSetDefinition(
+		ctx,
+		logical.Namespace,
+		definition,
+		publish,
+	)
 	if err != nil {
 		return nil, err
 	}
@@ -512,7 +522,12 @@ func (s *service) writeToolSetDraft(
 	}
 
 	if replace || publish {
-		encrypted, err := s.prepareToolSetDefinition(ctx, logical.Namespace, definition, publish)
+		encrypted, err := s.prepareToolSetDefinition(
+			ctx,
+			logical.Namespace,
+			definition,
+			publish,
+		)
 		if err != nil {
 			return nil, err
 		}
@@ -566,7 +581,10 @@ func (s *service) prepareToolSetDefinition(
 	case definition.Source.Explicit != nil:
 		for i := range definition.Source.Explicit.Tools {
 			field := fmt.Sprintf("spec.definition.source.explicit.tools[%d].spec", i)
-			if err := compileToolDefinition(&definition.Source.Explicit.Tools[i].Spec, field); err != nil {
+			if err := compileToolDefinition(
+				&definition.Source.Explicit.Tools[i].Spec,
+				field,
+			); err != nil {
 				return encfield.EncryptedField{}, err
 			}
 		}
