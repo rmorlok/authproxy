@@ -1373,6 +1373,21 @@ func (mr *MockDBMockRecorder) GetToolSetInventorySourceGenerations(ctx, bindingI
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetToolSetInventorySourceGenerations", reflect.TypeOf((*MockDB)(nil).GetToolSetInventorySourceGenerations), ctx, bindingID)
 }
 
+// GetToolSetOpenAPISnapshot mocks base method.
+func (m *MockDB) GetToolSetOpenAPISnapshot(ctx context.Context, id apid.ID, generation uint64) (*database.ToolSetOpenAPISnapshot, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "GetToolSetOpenAPISnapshot", ctx, id, generation)
+	ret0, _ := ret[0].(*database.ToolSetOpenAPISnapshot)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// GetToolSetOpenAPISnapshot indicates an expected call of GetToolSetOpenAPISnapshot.
+func (mr *MockDBMockRecorder) GetToolSetOpenAPISnapshot(ctx, id, generation interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetToolSetOpenAPISnapshot", reflect.TypeOf((*MockDB)(nil).GetToolSetOpenAPISnapshot), ctx, id, generation)
+}
+
 // HasNonceBeenUsed mocks base method.
 func (m *MockDB) HasNonceBeenUsed(ctx context.Context, nonce apid.ID) (bool, error) {
 	m.ctrl.T.Helper()
