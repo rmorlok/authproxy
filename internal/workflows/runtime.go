@@ -21,9 +21,10 @@ import (
 	"github.com/golang-migrate/migrate/v4"
 	migratedatabase "github.com/golang-migrate/migrate/v4/database"
 	migratepostgres "github.com/golang-migrate/migrate/v4/database/postgres"
-	migratesqlite "github.com/golang-migrate/migrate/v4/database/sqlite"
+	migratesqlite "github.com/golang-migrate/migrate/v4/database/sqlite3"
 	"github.com/golang-migrate/migrate/v4/source/iofs"
 	_ "github.com/jackc/pgx/v5/stdlib"
+	_ "github.com/mattn/go-sqlite3"
 	"github.com/rmorlok/authproxy/internal/aptelemetry"
 	"github.com/rmorlok/authproxy/internal/migration"
 	sconfig "github.com/rmorlok/authproxy/internal/schema/config"
@@ -38,10 +39,13 @@ const (
 //go:embed migrations/postgres/*.sql migrations/sqlite/*.sql
 var migrationsFS embed.FS
 
+// Runtime owns the go-workflows backend and client used by AuthProxy.
 type Runtime struct {
 	backend wfbackend.Backend
 	client  *client.Client
 	db      *sql.DB
+	// closeDB is true when db was opened by the runtime (SQLite) and must be
+	// closed with it. It is false when db is borrowed (PostgreSQL).
 	closeDB bool
 }
 
@@ -75,6 +79,44 @@ func WithPostgresDB(db *sql.DB) RuntimeOption {
 	}
 }
 
+// openSqliteDB opens the workflow handle to the application's SQLite file.
+//
+// It must use the same driver as the rest of AuthProxy, mattn/go-sqlite3
+// ("sqlite3"), and never modernc.org/sqlite ("sqlite"), which is what
+// go-workflows opens by default. Those are two separate copies of SQLite, and
+// SQLite's POSIX file locks do not exclude each other within one process unless
+// a single copy tracks them. With both copies on one file, each ignores the
+// other's locks: one can truncate the WAL shared memory while the other has it
+// mapped (SIGBUS), or both can write at once and corrupt the database.
+// See https://www.sqlite.org/howtocorrupt.html section 2.2.1.
+//
+// The handle is limited to one connection because go-workflows expects its
+// SQLite access to be serialized. Transactions take the write lock immediately,
+// and wait up to five seconds for writers on the application's own handle. The
+// caller must close the returned handle.
+func openSqliteDB(cfg *sconfig.DatabaseSqlite) (*sql.DB, error) {
+	db, err := sql.Open("sqlite3", fmt.Sprintf(
+		"file:%s?_txlock=immediate&_busy_timeout=5000&_journal_mode=WAL",
+		cfg.Path,
+	))
+	if err != nil {
+		return nil, fmt.Errorf("open workflow sqlite database: %w", err)
+	}
+	db.SetMaxOpenConns(1)
+
+	// sql.Open is lazy, so connect now to report an unusable path here.
+	if err := db.Ping(); err != nil {
+		_ = db.Close()
+		return nil, fmt.Errorf("ping workflow sqlite database: %w", err)
+	}
+
+	return db, nil
+}
+
+// NewRuntime constructs the workflow runtime on the configured application
+// database. SQLite gets its own handle, owned by the runtime; PostgreSQL
+// requires a borrowed handle from WithPostgresDB. Migrations are not applied
+// here; see RunMigrations.
 func NewRuntime(
 	root *sconfig.Root,
 	telemetry *aptelemetry.Providers,
@@ -109,8 +151,15 @@ func NewRuntime(
 		// Use the same database file as the primary application database, but
 		// keep go-workflows migrations disabled here. AuthProxy runs migrations
 		// centrally from DependencyManager so multi-worker startup is serialized.
-		b = sqlite.NewSqliteBackend(
-			cfg.Path,
+		var err error
+		db, err = openSqliteDB(cfg)
+		if err != nil {
+			return nil, err
+		}
+		closeDB = true
+
+		b = sqlite.NewSqliteBackendWithDB(
+			db,
 			sqlite.WithApplyMigrations(false),
 			sqlite.WithBackendOptions(backendOptions...),
 		)
@@ -209,9 +258,9 @@ func RunMigrations(
 	switch cfg := root.Database.InnerVal.(type) {
 
 	case *sconfig.DatabaseSqlite:
-		db, err := sql.Open("sqlite", fmt.Sprintf("file:%v?_txlock=immediate", cfg.Path))
+		db, err := openSqliteDB(cfg)
 		if err != nil {
-			return fmt.Errorf("open workflow sqlite database: %w", err)
+			return err
 		}
 		defer db.Close()
 		return migrateDB(ctx, db, "sqlite", "migrations/sqlite", direction, version)
