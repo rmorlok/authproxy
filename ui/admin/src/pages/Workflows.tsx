@@ -13,6 +13,7 @@ import Typography from '@mui/material/Typography';
 import {DataGrid, GridColDef, GridEventListener} from '@mui/x-data-grid';
 import {useQueryState, parseAsInteger} from 'nuqs';
 import {
+    isStaleContinuationError,
     listWorkflowInstances,
     WorkflowInstance,
     WorkflowInstanceList,
@@ -46,7 +47,7 @@ export default function Workflows() {
     const responsesCacheRef = useRef<WorkflowInstanceList[]>([]);
     const pageRequestCacheRef = useRef<Set<number>>(new Set());
 
-    const fetchPage = useCallback(async (targetPageOneBased: number) => {
+    const fetchPage = useCallback(async (targetPageOneBased: number, retriedStale = false) => {
         const targetPageZeroBased = targetPageOneBased - 1;
         setLoading(true);
         setHasNextPage(false);
@@ -57,13 +58,13 @@ export default function Workflows() {
             if (cached) {
                 setInstances(cached.items);
                 setLoading(false);
-                setHasNextPage(!!cached.metadata.continue);
+                setHasNextPage(!!cached.metadata?.continue);
                 return;
             }
 
             while (responsesCacheRef.current.length <= targetPageZeroBased && (
                 responsesCacheRef.current.length === 0 ||
-                !!responsesCacheRef.current[responsesCacheRef.current.length - 1].metadata.continue
+                !!responsesCacheRef.current[responsesCacheRef.current.length - 1].metadata?.continue
             )) {
                 const thisPage = responsesCacheRef.current.length;
                 if (pageRequestCacheRef.current.has(thisPage)) break;
@@ -71,7 +72,7 @@ export default function Workflows() {
 
                 const prevResp = responsesCacheRef.current[responsesCacheRef.current.length - 1];
                 const resp = await listWorkflowInstances(
-                    prevResp?.metadata.continue ? {continue: prevResp.metadata.continue} : {limit: pageSize},
+                    prevResp?.metadata?.continue ? {continue: prevResp.metadata.continue} : {limit: pageSize},
                 );
 
                 if (resp.status !== 200) {
@@ -84,21 +85,31 @@ export default function Workflows() {
 
             const data = responsesCacheRef.current[targetPageZeroBased];
             setInstances(data?.items || []);
-            setHasNextPage(!!data?.metadata.continue);
+            setHasNextPage(!!data?.metadata?.continue);
 
-            if (!data?.metadata.continue) {
+            if (!data?.metadata?.continue) {
                 setRowCount(
                     responsesCacheRef.current
                         .map((v) => v.items.length)
                         .reduce((acc, val) => acc + val, 0)
                 );
             }
-        } catch {
+        } catch (err) {
+            // Restart from page 1 once when the server reports a stale continuation token (HTTP 410).
+            if (!retriedStale && targetPageOneBased > 1 && isStaleContinuationError(err)) {
+                responsesCacheRef.current = [];
+                pageRequestCacheRef.current = new Set();
+                setHasNextPage(false);
+                setRowCount(-1);
+                setPage(1);
+                await fetchPage(1, true);
+                return;
+            }
             setError('Failed to load workflow instances');
         } finally {
             setLoading(false);
         }
-    }, [pageSize]);
+    }, [pageSize, setPage]);
 
     const refreshInstances = useCallback(() => {
         responsesCacheRef.current = [];

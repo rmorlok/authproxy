@@ -11,6 +11,7 @@ import Stack from '@mui/material/Stack';
 import Typography from '@mui/material/Typography';
 import {DataGrid, GridColDef, GridEventListener, GridSortModel} from '@mui/x-data-grid';
 import {
+    isStaleContinuationError,
     ListNamespaceParams,
     Namespace,
     NamespaceList,
@@ -133,7 +134,7 @@ export default function Namespaces() {
         setRowCount(-1);
     };
 
-    const fetchPage = async (targetPageOneBased: number) => {
+    const fetchPage = async (targetPageOneBased: number, retriedStale = false) => {
         const targetPageZeroBased = targetPageOneBased - 1;
         setLoading(true);
         setHasNextPage(false);
@@ -143,13 +144,13 @@ export default function Namespaces() {
             const cached = responsesCacheRef.current[targetPageZeroBased];
             if (cached) {
                 setRows(cached.items);
-                setHasNextPage(Boolean(cached.metadata.continue));
+                setHasNextPage(Boolean(cached.metadata?.continue));
                 return;
             }
 
             while (
                 responsesCacheRef.current.length <= targetPageZeroBased &&
-                (responsesCacheRef.current.length === 0 || Boolean(responsesCacheRef.current.at(-1)?.metadata.continue))
+                (responsesCacheRef.current.length === 0 || Boolean(responsesCacheRef.current.at(-1)?.metadata?.continue))
             ) {
                 const thisPage = responsesCacheRef.current.length;
                 if (pageRequestCacheRef.current.has(thisPage)) {
@@ -158,7 +159,7 @@ export default function Namespaces() {
                 pageRequestCacheRef.current.add(thisPage);
 
                 const previousResponse = responsesCacheRef.current.at(-1);
-                const params: ListNamespaceParams = previousResponse?.metadata.continue
+                const params: ListNamespaceParams = previousResponse?.metadata?.continue
                     ? {continue: previousResponse.metadata.continue}
                     : {
                         state: (stateFilter as NamespaceState) || undefined,
@@ -178,13 +179,19 @@ export default function Namespaces() {
 
             const data = responsesCacheRef.current[targetPageZeroBased];
             setRows(data?.items || []);
-            const pageHasNext = Boolean(data?.metadata.continue);
+            const pageHasNext = Boolean(data?.metadata?.continue);
             setHasNextPage(pageHasNext);
 
             if (!pageHasNext) {
                 setRowCount(responsesCacheRef.current.reduce((count, response) => count + response.items.length, 0));
             }
         } catch (err: any) {
+            // Restart from page 1 once when the server reports a stale continuation token (HTTP 410).
+            if (!retriedStale && targetPageOneBased > 1 && isStaleContinuationError(err)) {
+                resetPagination();
+                await fetchPage(1, true);
+                return;
+            }
             setError(err?.message || 'Failed to load namespaces');
         } finally {
             setLoading(false);

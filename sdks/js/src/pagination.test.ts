@@ -9,6 +9,7 @@ vi.mock('./client', () => ({
 import {listActors} from './actors';
 import {listConnections} from './connections';
 import {listConnectorGenerations, listConnectors} from './connectors';
+import {isStaleContinuationError} from './error';
 import {listKeys} from './keys';
 import {listNamespaces} from './namespaces';
 import {listRateLimits} from './rateLimits';
@@ -55,5 +56,29 @@ describe('list pagination continue parameter', () => {
     expect(getMock).toHaveBeenNthCalledWith(10, '/api/v1/workflow-monitoring/instances', {
       params: {continue: token},
     });
+  });
+
+  // Subsequent pages may override `limit` alongside `continue` without dropping either query parameter.
+  it('supports per-request limit overrides alongside continue', () => {
+    const token = 'opaque+token/=';
+
+    listActors({continue: token, limit: 5});
+    listConnections({continue: token, limit: 25});
+
+    expect(getMock).toHaveBeenNthCalledWith(1, '/api/v1/actors', {
+      params: {continue: token, limit: 5},
+    });
+    expect(getMock).toHaveBeenNthCalledWith(2, '/api/v1/connections', {
+      params: {continue: token, limit: 25},
+    });
+  });
+
+  // Only HTTP 410 Gone errors indicate a stale continuation token that should trigger a list restart.
+  it('detects HTTP 410 stale continuation errors', () => {
+    expect(isStaleContinuationError({response: {status: 410}})).toBe(true);
+    expect(isStaleContinuationError({response: {status: 400}})).toBe(false);
+    expect(isStaleContinuationError({response: {status: 500}})).toBe(false);
+    expect(isStaleContinuationError(new Error('network error'))).toBe(false);
+    expect(isStaleContinuationError(null)).toBe(false);
   });
 });
