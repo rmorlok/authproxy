@@ -231,7 +231,7 @@ func TestResourceEventsTailRetries(t *testing.T) {
 		failure error
 		want    string
 	}{
-		{status(http.StatusGone), "resynchronize, then remove "},
+		{status(http.StatusGone), "--from latest --follow=false --position-file NEW_FILE and the same filters, then resynchronize, and only then replace "},
 		{status(http.StatusForbidden), "resource-events:list"},
 		{status(http.StatusUnauthorized), "HTTP 401"},
 		{apiclient.ErrInvalidResourceEventsResponse, "invalid resource events response"},
@@ -326,7 +326,7 @@ func TestResourceEventsTailCommand(t *testing.T) {
 	require.ErrorContains(t, err, "different filters")
 
 	// An empty value is refused rather than dropping the filter.
-	for _, flag := range []string{"kind", "changes", "namespace", "resource-id", "changed-by", "from", "position-file"} {
+	for _, flag := range []string{"kind", "changes", "namespace", "resource-id", "changed-by", "from", "after", "position-file"} {
 		_, err = runToolRead(t, cmdResourceEvents(), endpoint, "tail", "--"+flag+"=")
 		require.ErrorContains(t, err, "--"+flag+" cannot be empty")
 	}
@@ -338,6 +338,47 @@ func TestResourceEventsTailCommand(t *testing.T) {
 
 	// None of the refused runs sent a request.
 	assert.EqualValues(t, 2, requests.Load())
+}
+
+// TestResourceEventsTailAfter checks that a sequence is decimal even with
+// leading zeros, as it is for the endpoint, and that others are refused.
+func TestResourceEventsTailAfter(t *testing.T) {
+	var sent []string
+	endpoint := toolReadServer(t, func(w http.ResponseWriter, r *http.Request) {
+		sent = append(sent, r.URL.Query().Get("after"))
+		fmt.Fprint(w, `{"metadata":{"continue":"one","caughtUp":true},"items":[]}`)
+	})
+
+	// Neither value is read as octal, in which 008 doesn't exist.
+	for _, after := range []string{"0", "010", "008"} {
+		_, err := runToolRead(t, cmdResourceEvents(), endpoint, "tail", "--follow=false", "--after="+after)
+		require.NoError(t, err)
+	}
+	assert.Equal(t, []string{"0", "010", "008"}, sent)
+
+	// These fail before a request is made.
+	for _, after := range []string{"-1", "0x10", "latest"} {
+		_, err := runToolRead(t, cmdResourceEvents(), endpoint, "tail", "--after="+after)
+		require.ErrorContains(t, err, "--after must be a sequence")
+	}
+	assert.Len(t, sent, 3)
+}
+
+// TestResourceEventsTailRecovery follows the advice given for an expired
+// position and checks that a change made while resynchronizing isn't missed.
+func TestResourceEventsTailRecovery(t *testing.T) {
+	stream := &fakeEventStream{head: 10, pageSize: 5}
+	tail, out, _ := newTestTail(t, stream)
+	tail.start = url.Values{"from": {"latest"}}
+
+	// Taking the new position prints nothing and exits.
+	require.NoError(t, tail.run(context.Background()))
+	assert.Empty(t, out.String())
+
+	// A resource changes during the rebuild. Resuming afterwards prints it.
+	stream.head = 11
+	require.NoError(t, tail.run(context.Background()))
+	assert.Equal(t, "11\n", out.String())
 }
 
 // TestResourceEventsTailRejectsPageWithoutPosition checks that a response

@@ -536,11 +536,24 @@ neither skips nor repeats events. A crash or a failed write can repeat the last
 page, of up to 500 events; `metadata.sequence` identifies repeats.
 
 While following, connection failures, `429` and `5xx` responses are retried, with
-a note on stderr. Other errors end the command. When events after the saved
-position have expired, resynchronize whatever consumes the output, then remove
-the position file to start again. See [React to resource
-changes](/integration/resource-events/) for building a consumer that forwards
-events to a queue.
+a note on stderr. Other errors end the command.
+
+It fails with `410 Gone` when events after the saved position have expired. Take
+a new position before you resynchronize, so that changes made meanwhile aren't
+missed:
+
+```bash
+# 1. Save a new position, with the same filters as before.
+ap resource-events tail --from latest --follow=false --position-file events.position.new
+
+# 2. Resynchronize whatever consumes the output, by listing the resources.
+
+# 3. Only after that succeeds, resume from the new position.
+mv events.position.new events.position
+```
+
+See [React to resource changes](/integration/resource-events/) for building a
+consumer that forwards events to a queue.
 
 ### `ap sign-jwt`
 

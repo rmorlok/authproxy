@@ -81,8 +81,11 @@ TOKEN_FILE = os.environ["AUTHPROXY_TOKEN_FILE"]
 POSITION_FILE = "resource-events.position"
 TOPIC = "authproxy.resource-events"
 
-# Filters apply when the first position is taken, and are part of it after that.
-START = {"from": "latest", "kind": "Connection"}
+# Filters are sent when a position is taken, and are part of it after that.
+FILTERS = {"kind": "Connection"}
+
+# Where the first run starts: new events only.
+START = {"from": "latest"}
 
 # Idempotence keeps the producer's own retries from reordering events.
 producer = Producer({
@@ -156,25 +159,31 @@ def save_position(position):
     os.replace(temporary, POSITION_FILE)
 
 
-def start():
-    """Take a new position at the end of the stream, then catch up by listing."""
-    position = read_page(START)["metadata"]["continue"]
-    resynchronize()
+def resynchronize():
+    """List the resources the host tracks and reconcile its records with them."""
+    raise NotImplementedError("rebuild the host's records from AuthProxy")
+
+
+def recover():
+    """Replace an expired position once the host's records are rebuilt."""
+    page = read_page({"from": "latest", **FILTERS})
+    resynchronize()  # if this fails, the expired position stays saved
+    position = page["metadata"]["continue"]
     save_position(position)
     return position
 
 
-def resynchronize():
-    """List the resources the host tracks and reconcile its records with them."""
-
-
 def main():
-    position = load_position() or start()
+    position = load_position()
     while True:
+        if position is None:
+            params = {**START, **FILTERS, "limit": 500}
+        else:
+            params = {"continue": position, "wait": "30s", "limit": 500}
         try:
-            page = read_page({"continue": position, "wait": "30s", "limit": 500})
+            page = read_page(params)
         except PositionExpired:
-            position = start()
+            position = recover()
             continue
         publish(page["items"])
         if page["metadata"]["continue"] != position:
@@ -186,13 +195,17 @@ if __name__ == "__main__":
     main()
 ```
 
+Implement `resynchronize()` before you deploy this. Until then, an expired
+position stops the consumer with an error, rather than letting it carry on with
+records that have a gap. See [Recover from 410 Gone](#recover-from-410-gone).
+
 The important parts:
 
 - **`metadata.continue` is the position.** Treat it as opaque. Every response has
   one, including an empty page, and it can move without any events because the
   stream also contains events your filters exclude.
 - **The filters travel inside it.** With `continue`, send only `limit` and
-  `wait`. Changing `START` later has no effect on a saved position, so take a new
+  `wait`. Changing `FILTERS` later has no effect on a saved position, so take a new
   one to change filters.
 - **The first request doesn't wait.** Its position is needed at once. If the
   consumer waited and then crashed before saving, it would restart from a newer
@@ -208,8 +221,11 @@ Run one instance per saved position. If the position is in a database, saving it
 in the same transaction as the work an event triggers makes that work happen
 exactly once, without a queue.
 
-To include everything still retained, rather than only new events, use
-`{"after": "0"}` in place of `from`.
+To begin with everything still retained, rather than only new events, set `START`
+to `{"after": "0"}`. The first page can then contain events, and it is published
+before its position is saved, like any other. Neither start covers resources
+that last changed before the retained events, so list those if the host needs
+them.
 
 ## Remove duplicates
 
@@ -234,7 +250,7 @@ doesn't lose precision, and as strings `"99"` sorts after `"100"`.
 Events are kept for 7 days by default. A consumer that has been stopped for
 longer gets `410 Gone`, because events it hasn't read were removed. Resuming from
 the oldest remaining event would hide the gap, so rebuild from the current state,
-as `start()` does:
+as `recover()` does:
 
 1. Request `from=latest` and keep its `continue` token, without saving it yet.
 2. List the resources you track and update your records. A resource you have that
@@ -242,7 +258,8 @@ as `start()` does:
 3. Save the token, and resume from it.
 
 Taking the position first means a change made while you list is still ahead of
-you. Saving it last means a crash during the listing starts the recovery again.
+you. Saving it last means a failure during the listing leaves the expired position in
+place, so the consumer starts the recovery again.
 
 You also get `410 Gone` when the position is newer than the newest event, which
 happens after AuthProxy's database is restored from an older backup. Sequences

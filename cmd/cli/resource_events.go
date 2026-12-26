@@ -52,8 +52,7 @@ func cmdResourceEventsTail() *cobra.Command {
 	var (
 		tail resourceEventsTail
 
-		from, namespace                       string
-		after                                 int64
+		from, after, namespace                string
 		kinds, changes, resourceIDs, actorIDs []string
 	)
 
@@ -72,7 +71,9 @@ run with the same filters resumes from it.`,
 	resolver := config.WithConfigParams(cmd)
 
 	cmd.Flags().StringVar(&from, "from", "", "Start at 'latest', for new events only, or at an RFC 3339 time. Ignored when resuming from a position file")
-	cmd.Flags().Int64Var(&after, "after", 0, "Start after this sequence. Ignored when resuming from a position file")
+	// A string, because the integer flags read a leading zero as octal and the
+	// endpoint reads sequences as decimal.
+	cmd.Flags().StringVar(&after, "after", "", "Start after this sequence. Ignored when resuming from a position file")
 	cmd.MarkFlagsMutuallyExclusive("from", "after")
 
 	// These are arrays rather than comma-separated slices because a slice drops
@@ -103,7 +104,7 @@ run with the same filters resumes from it.`,
 			{"resource-id", "resourceId", resourceIDs, tail.filters},
 			{"changed-by", "actorId", actorIDs, tail.filters},
 			{"from", "from", []string{from}, tail.start},
-			{"after", "after", []string{strconv.FormatInt(after, 10)}, tail.start},
+			{"after", "after", []string{after}, tail.start},
 		} {
 			if !cmd.Flags().Changed(param.flag) {
 				continue
@@ -114,6 +115,11 @@ run with the same filters resumes from it.`,
 				}
 			}
 			param.target[param.name] = param.values
+		}
+		if cmd.Flags().Changed("after") {
+			if sequence, err := strconv.ParseInt(after, 10, 64); err != nil || sequence < 0 {
+				return errors.New("--after must be a sequence of 0 or more")
+			}
 		}
 		if cmd.Flags().Changed("position-file") && tail.positionFile == "" {
 			return errors.New("--position-file cannot be empty")
@@ -284,13 +290,20 @@ func (t *resourceEventsTail) explain(err error, position string) error {
 	}
 
 	switch {
-	case apiErr.StatusCode == http.StatusGone && t.positionFile != "" && position != "":
-		return fmt.Errorf(
-			"events after the saved position are no longer available, so some were missed; resynchronize, then remove %s to start again: %w",
-			t.positionFile, err,
-		)
 	case apiErr.StatusCode == http.StatusGone:
-		return fmt.Errorf("events after this position are no longer available, so some were missed; resynchronize, then start again: %w", err)
+		// The new position comes first. Taken after resynchronizing, it would
+		// skip whatever changed in between. It goes to another file so that a
+		// failed attempt still ends here the next time.
+		advice := "resume from NEW_FILE"
+		if t.positionFile != "" {
+			advice = "replace " + t.positionFile + " with NEW_FILE"
+		}
+		return fmt.Errorf(
+			"events after this position are no longer available, so some were missed; "+
+				"take a new position with --from latest --follow=false --position-file NEW_FILE and the same filters, "+
+				"then resynchronize, and only then %s: %w",
+			advice, err,
+		)
 	case apiErr.StatusCode == http.StatusBadRequest && position == "":
 		return fmt.Errorf("the server rejected the request; check the filters, the starting position and the API URL: %w", err)
 	case apiErr.StatusCode == http.StatusForbidden:
