@@ -60,6 +60,15 @@ func (s *service) RefreshToolSetSource(ctx context.Context, requestAuth *authcor
 		Timeout:          openAPISourceFetchTimeout,
 	})
 	if err != nil {
+		// Only acquisition errors whose details are safe belong in public
+		// diagnostics. Preparation can return private dependency failures.
+		if errors.Is(err, openapisource.ErrAcquisitionInput) {
+			return nil, invalidOpenAPIRefreshSource(err)
+		}
+		var fetchErr openapisource.FetchError
+		if errors.As(err, &fetchErr) {
+			return nil, iface.ToolSetSourceFetchError(fetchErr)
+		}
 		return nil, err
 	}
 	normalized, err := openapisource.Normalize(ctx, acquired, openapisource.NormalizationLimits{
@@ -108,7 +117,8 @@ func (s *service) RefreshToolSetSource(ctx context.Context, requestAuth *authcor
 }
 
 // invalidOpenAPIRefreshSource exposes the already redacted errors from
-// normalization, identity validation, and byte-limit checks as client errors.
+// source validation, normalization, identity validation, and byte-limit checks
+// as client errors.
 func invalidOpenAPIRefreshSource(err error) error {
 	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 		return err

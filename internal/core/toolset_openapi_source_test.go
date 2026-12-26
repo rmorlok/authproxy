@@ -175,9 +175,9 @@ func TestAcquireOpenAPIToolSetSourceRejectsUnavailableConnection(t *testing.T) {
 			acquired, err := s.acquireOpenAPIToolSetSource(t.Context(), ra, toolSet, openAPISourceTestLimits())
 			if tc.unavailableState == "" {
 				// Permission refusals hide the disabled row's lifecycle state.
-				require.ErrorIs(t, err, ErrNotFound)
+				require.ErrorIs(t, err, iface.ErrToolSetFetchConnectionNotFound)
 			} else {
-				require.ErrorContains(t, err, "connection is unavailable")
+				require.ErrorIs(t, err, iface.ErrToolSetFetchConnectionUnavailable)
 				require.ErrorContains(t, err, string(tc.unavailableState))
 			}
 			require.NotContains(t, err.Error(), "private-query")

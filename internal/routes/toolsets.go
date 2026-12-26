@@ -1,6 +1,7 @@
 package routes
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/http"
@@ -370,6 +371,8 @@ func (r *ToolSetsRoutes) update(gctx *gin.Context) {
 // @Failure		404	{object}	ErrorResponse
 // @Failure		409	{object}	ErrorResponse
 // @Failure		500	{object}	ErrorResponse
+// @Failure		502	{object}	ErrorResponse	"Source fetch failed"
+// @Failure		504	{object}	ErrorResponse	"Source refresh timed out"
 // @Security		BearerAuth
 // @Router			/toolsets/{id}/_refreshSource [post]
 func (r *ToolSetsRoutes) refreshSource(gctx *gin.Context) {
@@ -381,11 +384,34 @@ func (r *ToolSetsRoutes) refreshSource(gctx *gin.Context) {
 
 	draft, err := r.core.RefreshToolSetSource(gctx.Request.Context(), auth.MustGetAuthFromGinContext(gctx), toolSet.GetId())
 	if err != nil {
-		writeToolSetError(gctx, val, err, toolSet.GetId())
+		writeToolSetSourceRefreshError(gctx, val, err, toolSet.GetId())
 		return
 	}
 
 	renderToolSet(gctx, val, http.StatusOK, draft)
+}
+
+// writeToolSetSourceRefreshError distinguishes source failures from errors
+// loading or modifying the ToolSet. Upstream details are limited to redacted
+// fetch errors. Missing and inaccessible source connections respond alike.
+func writeToolSetSourceRefreshError(gctx *gin.Context, val *auth.ResourcePermissionValidator, err error, id apid.ID) {
+	var publicErr *httperr.Error
+	var fetchErr coreIface.ToolSetSourceFetchError
+	switch {
+	case errors.Is(err, coreIface.ErrToolSetFetchConnectionNotFound):
+		publicErr = httperr.NotFound(coreIface.ErrToolSetFetchConnectionNotFound.Error(), httperr.WithInternalErr(err))
+	case errors.Is(err, coreIface.ErrToolSetFetchConnectionUnavailable):
+		publicErr = httperr.Conflict("connection is unavailable: source refresh requires a configured connection", httperr.WithInternalErr(err))
+	case errors.Is(err, context.DeadlineExceeded):
+		publicErr = httperr.New(http.StatusGatewayTimeout, "OpenAPI source refresh timed out", httperr.WithInternalErr(err))
+	case errors.As(err, &fetchErr):
+		publicErr = httperr.New(http.StatusBadGateway, fetchErr.Error(), httperr.WithInternalErr(err))
+	default:
+		writeToolSetError(gctx, val, err, id)
+		return
+	}
+	apgin.WriteError(gctx, nil, publicErr)
+	val.MarkErrorReturn()
 }
 
 // @Summary		Delete toolset

@@ -3,19 +3,25 @@ package routes
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/gin-gonic/gin"
+	auth "github.com/rmorlok/authproxy/internal/apauth/service"
 	"github.com/rmorlok/authproxy/internal/apctx"
 	"github.com/rmorlok/authproxy/internal/apid"
 	"github.com/rmorlok/authproxy/internal/database"
+	"github.com/rmorlok/authproxy/internal/httperr"
 	schemaapi "github.com/rmorlok/authproxy/internal/schema/api"
 	aschema "github.com/rmorlok/authproxy/internal/schema/auth"
 	scommon "github.com/rmorlok/authproxy/internal/schema/common"
+	connectionschema "github.com/rmorlok/authproxy/internal/schema/resources/connection"
 	"github.com/rmorlok/authproxy/internal/schema/resources/meta"
 	toolsetschema "github.com/rmorlok/authproxy/internal/schema/resources/toolsets"
 	"github.com/stretchr/testify/require"
@@ -151,6 +157,134 @@ func TestRefreshToolSetSource(t *testing.T) {
 	snapshot, err := s.Db.GetToolSetOpenAPISnapshot(ctx, id, refreshed.Metadata.Generation)
 	require.NoError(t, err)
 	require.NotContains(t, w.Body.String(), snapshot.Digest)
+}
+
+// TestRefreshToolSetSourceErrors exercises public fetch, size, authorization,
+// and lifecycle errors without exposing private source details.
+func TestRefreshToolSetSourceErrors(t *testing.T) {
+	s, connections := newToolsTestSetup(t)
+	ctx := t.Context()
+	all := aschema.AllPermissions()
+	const namespace = "root.acme"
+	const privateQuery = "private-query-value"
+	const privateBody = "private-response-body"
+
+	// Serve an upstream status failure and a response that exceeds the source byte limit.
+	var sends atomic.Int32
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		sends.Add(1)
+		if req.URL.Path == "/too-large" {
+			w.Header().Set("Content-Length", fmt.Sprint(32<<20))
+			w.WriteHeader(http.StatusOK)
+			return
+		}
+		http.Error(w, privateBody, http.StatusNotFound)
+	}))
+	t.Cleanup(upstream.Close)
+
+	create := func(name, path string, fetchRef *meta.ObjectReference) string {
+		t.Helper()
+		sourceURL := upstream.URL + path + "?key=" + privateQuery
+		body := toolSetBody(namespace, name, "draft")
+		body["spec"].(map[string]any)["definition"] = toolsetschema.ToolSetDefinition{
+			Source: toolsetschema.ToolSetSource{OpenAPI: &toolsetschema.OpenAPISource{
+				Document: &toolsetschema.OpenAPIDocument{URL: &sourceURL, FetchConnectionRef: fetchRef},
+			}},
+		}
+		response := s.do(t, http.MethodPost, "/toolsets", body, all)
+		require.Equal(t, http.StatusCreated, response.Code, response.Body.String())
+		return decodeToolSet(t, response).Metadata.ID
+	}
+	refresh := func(id string, permissions []aschema.Permission) *httptest.ResponseRecorder {
+		t.Helper()
+		token, err := s.AuthUtil.GenerateScopedBearerToken(ctx, "refresh-error-admin", "root", all, permissions)
+		require.NoError(t, err)
+		req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/toolsets/"+id+"/_refreshSource", nil)
+		req.Header.Set("Authorization", "Bearer "+token)
+		response := httptest.NewRecorder()
+		s.Gin.ServeHTTP(response, req)
+		return response
+	}
+	update := func(id string) []aschema.Permission {
+		return aschema.PermissionsSingleWithResourceIds(namespace, "toolsets", "update", id)
+	}
+	publicError := func(response *httptest.ResponseRecorder, status int) string {
+		t.Helper()
+		require.Equal(t, status, response.Code, response.Body.String())
+		require.NotContains(t, response.Body.String(), upstream.URL)
+		require.NotContains(t, response.Body.String(), privateQuery)
+		require.NotContains(t, response.Body.String(), privateBody)
+		var body httperr.ErrorResponse
+		require.NoError(t, json.Unmarshal(response.Body.Bytes(), &body))
+		return body.Error
+	}
+
+	// The caller can tell a provider error from a document size limit.
+	fetchFailureID := create("upstream-failure", "/missing", nil)
+	require.Contains(t, publicError(refresh(fetchFailureID, update(fetchFailureID)), http.StatusBadGateway), "OpenAPI document fetch returned HTTP 404")
+	oversizedID := create("oversized-source", "/too-large", nil)
+	require.Contains(t, publicError(refresh(oversizedID, update(oversizedID)), http.StatusBadRequest), "document exceeds acquisition byte limit")
+	require.EqualValues(t, 2, sends.Load())
+
+	// An absent source and a source the JWT cannot proxy disclose the same error.
+	missingConnectionID := apid.New(apid.PrefixConnection)
+	missingConnection := connectionschema.NewConnectionReference(missingConnectionID)
+	missingSourceID := create("missing-source-connection", "/missing", &missingConnection)
+	missingProxy := aschema.PermissionsSingleWithResourceIds(namespace, "connections", "proxy", missingConnectionID.String())
+	missingSource := publicError(refresh(missingSourceID, append(update(missingSourceID), missingProxy...)), http.StatusNotFound)
+	connection := connections["calendar"]
+	require.NoError(t, s.Db.SetConnectionState(ctx, connection.Id, database.ConnectionStateDisconnected))
+	disconnectedRef := connectionschema.NewConnectionReference(connection.Id)
+	disconnectedID := create("disconnected-source-connection", "/missing", &disconnectedRef)
+	deniedSource := publicError(refresh(disconnectedID, update(disconnectedID)), http.StatusNotFound)
+	require.Equal(t, "source fetch connection not found or not accessible", missingSource)
+	require.Equal(t, missingSource, deniedSource)
+
+	// A proxy grant allows the caller to learn that the connection needs attention.
+	proxy := aschema.PermissionsSingleWithResourceIds(connection.Namespace, "connections", "proxy", connection.Id.String())
+	allowed := refresh(disconnectedID, append(update(disconnectedID), proxy...))
+	require.Contains(t, publicError(allowed, http.StatusConflict), "connection is unavailable")
+	require.EqualValues(t, 2, sends.Load(), "unavailable sources never send requests")
+
+	// A request for an absent ToolSet still identifies the missing ToolSet.
+	missingToolSet := apid.New(apid.PrefixToolSet).String()
+	require.Equal(t, fmt.Sprintf("toolset '%s' not found", missingToolSet), publicError(refresh(missingToolSet, all), http.StatusNotFound))
+}
+
+// TestWriteToolSetSourceRefreshError checks the errors that would otherwise
+// require waiting for the source deadline or failing an internal dependency.
+func TestWriteToolSetSourceRefreshError(t *testing.T) {
+	const privateDetail = "private source client diagnostics"
+	for _, tc := range []struct {
+		name   string
+		err    error
+		status int
+		body   string
+	}{
+		{
+			name:   "deadline",
+			err:    fmt.Errorf("%s: %w", privateDetail, context.DeadlineExceeded),
+			status: http.StatusGatewayTimeout,
+			body:   `{"error":"OpenAPI source refresh timed out"}`,
+		},
+		{
+			name:   "private infrastructure failure",
+			err:    errors.New(privateDetail),
+			status: http.StatusInternalServerError,
+			body:   `{"error":"Internal Server Error"}`,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			response := httptest.NewRecorder()
+			gctx, _ := gin.CreateTestContext(response)
+			gctx.Request = httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/toolsets/example/_refreshSource", nil)
+			writeToolSetSourceRefreshError(gctx, &auth.ResourcePermissionValidator{}, tc.err, apid.New(apid.PrefixToolSet))
+
+			// The error response contains only the public message.
+			require.Equal(t, tc.status, response.Code)
+			require.JSONEq(t, tc.body, response.Body.String())
+		})
+	}
 }
 
 func TestToolSets(t *testing.T) {

@@ -14,6 +14,21 @@ import (
 // Callers should reload and retry.
 var ErrToolSetConflict = errors.New("toolset changed concurrently")
 
+// ErrToolSetFetchConnectionNotFound covers a missing or inaccessible source
+// fetch connection. Both cases have the same public response.
+var ErrToolSetFetchConnectionNotFound = errors.New("source fetch connection not found or not accessible")
+
+// ErrToolSetFetchConnectionUnavailable means the caller has proxy permission
+// for a source fetch connection whose lifecycle state prevents proxying.
+var ErrToolSetFetchConnectionUnavailable = errors.New("connection is unavailable")
+
+// ToolSetSourceFetchError describes a failed upstream request during refresh.
+// It contains only safe details about the document and the failure.
+type ToolSetSourceFetchError string
+
+// Error reports the redacted upstream failure.
+func (e ToolSetSourceFetchError) Error() string { return string(e) }
+
 // ToolSet is the management view of one ToolSet generation projected with its
 // logical identity and current shared connection selector. It carries the
 // decrypted generation definition, so it is only exposed through management

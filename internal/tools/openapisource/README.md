@@ -188,3 +188,9 @@ limits the total capture to 16 MiB. It checks the captured document identities
 offline before encrypting and attaching the snapshot. A failed refresh leaves
 the last successful snapshot available. Publication requires a compiled
 operation snapshot.
+
+Refresh returns `400` for an invalid source or a document that exceeds a
+limit, `502` for a failed upstream fetch, and `504` when refresh times out.
+A missing or inaccessible fetch connection returns the same `404`. If the
+caller can proxy through the connection but it needs setup or reconnection,
+refresh returns `409`.

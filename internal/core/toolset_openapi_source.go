@@ -130,16 +130,16 @@ func (s *service) openAPISourceConnectionClient(
 	if errors.Is(err, database.ErrNotFound) || errors.Is(err, database.ErrInvalidReference) {
 		// Inconsistent ID/name references can reveal protected rows before
 		// the permission check. Report them the same way as inaccessible rows.
-		return nil, ErrNotFound
+		return nil, iface.ErrToolSetFetchConnectionNotFound
 	}
 	if err != nil {
 		return nil, err
 	}
 	if !ra.Allows(row.Namespace, "connections", "proxy", row.Id.String()) {
-		return nil, ErrNotFound
+		return nil, iface.ErrToolSetFetchConnectionNotFound
 	}
 	if row.State != database.ConnectionStateConfigured {
-		return nil, fmt.Errorf("OpenAPI source connection is unavailable in state %q", row.State)
+		return nil, fmt.Errorf("%w: source fetch connection is in state %q", iface.ErrToolSetFetchConnectionUnavailable, row.State)
 	}
 
 	connection, err := s.getConnectionForDb(ctx, row)

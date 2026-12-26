@@ -295,14 +295,15 @@ func TestAcquireClosesFailedResponseBodies(t *testing.T) {
 		reader     io.Reader
 		fetchError error
 		wantRead   int
+		inputError bool
 	}{
-		{"redirect", http.StatusFound, strings.NewReader("private-body"), nil, 0},
-		{"partial response", http.StatusPartialContent, strings.NewReader("private-body"), nil, 0},
-		{"unauthorized", http.StatusUnauthorized, strings.NewReader("private-body"), nil, 0},
-		{"fetch error with body", http.StatusOK, strings.NewReader("private-body"), errors.New("private-fetch-error"), 0},
-		{"read error", http.StatusOK, bodyReader(func([]byte) (int, error) { return 0, errors.New("private-read-error") }), nil, 0},
-		{"oversized chunked response", http.StatusOK, strings.NewReader(strings.Repeat("x", 4096)), nil, 5},
-		{"whitespace-only response", http.StatusOK, strings.NewReader(" \n"), nil, 2},
+		{"redirect", http.StatusFound, strings.NewReader("private-body"), nil, 0, false},
+		{"partial response", http.StatusPartialContent, strings.NewReader("private-body"), nil, 0, false},
+		{"unauthorized", http.StatusUnauthorized, strings.NewReader("private-body"), nil, 0, false},
+		{"fetch error with body", http.StatusOK, strings.NewReader("private-body"), errors.New("private-fetch-error"), 0, false},
+		{"read error", http.StatusOK, bodyReader(func([]byte) (int, error) { return 0, errors.New("private-read-error") }), nil, 0, false},
+		{"oversized chunked response", http.StatusOK, strings.NewReader(strings.Repeat("x", 4096)), nil, 5, true},
+		{"whitespace-only response", http.StatusOK, strings.NewReader(" \n"), nil, 2, false},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			document := &toolsets.OpenAPIDocument{URL: util.ToPtr("https://provider.example/spec?secret=private-url")}
@@ -316,7 +317,12 @@ func TestAcquireClosesFailedResponseBodies(t *testing.T) {
 				return &http.Response{StatusCode: test.status, Body: body, ContentLength: -1}, test.fetchError
 			}))
 			require.Nil(t, result)
-			require.Error(t, err)
+			if test.inputError {
+				require.ErrorIs(t, err, ErrAcquisitionInput)
+			} else {
+				var fetchErr FetchError
+				require.ErrorAs(t, err, &fetchErr)
+			}
 			require.NotContains(t, err.Error(), "private-")
 			require.Equal(t, 1, body.closeCalls)
 			require.Equal(t, test.wantRead, body.readBytes)
@@ -351,7 +357,7 @@ func TestAcquireSharesTotalBudgetAcrossDocuments(t *testing.T) {
 		calls++
 		return &http.Response{StatusCode: http.StatusOK, Body: body}, nil
 	}))
-	require.Error(t, err)
+	require.ErrorIs(t, err, ErrAcquisitionInput)
 	require.Nil(t, result)
 	require.Equal(t, 2, calls)
 	require.Equal(t, 1, first.closeCalls)

@@ -6942,6 +6942,18 @@ const docTemplateApi = `{
                         "schema": {
                             "$ref": "#/definitions/routes.ErrorResponse"
                         }
+                    },
+                    "502": {
+                        "description": "Source fetch failed",
+                        "schema": {
+                            "$ref": "#/definitions/routes.ErrorResponse"
+                        }
+                    },
+                    "504": {
+                        "description": "Source refresh timed out",
+                        "schema": {
+                            "$ref": "#/definitions/routes.ErrorResponse"
+                        }
                     }
                 },
                 "security": [
