@@ -88,6 +88,8 @@ predicates](/integration/connector-predicates/). Full setup-flow authoring is co
 
 - Use [labels and annotations](/concepts/labels-and-annotations/) to join
   resources and request events to host entities.
+- Follow the [resource event stream](/integration/resource-events/) to react when
+  connections and other resources change.
 - Use [application metrics](/operations/app-metrics/) for request-event
   queries and dashboards.
 - Use [connector generation migrations](/operations/connector-generation-migrations/)

@@ -176,7 +176,8 @@ also uses `continue`, but its tokens stay valid when permissions change.
 
 `GET /api/v1/resource-events` returns published changes to every kind of
 resource, oldest first, so a host application can react to them or forward them
-to its own queue. It needs the `resource-events:list` permission.
+to its own queue. It needs the `resource-events:list` permission. [React to
+resource changes](/integration/resource-events/) has a complete consumer.
 
 ```json
 {

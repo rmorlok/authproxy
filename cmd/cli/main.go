@@ -24,6 +24,7 @@ func main() {
 	rootCmd.AddCommand(cmdInvoke())
 	rootCmd.AddCommand(cmdToolSets())
 	rootCmd.AddCommand(cmdApply())
+	rootCmd.AddCommand(cmdResourceEvents())
 	rootCmd.AddCommand(cmdSignJwt())
 	rootCmd.AddCommand(cmdVerifyJwt())
 	rootCmd.AddCommand(cmdSigningProxy())

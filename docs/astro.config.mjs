@@ -51,6 +51,7 @@ export default defineConfig({
             'integration',
             'integration/host-application',
             'integration/marketplace',
+            'integration/resource-events',
             'integration/connector-setup-flow',
             'integration/connector-predicates',
           ],

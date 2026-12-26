@@ -502,6 +502,59 @@ use the same action response. `-o name` prints `task/<token>`. The JSONPath
 example extracts the token alone. Poll `GET /tasks/{token}` as the same actor to
 check the result.
 
+### `ap resource-events tail`
+
+Follows the [resource event stream](/reference/api/#resource-events) and prints
+each event as one line of JSON, oldest first. It needs `resource-events:list`.
+
+```bash
+# Watch new connections.
+ap resource-events tail --from latest --kind Connection --changes created
+
+# Append every event to a log, resuming where the last run stopped.
+ap resource-events tail --position-file events.position >> events.jsonl
+
+# Print what is new and exit, for example from cron.
+ap resource-events tail --position-file events.position --follow=false
+```
+
+Without `--from` or `--after`, it starts at the oldest retained event. `--from`
+takes `latest` or an RFC 3339 time, and `--after` takes a sequence.
+
+`--kind`, `--changes`, `--namespace`, `--resource-id` and `--changed-by` are the
+endpoint's filters. All except `--namespace` can be repeated to match any of
+several values. `--changed-by` takes the ID of the actor who made the change; it
+is unrelated to `--actorId`, which sets who signs the request.
+
+With `--position-file`, the position is saved after each page of events is
+printed, and the next run resumes from it, ignoring `--from` and `--after`. The
+file also records the filters, and a run with different ones fails rather than
+using the old ones. Give each running command its own file.
+
+Stopping it with Ctrl-C or `SIGTERM` finishes the current page, so resuming
+neither skips nor repeats events. A crash or a failed write can repeat the last
+page, of up to 500 events; `metadata.sequence` identifies repeats.
+
+While following, connection failures, `429` and `5xx` responses are retried, with
+a note on stderr. Other errors end the command.
+
+It fails with `410 Gone` when events after the saved position have expired. Take
+a new position before you resynchronize, so that changes made meanwhile aren't
+missed:
+
+```bash
+# 1. Save a new position, with the same filters as before.
+ap resource-events tail --from latest --follow=false --position-file events.position.new
+
+# 2. Resynchronize whatever consumes the output, by listing the resources.
+
+# 3. Only after that succeeds, resume from the new position.
+mv events.position.new events.position
+```
+
+See [React to resource changes](/integration/resource-events/) for building a
+consumer that forwards events to a queue.
+
 ### `ap sign-jwt`
 
 Prints a signed JWT to stdout — useful for piping into 
