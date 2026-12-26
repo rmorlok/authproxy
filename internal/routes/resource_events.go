@@ -404,7 +404,7 @@ func resourceEventToJson(event database.ResourceEvent) schemaapi.ResourceEventJs
 
 // NewResourceEventsRoutes constructs the resource event stream routes. redis
 // carries the notifications that wake waiting requests; when it is nil they
-// poll. Call StopWaiting when the server begins to shut down.
+// poll. Register OnHttpServerShutdown with the server.
 func NewResourceEventsRoutes(
 	authService auth.A,
 	db database.DB,
@@ -425,10 +425,14 @@ func NewResourceEventsRoutes(
 	}
 }
 
-// StopWaiting answers every waiting request with an empty page and makes later
-// ones return without waiting. A graceful shutdown waits for open requests and
-// gives up after a few seconds, which is less than a request can wait.
-func (r *ResourceEventsRoutes) StopWaiting() {
+// OnHttpServerShutdown does what these routes need when the HTTP server serving
+// them begins a graceful shutdown. Register it with
+// http.Server.RegisterOnShutdown. It can be called more than once.
+//
+// It answers every waiting request with an empty page and makes later ones
+// return without waiting. The shutdown waits for open requests and gives up
+// after a few seconds, which is less than a request can wait.
+func (r *ResourceEventsRoutes) OnHttpServerShutdown() {
 	r.notifier.stop()
 }
 

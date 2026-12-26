@@ -177,12 +177,12 @@ func TestResourceEventsWaitEndsEarly(t *testing.T) {
 	// Shutting down answers a waiting request with the position it had.
 	done = s.start(t.Context(), query)
 	s.requireWaiting(done)
-	s.routes.StopWaiting()
+	s.routes.OnHttpServerShutdown()
 	require.Equal(t, latest, s.decode(s.requireDone(done)).Metadata.Continue)
 
 	// A request that arrives afterwards doesn't wait, and stopping again is safe.
 	s.decode(s.requireDone(s.start(t.Context(), query)))
-	s.routes.StopWaiting()
+	s.routes.OnHttpServerShutdown()
 }
 
 // TestResourceEventsWaitEndsWhilePublishing covers a stream that never goes
@@ -197,7 +197,7 @@ func TestResourceEventsWaitEndsWhilePublishing(t *testing.T) {
 		end func(s *resourceEventsSetup)
 	}{
 		"expiry":   {wait.String(), func(*resourceEventsSetup) { time.Sleep(2 * wait) }},
-		"shutdown": {"30s", func(s *resourceEventsSetup) { s.routes.StopWaiting() }},
+		"shutdown": {"30s", func(s *resourceEventsSetup) { s.routes.OnHttpServerShutdown() }},
 	} {
 		t.Run(name, func(t *testing.T) {
 			s := setupResourceEvents(t, resourceEventWindow)
@@ -235,7 +235,7 @@ func TestResourceEventsWaitEndsWhilePublishing(t *testing.T) {
 func TestResourceEventsWaitWithoutRedis(t *testing.T) {
 	s := setupResourceEvents(t, resourceEventWindow)
 	s.routes.notifier = newResourceEventNotifier(nil)
-	t.Cleanup(s.routes.StopWaiting)
+	t.Cleanup(s.routes.OnHttpServerShutdown)
 	s.routes.pollInterval = 20 * time.Millisecond
 
 	// The first request creates the calling actor, so the next one only reads.

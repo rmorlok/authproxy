@@ -199,8 +199,7 @@ func GetGinServer(dm *service.DependencyManager) (httpServer *http.Server, httpH
 		return nil, nil, err
 	}
 
-	// Waiting requests would otherwise outlast the graceful shutdown timeout.
-	httpServer.RegisterOnShutdown(routesResourceEvents.StopWaiting)
+	httpServer.RegisterOnShutdown(routesResourceEvents.OnHttpServerShutdown)
 
 	return httpServer, httpHealthChecker, nil
 }

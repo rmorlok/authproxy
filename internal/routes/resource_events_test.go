@@ -75,7 +75,7 @@ func setupResourceEvents(t *testing.T, window int64) *resourceEventsSetup {
 	_, redis := apredis.MustApplyTestConfig(nil)
 	t.Cleanup(func() { _ = redis.Close() })
 	routes := NewResourceEventsRoutes(auth, db, redis, test_utils.NewTestLogger())
-	t.Cleanup(routes.StopWaiting)
+	t.Cleanup(routes.OnHttpServerShutdown)
 	reader := &recordingEventReader{resourceEventReader: db}
 	routes.db = reader
 	routes.window = window
