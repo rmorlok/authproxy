@@ -3,7 +3,7 @@ title: Resource event API
 description: Design for an API that lets a host application read AuthProxy's resource changes as an ordered, resumable event stream, under its own permission.
 pagefind: false
 banner:
-  content: Proposed implementation contract — this page specifies a target design, not currently shipped behavior.
+  content: Implemented design. For how to consume the stream, see the resource event integration guide.
 ---
 
 A host application that embeds AuthProxy keeps its own records about the
@@ -389,7 +389,9 @@ A host that forwards events to its own queue runs one loop:
 
 1. Load the saved `continue` token, or start with `from=latest` (or `after=0`
    to include everything still retained).
-2. `GET /api/v1/resource-events` with `wait=30s`.
+2. `GET /api/v1/resource-events` with `wait=30s`. Leave `wait` out when there is
+   no saved token, and save the new one right away. A consumer that stopped
+   during that first wait would otherwise restart from a newer `latest`.
 3. Publish each event to the queue, keyed by `sequence` (or by resource ID if
    per-resource ordering matters downstream).
 4. After the queue acknowledges, save the response's `continue`.
@@ -406,8 +408,10 @@ A host that forwards events to its own queue runs one loop:
   current state, not as the state at that event. A `deleted` event's resource
   may already return `404`.
 
-The Go client and CLI gain a `resource-events tail` command that runs this
-loop and prints events as JSON lines, as a reference consumer.
+The CLI's [`resource-events tail`](/development/cli/#ap-resource-events-tail)
+command runs this loop and prints events as JSON lines, as a reference consumer.
+[React to resource changes](/integration/resource-events/) is the integration
+guide, with a consumer that forwards to Kafka.
 
 ## Security
 
