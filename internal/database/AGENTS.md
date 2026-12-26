@@ -125,6 +125,8 @@ Offset paging skips rows when a walk updates or removes what it visits, because 
 
 To add support, embed `listPaging[F]` in the filters in place of their own limit, offset and order fields, then follow an existing listing: `apply` adds paging to the query, `nextPage` advances past the fetched rows, and `startEnumerate` begins `Enumerate`. Use `applyOrdered` instead of `apply` when order fields do not name a query column directly, as in the joined connector listings. The key column must be unique and immutable.
 
+Every `List*Executor` interface also exposes `OverrideLimit(int32)` so API routes can honor a per-request `?limit=` override alongside `?continue=...`. Store the override in an unserialized (`json:"-"`) field (as `listPaging.overrideLimit` does) so the original `LimitVal` serialized into subsequent continuation tokens is preserved and omitting `limit` on later pages defaults back to the original page size. See "List pagination and continuation conventions" in the root [`AGENTS.md`](../../AGENTS.md).
+
 ## Task Checkpoints
 
 Long-running background tasks save and resume progress with `TaskCheckpointer[T]` (`task_checkpoint.go`), rather than adding their own progress tables. Create one per run, `Load` once, `Save` as work completes, and `Clear` when finished. See `internal/database/tasks/task_reconcile_carry_forward_labels.go` for a complete example.
