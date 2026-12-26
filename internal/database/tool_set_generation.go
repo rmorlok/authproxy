@@ -3,7 +3,10 @@ package database
 import (
 	"context"
 	"database/sql"
+	"database/sql/driver"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"math"
 	"time"
 
@@ -17,8 +20,9 @@ import (
 // ToolSetGenerationsTable stores generation-owned definitions and release state.
 const ToolSetGenerationsTable = "tool_set_generations"
 
-// ErrToolSetGenerationRevisionConflict means the requested draft was edited or
-// published since it was read. Callers must reload and validate before retrying.
+// ErrToolSetGenerationRevisionConflict means a concurrent change invalidated
+// the observed draft or refresh revision. Callers must reload and validate
+// before retrying.
 var ErrToolSetGenerationRevisionConflict = errors.New("toolset generation is no longer the expected draft revision")
 
 // ToolSetGeneration is an encrypted definition owned by a logical ToolSet.
@@ -39,6 +43,13 @@ type ToolSetGeneration struct {
 	UpdatedAt   time.Time
 	EncryptedAt *time.Time
 	DeletedAt   *time.Time
+
+	// OpenAPIRefreshRevision advances on each recorded refresh outcome. Zero
+	// means no refresh outcome has been recorded for this generation.
+	OpenAPIRefreshRevision uint64
+	// ImportDiagnostics is the redacted report from the last recorded outcome.
+	// A successful refresh or definition replacement clears the report.
+	ImportDiagnostics []toolsetschema.SourceDiagnostic
 }
 
 func init() {
@@ -65,6 +76,8 @@ func (g *ToolSetGeneration) cols() []string {
 		"updated_at",
 		"encrypted_at",
 		"deleted_at",
+		"openapi_refresh_revision",
+		"openapi_import_diagnostics",
 	}
 }
 
@@ -80,6 +93,8 @@ func (g *ToolSetGeneration) fields() []any {
 		&g.UpdatedAt,
 		&g.EncryptedAt,
 		&g.DeletedAt,
+		&g.OpenAPIRefreshRevision,
+		(*toolSetImportDiagnostics)(&g.ImportDiagnostics),
 	}
 }
 
@@ -95,7 +110,46 @@ func (g *ToolSetGeneration) values() []any {
 		g.UpdatedAt,
 		g.EncryptedAt,
 		g.DeletedAt,
+		g.OpenAPIRefreshRevision,
+		toolSetImportDiagnostics(g.ImportDiagnostics),
 	}
+}
+
+// toolSetImportDiagnostics adds SQL encoding to the canonical diagnostic list.
+// SQL NULL represents an empty report.
+type toolSetImportDiagnostics []toolsetschema.SourceDiagnostic
+
+// Value stores the report as JSON text in SQLite or as JSONB in PostgreSQL.
+func (d toolSetImportDiagnostics) Value() (driver.Value, error) {
+	if len(d) == 0 {
+		return nil, nil
+	}
+	data, err := json.Marshal(d)
+	return string(data), err
+}
+
+// Scan decodes either provider's JSON representation into a detached list.
+// A failed decode leaves the receiver unchanged. SQL NULL clears it.
+func (d *toolSetImportDiagnostics) Scan(src any) error {
+	if src == nil {
+		*d = nil
+		return nil
+	}
+	var data []byte
+	switch value := src.(type) {
+	case string:
+		data = []byte(value)
+	case []byte:
+		data = value
+	default:
+		return fmt.Errorf("toolSetImportDiagnostics: cannot scan %T", src)
+	}
+	var diagnostics toolSetImportDiagnostics
+	if err := json.Unmarshal(data, &diagnostics); err != nil {
+		return err
+	}
+	*d = diagnostics
+	return nil
 }
 
 // Validate checks storage identity, counters, release state, and the presence of
@@ -112,6 +166,9 @@ func (g *ToolSetGeneration) Validate() error {
 
 	if err := validateToolSetGenerationRevision(g.Revision); err != nil {
 		return err
+	}
+	if g.OpenAPIRefreshRevision > math.MaxInt64 {
+		return errors.New("toolset OpenAPI refresh revision must fit in a signed 64-bit integer")
 	}
 
 	switch g.State {
@@ -305,12 +362,17 @@ func (s *service) UpdateToolSetGenerationDraft(
 		if err != nil {
 			return err
 		}
-		if result, err = s.replaceToolSetDraftTx(ctx, tx, id, generation, expectedRevision, definition); err != nil {
+		var diagnosticsCleared bool
+		if result, diagnosticsCleared, err = s.replaceToolSetDraftTx(ctx, tx, id, generation, expectedRevision, definition); err != nil {
 			return err
 		}
 
-		// Every accepted draft edit is a change to the ToolSet's definition.
-		return changes.recordChange(ResourceChangeKindToolSet, id, toolSetNamespace, ResourceChangeAspectSpec)
+		// Report both the new definition and any clearing of the old report.
+		aspects := ResourceChangeAspectSpec
+		if diagnosticsCleared {
+			aspects |= ResourceChangeAspectState
+		}
+		return changes.recordChange(ResourceChangeKindToolSet, id, toolSetNamespace, aspects)
 	})
 	if err != nil {
 		return nil, err

@@ -17,10 +17,10 @@ import (
 
 // ToolSetReleaseWrite describes a set of ToolSet writes that must commit
 // together: an optional selector replacement, an optional new or edited draft,
-// an optional source snapshot, and an optional publication. Committing them in
-// one transaction means a membership pass never sees a new selector with the
-// outgoing primary or a new primary with the outgoing selector. The caller
-// validates, compiles, and encrypts the definition and prepares the snapshot.
+// optional source refresh results, and an optional publication. Committing
+// them in one transaction means a membership pass sees a consistent selector
+// and primary. The caller validates, compiles, and encrypts the definition and
+// prepares source refresh results.
 type ToolSetReleaseWrite struct {
 	// Selector, when set, replaces the connection selector. The write fails
 	// with ErrToolSetSelectorRevisionConflict, changing nothing, unless the
@@ -53,6 +53,11 @@ type ToolSetReleaseWrite struct {
 	// advances its revision so older preparation and publication work conflicts.
 	DraftOpenAPISnapshot *ToolSetOpenAPISnapshotContent
 
+	// DraftOpenAPIRefresh records the outcome of an attempt against a created
+	// or addressed draft. A successful attempt supplies a snapshot and can
+	// clear previous diagnostics in the same transaction.
+	DraftOpenAPIRefresh *ToolSetOpenAPIRefresh
+
 	// Publish promotes the created or addressed draft to primary, demoting the
 	// previous primary, as PublishToolSetGeneration does.
 	Publish bool
@@ -70,7 +75,7 @@ type ToolSetReleaseResult struct {
 	// ToolSet is the logical record after the write.
 	ToolSet *ToolSet
 
-	// Generation is the generation addressed by a draft, snapshot or publication
+	// Generation is the generation addressed by a draft, refresh or publication
 	// write. It is nil when the write only replaces the selector.
 	Generation *ToolSetGeneration
 
@@ -131,10 +136,19 @@ func (w *ToolSetReleaseWrite) validate(id apid.ID) error {
 			return err
 		}
 	}
+	if w.DraftOpenAPIRefresh != nil {
+		if !createsDraft && w.DraftGeneration == 0 {
+			return errors.New("an OpenAPI refresh outcome requires a created or addressed draft")
+		}
+		if err := w.DraftOpenAPIRefresh.validate(w.DraftOpenAPISnapshot != nil); err != nil {
+			return err
+		}
+	}
 	if w.Publish && !createsDraft && w.DraftGeneration == 0 {
 		return errors.New("publishing requires a created or addressed draft")
 	}
-	if w.Selector == nil && !createsDraft && w.DraftDefinition == nil && w.DraftOpenAPISnapshot == nil && !w.Publish {
+	if w.Selector == nil && !createsDraft && w.DraftDefinition == nil &&
+		w.DraftOpenAPISnapshot == nil && w.DraftOpenAPIRefresh == nil && !w.Publish {
 		return errors.New("a toolset release write must change something")
 	}
 	return nil
@@ -142,9 +156,9 @@ func (w *ToolSetReleaseWrite) validate(id apid.ID) error {
 
 // WriteToolSetRelease applies w to the live ToolSet id in one transaction and
 // records one ToolSet change for any committed updates. Selector, definition,
-// and snapshot changes record Spec. Publication records State. A failure,
-// including a stale selector, draft revision, or clone source, rolls back
-// every part.
+// and snapshot changes record Spec. Publication and visible diagnostic changes
+// record State. A stale selector, draft revision, refresh revision, or clone
+// source rolls back every part.
 func (s *service) WriteToolSetRelease(
 	ctx context.Context,
 	id apid.ID,
@@ -204,7 +218,8 @@ func (s *service) WriteToolSetRelease(
 			generation, revision = result.Generation.Generation, result.Generation.Revision
 			aspects |= ResourceChangeAspectSpec
 		case w.DraftDefinition != nil:
-			if result.Generation, err = s.replaceToolSetDraftTx(
+			var clearedDiagnostics bool
+			if result.Generation, clearedDiagnostics, err = s.replaceToolSetDraftTx(
 				ctx,
 				tx,
 				id,
@@ -216,9 +231,12 @@ func (s *service) WriteToolSetRelease(
 			}
 			revision = result.Generation.Revision
 			aspects |= ResourceChangeAspectSpec
+			if clearedDiagnostics {
+				aspects |= ResourceChangeAspectState
+			}
 		}
 
-		if w.DraftOpenAPISnapshot != nil {
+		if w.DraftOpenAPISnapshot != nil || w.DraftOpenAPIRefresh != nil {
 			// Draft creation or replacement already established an unobserved
 			// revision in this transaction. Only a snapshot-only draft write
 			// needs to advance the existing revision here.
@@ -241,22 +259,37 @@ func (s *service) WriteToolSetRelease(
 				result.Generation.Revision != revision {
 				return ErrToolSetGenerationRevisionConflict
 			}
-
-			var changed bool
-			result.OpenAPISnapshot, changed, err = s.storeToolSetDraftOpenAPISnapshotTx(
-				ctx,
-				tx,
-				result.Generation,
-				*w.DraftOpenAPISnapshot,
-				advanceRevision,
-			)
-			if err != nil {
-				return err
+			if refresh := w.DraftOpenAPIRefresh; refresh != nil &&
+				result.Generation.OpenAPIRefreshRevision != refresh.ExpectedRevision {
+				return ErrToolSetGenerationRevisionConflict
 			}
 
-			revision = result.Generation.Revision
-			if changed {
-				aspects |= ResourceChangeAspectSpec
+			if w.DraftOpenAPISnapshot != nil {
+				var changed bool
+				result.OpenAPISnapshot, changed, err = s.storeToolSetDraftOpenAPISnapshotTx(
+					ctx,
+					tx,
+					result.Generation,
+					*w.DraftOpenAPISnapshot,
+					advanceRevision,
+				)
+				if err != nil {
+					return err
+				}
+				revision = result.Generation.Revision
+				if changed {
+					aspects |= ResourceChangeAspectSpec
+				}
+			}
+
+			if w.DraftOpenAPIRefresh != nil {
+				changed, err := s.storeToolSetDraftOpenAPIRefreshTx(ctx, tx, result.Generation, *w.DraftOpenAPIRefresh)
+				if err != nil {
+					return err
+				}
+				if changed {
+					aspects |= ResourceChangeAspectState
+				}
 			}
 		}
 
@@ -275,7 +308,7 @@ func (s *service) WriteToolSetRelease(
 
 		result.ToolSet = logical
 		if aspects == 0 {
-			return nil // An unchanged snapshot does not publish a change event.
+			return nil // An unchanged snapshot and report do not publish an event.
 		}
 
 		return changes.recordChange(
@@ -437,9 +470,10 @@ func (s *service) insertToolSetDraftTx(
 
 // replaceToolSetDraftTx replaces the definition of the draft at generation
 // within tx, only if it is still at expectedRevision, and advances its
-// revision. A published or stale draft returns
-// ErrToolSetGenerationRevisionConflict. The caller must hold
-// lockToolSetForGenerationWrite and records the change.
+// revision. It also clears diagnostics for the previous definition and reports
+// whether that cleared a visible report. A published or stale draft returns
+// ErrToolSetGenerationRevisionConflict. The caller holds the ToolSet parent
+// lock and records Spec and any State change.
 func (s *service) replaceToolSetDraftTx(
 	ctx context.Context,
 	tx *sql.Tx,
@@ -447,18 +481,18 @@ func (s *service) replaceToolSetDraftTx(
 	generation uint64,
 	expectedRevision uint64,
 	definition encfield.EncryptedField,
-) (*ToolSetGeneration, error) {
+) (*ToolSetGeneration, bool, error) {
 	current, err := s.getToolSetGeneration(ctx, tx, sq.Eq{
 		"g.tool_set_id": id,
 		"g.generation":  generation,
 	})
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	if current.State != toolsetschema.ToolSetReleaseStateDraft ||
 		current.Revision != expectedRevision ||
 		expectedRevision == math.MaxInt64 {
-		return nil, ErrToolSetGenerationRevisionConflict
+		return nil, false, ErrToolSetGenerationRevisionConflict
 	}
 
 	now := apctx.GetClock(ctx).Now()
@@ -466,6 +500,7 @@ func (s *service) replaceToolSetDraftTx(
 	err = s.sq.
 		Update(ToolSetGenerationsTable).
 		Set("encrypted_definition", definition).
+		Set("openapi_import_diagnostics", nil).
 		Set("revision", sq.Expr("revision + 1")).
 		Set("updated_at", now).
 		Set("encrypted_at", now).
@@ -481,12 +516,12 @@ func (s *service) replaceToolSetDraftTx(
 		QueryRowContext(ctx).
 		Scan(result.fields()...)
 	if errors.Is(err, sql.ErrNoRows) {
-		return nil, ErrToolSetGenerationRevisionConflict
+		return nil, false, ErrToolSetGenerationRevisionConflict
 	}
 	if err != nil {
-		return nil, fmt.Errorf("failed to update toolset draft: %w", err)
+		return nil, false, fmt.Errorf("failed to update toolset draft: %w", err)
 	}
-	return &result, nil
+	return &result, len(current.ImportDiagnostics) > 0, nil
 }
 
 // publishToolSetDraftTx promotes the draft at generation to primary within tx,

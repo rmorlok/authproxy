@@ -174,6 +174,17 @@ to see whether it still matches the draft definition. Published generations
 keep their artifacts when a new draft is created. Namespace key rotation can
 update the ciphertext without changing the digest or generation revision.
 
+`WriteToolSetRelease` also accepts a refresh outcome with redacted import
+diagnostics. It can record a failure before the draft has a snapshot, and
+it can clear a previous report while attaching a successful snapshot. A
+definition edit clears the report for the previous definition.
+
+An outcome checks both the draft revision and the refresh revision observed
+before preparation. Even a refresh with identical content and diagnostics
+advances the private refresh revision. A changed report also updates the
+generation timestamp and records a ToolSet state change. A diagnostic write
+leaves the last successful snapshot and its revision intact.
+
 ## Refresh an editable draft
 
 Create or edit an OpenAPI ToolSet draft, then send a bodyless
