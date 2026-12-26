@@ -44,6 +44,7 @@ import ResourceMetadataMenuItems from './ResourceMetadataMenuItems';
 import AnnotationsEditor from "./AnnotationsEditor";
 import ResourceNameEditor from './ResourceNameEditor';
 import {ResourceLabels, ResourceNamespace} from './ResourceMetadataFields';
+import ResourceHistory from './ResourceHistory';
 
 const CONNECTION_MIGRATION_TIMEOUT_SECONDS = 600;
 
@@ -499,6 +500,8 @@ export default function ConnectionDetail({connectionId}: { connectionId: string 
       <ResourceLabels labels={conn.metadata.labels}/>
 
       <AnnotationsEditor annotations={conn.metadata.annotations} readOnly onPut={async () => {}} onDelete={async () => {}}/>
+
+      <ResourceHistory kind="Connection" id={conn.metadata.id} namespace={conn.metadata.namespace}/>
 
       {/* Disconnect confirmation dialog */}
       <Dialog open={confirmDisconnectOpen} onClose={() => !actionLoading && setConfirmDisconnectOpen(false)}>

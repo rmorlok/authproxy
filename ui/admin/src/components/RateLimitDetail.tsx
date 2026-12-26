@@ -31,6 +31,7 @@ import ResourceMetadataMenuItems from './ResourceMetadataMenuItems';
 import AnnotationsEditor from './AnnotationsEditor';
 import ResourceNameEditor from './ResourceNameEditor';
 import {ResourceLabels, ResourceNamespace} from './ResourceMetadataFields';
+import ResourceHistory from './ResourceHistory';
 
 function ModeChip({ mode }: { mode: RateLimitMode }) {
     const color = mode === RateLimitMode.ENFORCE ? 'warning' : 'info';
@@ -368,6 +369,8 @@ export default function RateLimitDetail({ rateLimitId }: { rateLimitId: string }
             <ResourceLabels labels={rl.metadata.labels}/>
 
             <AnnotationsEditor annotations={rl.metadata.annotations} readOnly onPut={async () => {}} onDelete={async () => {}} />
+
+            <ResourceHistory kind="RateLimit" id={rl.metadata.id} namespace={rl.metadata.namespace}/>
 
             {/* Edit-spec dialog */}
             <Dialog open={editSpecOpen} onClose={() => !actionLoading && setEditSpecOpen(false)} fullWidth maxWidth="md">

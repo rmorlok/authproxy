@@ -141,6 +141,13 @@ func TestListResourceEvents(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, map[int64]apid.ID{4: "cxn_4"}, eventSequencesAndIds(events))
 
+	// Descending order stays within the window but fills the page from its high
+	// end.
+	events, err = db.ListResourceEvents(ctx, ResourceEventQuery{After: 1, Through: 4, Limit: 2, Descending: true, Grants: allEventGrants})
+	require.NoError(t, err)
+	require.Len(t, events, 2)
+	require.Equal(t, []int64{4, 3}, []int64{events[0].Sequence, events[1].Sequence})
+
 	// Reading past the head returns nothing.
 	events, err = db.ListResourceEvents(ctx, ResourceEventQuery{After: 5, Limit: 10, Grants: allEventGrants})
 	require.NoError(t, err)

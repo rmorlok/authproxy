@@ -401,6 +401,7 @@ func TestResourceEventsGone(t *testing.T) {
 func TestResourceEventsInvalidRequests(t *testing.T) {
 	s := setupResourceEvents(t, resourceEventWindow)
 	valid := s.list(url.Values{}).Metadata.Continue
+	backward := s.list(url.Values{"before": {"latest"}}).Metadata.Continue
 	encoded := func(content string) string { return base64.RawURLEncoding.EncodeToString([]byte(content)) }
 	tooMany := make([]string, resourceEventMaxFilterIds+1)
 	for i := range tooMany {
@@ -414,6 +415,12 @@ func TestResourceEventsInvalidRequests(t *testing.T) {
 		"after negative":                {"after": {"-1"}},
 		"from not a time":               {"from": {"yesterday"}},
 		"after with from":               {"after": {"1"}, "from": {"latest"}},
+		"before not a number":           {"before": {"abc"}},
+		"before zero":                   {"before": {"0"}},
+		"before empty":                  {"before": {""}},
+		"before with after":             {"before": {"latest"}, "after": {"0"}},
+		"before with from":              {"before": {"latest"}, "from": {"latest"}},
+		"before with wait":              {"before": {"latest"}, "wait": {"1s"}},
 		"unknown kind":                  {"kind": {"Widget"}},
 		"unknown change":                {"changes": {"renamed"}},
 		"invalid namespace":             {"namespace": {"nope"}},
@@ -436,9 +443,13 @@ func TestResourceEventsInvalidRequests(t *testing.T) {
 		"wait too long":                 {"wait": {"31s"}},
 		"continue with a filter":        {"continue": {valid}, "kind": {"Actor"}},
 		"continue with after":           {"continue": {valid}, "after": {"0"}},
+		"continue with before":          {"continue": {valid}, "before": {"latest"}},
+		"continue backward with wait":   {"continue": {backward}, "wait": {"1s"}},
+		"continue mixing directions":    {"continue": {encoded(`{"v":1,"after":0,"before":1}`)}},
+		"continue backward from zero":   {"continue": {encoded(`{"v":2,"before":0}`)}},
 		"continue not a token":          {"continue": {"%%%"}},
 		"continue empty":                {"continue": {""}},
-		"continue of another version":   {"continue": {encoded(`{"v":2,"after":0}`)}},
+		"continue of another version":   {"continue": {encoded(`{"v":3,"after":0}`)}},
 		"continue with a bad position":  {"continue": {encoded(`{"v":1,"after":-1}`)}},
 		"continue with empty namespace": {"continue": {valid}, "namespace": {""}},
 		"continue holding an empty one": {"continue": {encoded(`{"v":1,"after":0,"filters":{"namespace":""}}`)}},

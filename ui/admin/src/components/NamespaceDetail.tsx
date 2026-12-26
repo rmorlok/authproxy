@@ -37,6 +37,7 @@ import ResourceMetadataMenuItems from './ResourceMetadataMenuItems';
 import AnnotationsEditor from "./AnnotationsEditor";
 import ResourceNameEditor from './ResourceNameEditor';
 import {ResourceLabels} from './ResourceMetadataFields';
+import ResourceHistory from './ResourceHistory';
 
 function StateChip({state}: { state: NamespaceState }) {
   const colors: Record<string, "default" | "success" | "error" | "info" | "warning" | "primary" | "secondary"> = {
@@ -260,6 +261,8 @@ export default function NamespaceDetail({namespacePath}: { namespacePath: string
           </Stack>
         )}
       </Box>
+
+      <ResourceHistory kind="Namespace" id={ns.metadata.id} namespace={ns.metadata.id}/>
 
       {/* Key selector dialog */}
       <Dialog open={selectorOpen} onClose={() => !actionLoading && setSelectorOpen(false)} fullWidth maxWidth="sm">

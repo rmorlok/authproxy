@@ -1077,7 +1077,8 @@ definitions:
     - metadata
     type: object
   openapi.ListResourceEventsResponseJson:
-    description: Page of the resource event stream, in increasing sequence order
+    description: Page of the resource event stream, in increasing sequence order,
+      or decreasing when requested with before
     properties:
       apiVersion:
         enum:
@@ -1956,10 +1957,16 @@ definitions:
       head:
         example: "12502"
         type: string
+      permitted:
+        description: |-
+          Permitted is false when the caller's permissions cover none of the
+          resources the namespace and resourceId filters select.
+        type: boolean
     required:
     - caughtUp
     - continue
     - head
+    - permitted
     type: object
   openapi.ResourceEventMetaJson:
     properties:
@@ -7270,7 +7277,9 @@ paths:
       description: Read published resource changes in order. Save metadata.continue
         and pass it back as continue to resume after this page. A page can be short
         or empty while metadata.caughtUp is false; keep reading until it is true,
-        then pass wait to be answered as soon as there is more.
+        then pass wait to be answered as soon as there is more. With before, events
+        are returned newest first instead, to show history, and caughtUp means the
+        oldest retained event was reached.
       parameters:
       - description: metadata.continue from an earlier response. Carries its position
           and filters, so only limit and wait can be combined with it
@@ -7290,6 +7299,11 @@ paths:
           combined with after'
         in: query
         name: from
+        type: string
+      - description: Read newest first, starting below this sequence, or at the newest
+          event with 'latest'. Cannot be combined with after, from or wait
+        in: query
+        name: before
         type: string
       - collectionFormat: multi
         description: Resource kinds to include, such as Connection

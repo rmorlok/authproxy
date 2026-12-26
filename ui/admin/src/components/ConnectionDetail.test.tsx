@@ -16,6 +16,9 @@ import {
   tasks,
 } from '@authproxy/api';
 
+// The history section has its own tests.
+vi.mock('./ResourceHistory', () => ({default: () => null}));
+
 vi.mock('@authproxy/api', () => {
   const connectionApi = {
     deleteAnnotation: vi.fn(),

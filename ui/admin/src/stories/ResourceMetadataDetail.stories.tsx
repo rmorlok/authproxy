@@ -231,7 +231,33 @@ function DetailCanvas({children}: {children: React.ReactNode}) {
   return <Box sx={{maxWidth: 960, minHeight: '100vh', mx: 'auto', bgcolor: 'background.default'}}>{children}</Box>;
 }
 
-function responseData(url: string, params?: {state?: string}) {
+/**
+ * A sample history for whichever resource a page asks about: an edit by an
+ * actor, a label change made by background work, and the resource's creation.
+ */
+function resourceEventPage(params?: {kind?: string[], resourceId?: string[]}) {
+  const sample = [
+    {sequence: '412', occurredAt: '2026-08-05T15:45:00Z', changes: ['spec', 'annotations'], actorId: actor.metadata.id},
+    {sequence: '397', occurredAt: '2026-08-05T15:38:12Z', changes: ['labels']},
+    {sequence: '288', occurredAt: '2026-08-05T15:30:00Z', changes: ['created', 'labels'], actorId: actor.metadata.id},
+  ];
+  return {
+    apiVersion: API_VERSION,
+    kind: 'ResourceEventList',
+    metadata: {continue: 'sample', head: '412', caughtUp: true, permitted: true},
+    items: sample.map(({sequence, occurredAt, changes, actorId}) => ({
+      apiVersion: API_VERSION,
+      kind: 'ResourceEvent',
+      metadata: {sequence, occurredAt, publishedAt: occurredAt},
+      resource: {apiVersion: API_VERSION, kind: params?.kind?.[0], id: params?.resourceId?.[0]},
+      changes,
+      ...(actorId ? {actor: {apiVersion: API_VERSION, kind: 'Actor', id: actorId}} : {}),
+    })),
+  };
+}
+
+function responseData(url: string, params?: {state?: string, kind?: string[], resourceId?: string[]}) {
+  if (url === '/api/v1/resource-events') return resourceEventPage(params);
   if (url === `/api/v1/connectors/${draftOnlyConnector.metadata.id}`) return NOT_FOUND;
   if (url === `/api/v1/connectors/${draftOnlyConnector.metadata.id}/generations`) {
     const items = !params?.state || params.state === ConnectorReleaseState.DRAFT ? [draftOnlyConnector] : [];

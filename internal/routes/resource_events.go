@@ -35,6 +35,10 @@ const (
 	// resourceEventFromLatest is the from value that skips everything already
 	// published.
 	resourceEventFromLatest = "latest"
+
+	// resourceEventBeforeLatest is the before value that starts a newest-first
+	// read at the newest event.
+	resourceEventBeforeLatest = "latest"
 )
 
 // ListResourceEventsRequestQueryParams are the parameters of
@@ -44,6 +48,7 @@ type ListResourceEventsRequestQueryParams struct {
 	Continue    *string  `form:"continue"`
 	After       *string  `form:"after"`
 	From        *string  `form:"from"`
+	Before      *string  `form:"before"`
 	Kinds       []string `form:"kind"`
 	Changes     []string `form:"changes"`
 	Namespace   *string  `form:"namespace"`
@@ -78,12 +83,13 @@ type ResourceEventsRoutes struct {
 }
 
 // @Summary		List resource events
-// @Description	Read published resource changes in order. Save metadata.continue and pass it back as continue to resume after this page. A page can be short or empty while metadata.caughtUp is false; keep reading until it is true, then pass wait to be answered as soon as there is more.
+// @Description	Read published resource changes in order. Save metadata.continue and pass it back as continue to resume after this page. A page can be short or empty while metadata.caughtUp is false; keep reading until it is true, then pass wait to be answered as soon as there is more. With before, events are returned newest first instead, to show history, and caughtUp means the oldest retained event was reached.
 // @Tags			resource-events
 // @Produce		json
 // @Param			continue	query		string		false	"metadata.continue from an earlier response. Carries its position and filters, so only limit and wait can be combined with it"
 // @Param			after		query		string		false	"Start after this sequence. 0, the default, starts at the oldest retained event"
 // @Param			from		query		string		false	"Start at 'latest', for only events published from now on, or at an RFC 3339 time: the lowest retained sequence published at or after it, or the current head if there is none. The time only sets the starting position. Events then follow sequence order, so later ones can have earlier publication times, and a future time does not delay delivery. Cannot be combined with after"
+// @Param			before		query		string		false	"Read newest first, starting below this sequence, or at the newest event with 'latest'. Cannot be combined with after, from or wait"
 // @Param			kind		query		[]string	false	"Resource kinds to include, such as Connection"	collectionFormat(multi)
 // @Param			changes		query		[]string	false	"Include events with at least one of these changes: created, state, labels, spec, deleted, annotations, membership"	collectionFormat(multi)
 // @Param			namespace	query		string		false	"Namespace matcher"
@@ -140,6 +146,11 @@ func (r *ResourceEventsRoutes) list(gctx *gin.Context) {
 		fail(httpErr)
 		return
 	}
+	if position.backward() && req.Wait != nil {
+		// New events are only ever added at the other end.
+		fail(httperr.BadRequest("wait cannot be used when reading newest first"))
+		return
+	}
 	query, err := position.Filters.query()
 	if err != nil {
 		fail(httperr.BadRequestErr(err, httperr.WithPublicErr(err)))
@@ -150,15 +161,33 @@ func (r *ResourceEventsRoutes) list(gctx *gin.Context) {
 	// A waiting request keeps the grants it started with. They can be out of
 	// date by at most the longest wait.
 	query.Grants = val.GetEffectiveResourceGrants(position.Filters.Namespace)
+	permitted := position.Filters.permitted(query, query.Grants)
 
 	expired := time.NewTimer(wait)
 	defer expired.Stop()
 
-	// Read once, and again after each publish while the reader has caught up
+	// Reading newest first is a single read of the window below the position.
+	var events []database.ResourceEvent
+	caughtUp := false
+	if position.backward() {
+		page, gone, err := r.readPageBefore(ctx, query, position.Before, bounds)
+		if err != nil {
+			fail(httperr.InternalServerError(httperr.WithInternalErr(err)))
+			return
+		}
+		if gone != nil {
+			apgin.APIJSON(gctx, http.StatusGone, *gone)
+			val.MarkErrorReturn()
+			return
+		}
+		events, position.Before = page.events, page.through
+		caughtUp = position.Before <= bounds.Oldest
+	}
+
+	// Going forward, read once, and again after each publish while the reader has caught up
 	// and nothing matched. A page that ends before the head is returned even
 	// when empty, so one request never scans more than a window of old events.
-	var events []database.ResourceEvent
-	for {
+	for !position.backward() {
 		page, gone, err := r.readPage(ctx, query, position.After, bounds)
 		if err != nil {
 			fail(httperr.InternalServerError(httperr.WithInternalErr(err)))
@@ -171,7 +200,8 @@ func (r *ResourceEventsRoutes) list(gctx *gin.Context) {
 		}
 
 		events, position.After = page.events, page.through
-		if len(events) > 0 || position.After < bounds.Head || wait == 0 {
+		caughtUp = position.After >= bounds.Head
+		if len(events) > 0 || !caughtUp || wait == 0 {
 			break
 		}
 
@@ -210,7 +240,13 @@ func (r *ResourceEventsRoutes) list(gctx *gin.Context) {
 	}
 
 	apgin.APIJSON(gctx, http.StatusOK, schemaapi.NewListResourceEventsResponseJson(
-		items, token, position.After, bounds.Head,
+		items,
+		schemaapi.ResourceEventListMetaJson{
+			Continue:  token,
+			Head:      strconv.FormatInt(bounds.Head, 10),
+			CaughtUp:  caughtUp,
+			Permitted: permitted,
+		},
 	))
 }
 
@@ -230,7 +266,7 @@ func (r *ResourceEventsRoutes) startPosition(
 	}
 
 	if req.Continue != nil {
-		if req.After != nil || req.From != nil || !filters.isEmpty() {
+		if req.After != nil || req.From != nil || req.Before != nil || !filters.isEmpty() {
 			return resourceEventPosition{}, httperr.BadRequest("only limit and wait can be combined with continue")
 		}
 		position, err := decodeResourceEventPosition(*req.Continue)
@@ -244,6 +280,21 @@ func (r *ResourceEventsRoutes) startPosition(
 	switch {
 	case req.After != nil && req.From != nil:
 		return position, httperr.BadRequest("after and from cannot be combined")
+
+	case req.Before != nil && (req.After != nil || req.From != nil):
+		return position, httperr.BadRequest("before cannot be combined with after or from")
+
+	case req.Before != nil && *req.Before == resourceEventBeforeLatest:
+		position.Before = bounds.Head + 1
+		return position, nil
+
+	case req.Before != nil:
+		before, err := strconv.ParseInt(*req.Before, 10, 64)
+		if err != nil || before < 1 {
+			return position, httperr.BadRequest("before must be 'latest' or a sequence of 1 or more")
+		}
+		position.Before = before
+		return position, nil
 
 	case req.After != nil:
 		after, err := strconv.ParseInt(*req.After, 10, 64)
@@ -290,8 +341,10 @@ func (r *ResourceEventsRoutes) startPosition(
 type resourceEventPage struct {
 	events []database.ResourceEvent
 
-	// through is the position after the page: every event up to it has been
-	// read, including those that didn't match.
+	// through is the position after the page. Every event between the request's
+	// position and it has been read, including those that didn't match: up to
+	// and including it going forward, or down to and including it going
+	// backward.
 	through int64
 }
 
@@ -336,6 +389,46 @@ func (r *ResourceEventsRoutes) readPage(
 
 	// A full page may have left matches behind in the window. Otherwise the
 	// whole window is covered, including rows that didn't match.
+	if len(page.events) == query.Limit {
+		page.through = page.events[len(page.events)-1].Sequence
+	}
+
+	return page, nil, nil
+}
+
+// readPageBefore reads the events that match query below the given position,
+// newest first, within one window. Unlike readPage it doesn't mind when
+// retention has removed events near the position: history simply ends sooner,
+// and nothing the caller is entitled to expect is missing.
+func (r *ResourceEventsRoutes) readPageBefore(
+	ctx context.Context,
+	query database.ResourceEventQuery,
+	before int64,
+	bounds *database.ResourceEventBounds,
+) (*resourceEventPage, *schemaapi.ResourceEventsGoneResponseJson, error) {
+	if before > bounds.Head+1 {
+		// As in readPage, this position came from another stream.
+		return nil, resourceEventsGone(bounds, "the position is past the newest event; start again"), nil
+	}
+
+	// Nothing below the oldest retained event can match, so the window stops
+	// there. It is empty when the position is already at or below that event.
+	after := max(before-1-r.window, bounds.Oldest-1)
+	page := &resourceEventPage{through: before}
+	if after >= before-1 {
+		return page, nil, nil
+	}
+
+	query.After = after
+	query.Through = before - 1
+	query.Descending = true
+	var err error
+	if page.events, err = r.db.ListResourceEvents(ctx, query); err != nil {
+		return nil, nil, err
+	}
+
+	// A full page may have left matches behind in the window.
+	page.through = after + 1
 	if len(page.events) == query.Limit {
 		page.through = page.events[len(page.events)-1].Sequence
 	}

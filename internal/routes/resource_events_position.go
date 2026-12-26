@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 
+	apauthcore "github.com/rmorlok/authproxy/internal/apauth/core"
 	"github.com/rmorlok/authproxy/internal/apid"
 	"github.com/rmorlok/authproxy/internal/database"
 	schemaapi "github.com/rmorlok/authproxy/internal/schema/api"
@@ -26,9 +27,18 @@ import (
 // accepts, which bounds the query and the continue token.
 const resourceEventMaxFilterIds = 100
 
-// resourceEventTokenVersion is the continue token format. Tokens are saved by
-// clients for a long time, so an incompatible change needs a new version.
-const resourceEventTokenVersion = 1
+// Continue token formats. Tokens are saved by clients for a long time, so an
+// incompatible change needs a new version.
+const (
+	// resourceEventTokenForward is a position for reading in stream order.
+	resourceEventTokenForward = 1
+
+	// resourceEventTokenBackward is a position for reading newest first. It is a
+	// separate version so that a server that only knows forward tokens, such as
+	// during a rolling upgrade, rejects one instead of reading it as the start
+	// of the stream.
+	resourceEventTokenBackward = 2
+)
 
 // resourceEventKinds maps the kind recorded with a change to its public kind.
 var resourceEventKinds = map[database.ResourceChangeKind]meta.Kind{
@@ -150,6 +160,34 @@ func (f resourceEventFilters) query() (database.ResourceEventQuery, error) {
 	return q, nil
 }
 
+// permitted reports whether grants could cover any event that these filters
+// select by resource. grants must already be narrowed by the namespace filter,
+// and query must be the converted form of f. It doesn't say whether such events
+// exist, so it reveals only what the caller's own permissions are.
+func (f resourceEventFilters) permitted(
+	query database.ResourceEventQuery,
+	grants []apauthcore.ResourceGrant,
+) bool {
+	for _, grant := range grants {
+		if len(query.ResourceIds) == 0 && len(query.NamespacePaths) == 0 {
+			return true
+		}
+		for _, id := range query.ResourceIds {
+			if len(grant.ResourceIds) == 0 || slices.Contains(grant.ResourceIds, string(id)) {
+				return true
+			}
+		}
+		for _, path := range query.NamespacePaths {
+			// A namespace's events have no id, so a grant limited to ids never
+			// covers them.
+			if len(grant.ResourceIds) == 0 && namespaceschema.Matches(grant.NamespaceMatcher, path) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // resourceEventPosition is the content of a continue token: how far a reader
 // has got, and its filters.
 //
@@ -161,15 +199,29 @@ func (f resourceEventFilters) query() (database.ResourceEventQuery, error) {
 type resourceEventPosition struct {
 	Version int `json:"v"`
 
-	// After is the last sequence the reader has covered.
+	// After is the last sequence a reader going forward has covered. It is
+	// unused when Before is set.
 	After int64 `json:"after"`
+
+	// Before is the lowest sequence a reader going backward, newest first, has
+	// covered: the next page holds events below it. 0 means the reader is going
+	// forward, since sequences start at 1.
+	Before int64 `json:"before,omitempty"`
 
 	Filters resourceEventFilters `json:"filters"`
 }
 
+// backward reports whether the reader is going from newest to oldest.
+func (p resourceEventPosition) backward() bool {
+	return p.Before > 0
+}
+
 // encode returns the position as a URL-safe continue token.
 func (p resourceEventPosition) encode() (string, error) {
-	p.Version = resourceEventTokenVersion
+	p.Version = resourceEventTokenForward
+	if p.backward() {
+		p.Version = resourceEventTokenBackward
+	}
 	data, err := json.Marshal(p)
 	if err != nil {
 		return "", fmt.Errorf("failed to encode resource event position: %w", err)
@@ -188,11 +240,17 @@ func decodeResourceEventPosition(token string) (resourceEventPosition, error) {
 	if err := json.Unmarshal(data, &p); err != nil {
 		return p, fmt.Errorf("failed to decode continue token: %w", err)
 	}
-	if p.Version != resourceEventTokenVersion {
+	switch p.Version {
+	case resourceEventTokenForward:
+		if p.After < 0 || p.Before != 0 {
+			return p, errors.New("continue token has an invalid forward position")
+		}
+	case resourceEventTokenBackward:
+		if p.Before < 1 || p.After != 0 {
+			return p, errors.New("continue token has an invalid backward position")
+		}
+	default:
 		return p, fmt.Errorf("unsupported continue token version %d", p.Version)
-	}
-	if p.After < 0 {
-		return p, errors.New("continue token has a negative position")
 	}
 	return p, nil
 }

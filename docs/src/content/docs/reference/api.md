@@ -190,7 +190,8 @@ resource changes](/integration/resource-events/) has a complete consumer.
   "metadata": {
     "continue": "eyJ2IjoxLCJhZnRlciI6MTI0NTcsImZpbHRlcnMiOnt9fQ",
     "head": "12502",
-    "caughtUp": false
+    "caughtUp": false,
+    "permitted": true
   },
   "items": [
     {
@@ -259,6 +260,19 @@ values:
 ```http
 GET /api/v1/resource-events?kind=Connection&changes=created&changes=deleted
 ```
+
+To show a resource's history instead, read newest first with `before=latest`
+and pass `continue` back for older pages. `caughtUp` then means you reached the
+oldest retained event. `before=<sequence>` starts below that sequence. Neither
+works with `wait`:
+
+```http
+GET /api/v1/resource-events?before=latest&kind=Connection&resourceId=cxn_AiAySgWtkxYy6Uuq
+```
+
+`metadata.permitted` is `false` when your permissions cover none of the
+resources that `namespace` and `resourceId` select, so an empty page doesn't
+mean that nothing changed.
 
 Events are retained for 7 days by default. `410 Gone` means events after your
 position were removed before you read them. To recover, request `from=latest`
