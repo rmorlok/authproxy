@@ -190,24 +190,36 @@ func (s *service) WriteToolSetRelease(
 			// needs to advance the existing revision here.
 			advanceRevision := result.Generation == nil
 			if advanceRevision {
-				result.Generation, err = s.getToolSetGeneration(ctx, tx, sq.Eq{
-					"g.tool_set_id": id,
-					"g.generation":  generation,
-				})
+				result.Generation, err = s.getToolSetGeneration(
+					ctx,
+					tx,
+					sq.Eq{
+						"g.tool_set_id": id,
+						"g.generation":  generation,
+					},
+				)
 				if err != nil {
 					return err
 				}
 			}
-			if result.Generation.State != toolsetschema.ToolSetReleaseStateDraft || result.Generation.Revision != revision {
+
+			if result.Generation.State != toolsetschema.ToolSetReleaseStateDraft ||
+				result.Generation.Revision != revision {
 				return ErrToolSetGenerationRevisionConflict
 			}
+
 			var changed bool
 			result.OpenAPISnapshot, changed, err = s.storeToolSetDraftOpenAPISnapshotTx(
-				ctx, tx, result.Generation, *w.DraftOpenAPISnapshot, advanceRevision,
+				ctx,
+				tx,
+				result.Generation,
+				*w.DraftOpenAPISnapshot,
+				advanceRevision,
 			)
 			if err != nil {
 				return err
 			}
+
 			revision = result.Generation.Revision
 			if changed {
 				aspects |= ResourceChangeAspectSpec
@@ -231,6 +243,7 @@ func (s *service) WriteToolSetRelease(
 		if aspects == 0 {
 			return nil // An unchanged snapshot does not publish a change event.
 		}
+
 		return changes.recordChange(
 			ResourceChangeKindToolSet,
 			id,
