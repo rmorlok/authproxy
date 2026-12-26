@@ -382,7 +382,11 @@ func (r *ToolSetsRoutes) refreshSource(gctx *gin.Context) {
 		return
 	}
 
-	draft, err := r.core.RefreshToolSetSource(gctx.Request.Context(), auth.MustGetAuthFromGinContext(gctx), toolSet.GetId())
+	draft, err := r.core.RefreshToolSetSource(
+		gctx.Request.Context(),
+		auth.MustGetAuthFromGinContext(gctx),
+		toolSet.GetId(),
+	)
 	if err != nil {
 		writeToolSetSourceRefreshError(gctx, val, err, toolSet.GetId())
 		return
@@ -394,9 +398,15 @@ func (r *ToolSetsRoutes) refreshSource(gctx *gin.Context) {
 // writeToolSetSourceRefreshError distinguishes source failures from errors
 // loading or modifying the ToolSet. Upstream details are limited to redacted
 // fetch errors. Missing and inaccessible source connections respond alike.
-func writeToolSetSourceRefreshError(gctx *gin.Context, val *auth.ResourcePermissionValidator, err error, id apid.ID) {
+func writeToolSetSourceRefreshError(
+	gctx *gin.Context,
+	val *auth.ResourcePermissionValidator,
+	err error,
+	id apid.ID,
+) {
 	var publicErr *httperr.Error
 	var fetchErr coreIface.ToolSetSourceFetchError
+
 	switch {
 	case errors.Is(err, coreIface.ErrToolSetFetchConnectionNotFound):
 		publicErr = httperr.NotFound(coreIface.ErrToolSetFetchConnectionNotFound.Error(), httperr.WithInternalErr(err))
@@ -410,6 +420,7 @@ func writeToolSetSourceRefreshError(gctx *gin.Context, val *auth.ResourcePermiss
 		writeToolSetError(gctx, val, err, id)
 		return
 	}
+
 	apgin.WriteError(gctx, nil, publicErr)
 	val.MarkErrorReturn()
 }
