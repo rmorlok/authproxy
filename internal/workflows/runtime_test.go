@@ -17,6 +17,8 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+// TestMigrateSqliteAndRuntimePing checks that the runtime can query the schema
+// created by the application's SQLite migrations.
 func TestMigrateSqliteAndRuntimePing(t *testing.T) {
 	dbPath := filepath.Join(t.TempDir(), "workflows.sqlite")
 	root := &config.Root{
@@ -29,6 +31,7 @@ func TestMigrateSqliteAndRuntimePing(t *testing.T) {
 	}
 	logger := slog.New(slog.DiscardHandler)
 
+	// Apply the full SQLite migration chain before opening the runtime.
 	require.NoError(t, RunMigrations(
 		context.Background(),
 		root,
@@ -41,18 +44,7 @@ func TestMigrateSqliteAndRuntimePing(t *testing.T) {
 	require.Equal(t, uint(4), status.AvailableVersion)
 	require.Equal(t, uint(4), *status.CurrentVersion)
 
-	db, err := sql.Open("sqlite3", "file:"+dbPath)
-	require.NoError(t, err)
-	defer db.Close()
-
-	var tableName string
-	err = db.QueryRowContext(
-		context.Background(),
-		`SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'instances'`,
-	).Scan(&tableName)
-	require.NoError(t, err)
-	require.Equal(t, "instances", tableName)
-
+	// Ping reads statistics from the prefixed workflow tables.
 	runtime, err := NewRuntime(root, nil, logger)
 	require.NoError(t, err)
 	defer runtime.Close()
@@ -86,22 +78,54 @@ func TestNewRuntimePostgresBorrowedDBIsNotClosed(t *testing.T) {
 	require.NoError(t, db.Ping())
 }
 
-func TestMigrationStatusCurrentForConfiguredProvider(t *testing.T) {
+// TestWorkflowMigrationsForConfiguredProvider verifies the workflow schema can
+// be installed and rolled back alongside AuthProxy's application tables.
+func TestWorkflowMigrationsForConfiguredProvider(t *testing.T) {
+	ctx := t.Context()
 	cfg, _, rawDB := database.MustApplyBlankTestDbConfigRaw(t, nil)
 	root := cfg.GetRoot()
-	require.NoError(t, RunMigrations(
-		context.Background(),
-		root,
-		slog.New(slog.DiscardHandler),
-		migration.DirectionUp,
-		nil,
-		WithPostgresMigrationDB(rawDB),
-	))
+	logger := slog.New(slog.DiscardHandler)
 
-	status := MigrationStatus(context.Background(), root)
+	// Compare whole catalogs so an extra unprefixed table also fails the test.
+	query := `SELECT name FROM sqlite_master WHERE type = 'table'`
+	if root.Database.GetProvider() == config.DatabaseProviderPostgres {
+		query = `SELECT tablename FROM pg_tables WHERE schemaname = current_schema()`
+	}
+	tables := func() []string {
+		t.Helper()
+		rows, err := rawDB.QueryContext(ctx, query)
+		require.NoError(t, err)
+		defer rows.Close()
+
+		var names []string
+		for rows.Next() {
+			var name string
+			require.NoError(t, rows.Scan(&name))
+			names = append(names, name)
+		}
+		require.NoError(t, rows.Err())
+		return names
+	}
+
+	// Only the workflow data tables and their migration tracker should appear.
+	before := tables()
+	require.NoError(t, RunMigrations(ctx, root, logger, migration.DirectionUp, nil))
+	require.ElementsMatch(t, append(before,
+		"workflows_instances", "workflows_pending_events", "workflows_history",
+		"workflows_activities", "workflows_attributes", "workflows_schema_migrations",
+	), tables())
+
+	// Status inspection must read the same migration tracker as the writer.
+	status := MigrationStatus(ctx, root)
 	require.NoError(t, status.Err)
 	require.True(t, status.Compatible())
 	require.Equal(t, status.AvailableVersion, *status.CurrentVersion)
+
+	// Each down step removes one migration. The empty tracking table remains.
+	for range status.AvailableVersion {
+		require.NoError(t, RunMigrations(ctx, root, logger, migration.DirectionDown, nil))
+	}
+	require.ElementsMatch(t, append(before, "workflows_schema_migrations"), tables())
 }
 
 // holdSqliteWriteLock opens an application handle to the configured SQLite file
@@ -198,7 +222,7 @@ func TestSqliteMigrationNormalizesLegacyTimestamps(t *testing.T) {
 	}}}
 	logger := slog.New(slog.DiscardHandler)
 
-	// Start from the last schema version that earlier releases used.
+	// Seed the schema immediately before timestamp normalization.
 	legacyVersion := uint(3)
 	require.NoError(t, RunMigrations(ctx, root, logger, migration.DirectionUp, &legacyVersion))
 	db, err := sql.Open("sqlite3", root.Database.GetDsn())
@@ -218,27 +242,27 @@ func TestSqliteMigrationNormalizesLegacyTimestamps(t *testing.T) {
 	}
 	for id, tc := range cases {
 		for _, statement := range []string{
-			`INSERT INTO instances (id, execution_id, state, completed_at, locked_until, sticky_until) VALUES (?1, 'e', 1, ?2, ?2, ?2)`,
-			`INSERT INTO pending_events (id, sequence_id, instance_id, execution_id, event_type, timestamp, schedule_event_id, visible_at) VALUES (?1, 1, 'i', 'e', 1, ?2, 1, ?2)`,
-			`INSERT INTO history (id, sequence_id, instance_id, execution_id, event_type, timestamp, schedule_event_id, visible_at) VALUES (?1, 1, 'i', 'e', 1, ?2, 1, ?2)`,
-			`INSERT INTO activities (id, instance_id, execution_id, event_type, timestamp, schedule_event_id, visible_at, locked_until) VALUES (?1, 'i', 'e', 1, ?2, 1, ?2, ?2)`,
+			`INSERT INTO workflows_instances (id, execution_id, state, completed_at, locked_until, sticky_until) VALUES (?1, 'e', 1, ?2, ?2, ?2)`,
+			`INSERT INTO workflows_pending_events (id, sequence_id, instance_id, execution_id, event_type, timestamp, schedule_event_id, visible_at) VALUES (?1, 1, 'i', 'e', 1, ?2, 1, ?2)`,
+			`INSERT INTO workflows_history (id, sequence_id, instance_id, execution_id, event_type, timestamp, schedule_event_id, visible_at) VALUES (?1, 1, 'i', 'e', 1, ?2, 1, ?2)`,
+			`INSERT INTO workflows_activities (id, instance_id, execution_id, event_type, timestamp, schedule_event_id, visible_at, locked_until) VALUES (?1, 'i', 'e', 1, ?2, 1, ?2, ?2)`,
 		} {
 			_, err := db.ExecContext(ctx, statement, id, tc.stored)
 			require.NoError(t, err)
 		}
 	}
 	// NULL means "not set" and must survive the rewrite.
-	_, err = db.ExecContext(ctx, `INSERT INTO instances (id, execution_id, state) VALUES ('unset', 'e', 0)`)
+	_, err = db.ExecContext(ctx, `INSERT INTO workflows_instances (id, execution_id, state) VALUES ('unset', 'e', 0)`)
 	require.NoError(t, err)
 
 	require.NoError(t, RunMigrations(ctx, root, logger, migration.DirectionUp, nil))
 
 	// Every timestamp column now reads back as the original instant.
 	for table, columns := range map[string][]string{
-		"instances":      {"completed_at", "locked_until", "sticky_until"},
-		"pending_events": {"timestamp", "visible_at"},
-		"history":        {"timestamp", "visible_at"},
-		"activities":     {"timestamp", "visible_at", "locked_until"},
+		"workflows_instances":      {"completed_at", "locked_until", "sticky_until"},
+		"workflows_pending_events": {"timestamp", "visible_at"},
+		"workflows_history":        {"timestamp", "visible_at"},
+		"workflows_activities":     {"timestamp", "visible_at", "locked_until"},
 	} {
 		for _, column := range columns {
 			for id, tc := range cases {
@@ -249,6 +273,6 @@ func TestSqliteMigrationNormalizesLegacyTimestamps(t *testing.T) {
 		}
 	}
 	var unset sql.NullTime
-	require.NoError(t, db.QueryRowContext(ctx, `SELECT completed_at FROM instances WHERE id = 'unset'`).Scan(&unset))
+	require.NoError(t, db.QueryRowContext(ctx, `SELECT completed_at FROM workflows_instances WHERE id = 'unset'`).Scan(&unset))
 	require.False(t, unset.Valid)
 }

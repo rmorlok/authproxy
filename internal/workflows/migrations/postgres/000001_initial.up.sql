@@ -1,6 +1,4 @@
-DROP TABLE IF EXISTS instances;
-
-CREATE TABLE instances (
+CREATE TABLE workflows_instances (
   id bigserial NOT NULL PRIMARY KEY,
   instance_id varchar(128) NOT NULL,
   execution_id varchar(128) NOT NULL,
@@ -17,12 +15,11 @@ CREATE TABLE instances (
   worker varchar(64) NULL
 );
 
-CREATE UNIQUE INDEX idx_instances_instance_id_execution_id on instances (instance_id, execution_id);
-CREATE INDEX idx_instances_locked_until_completed_at_queue ON instances (completed_at, locked_until, sticky_until, worker, queue);
-CREATE INDEX idx_instances_parent_instance_id_parent_execution_id ON instances (parent_instance_id, parent_execution_id);
+CREATE UNIQUE INDEX idx_workflows_instances_instance_id_execution_id on workflows_instances (instance_id, execution_id);
+CREATE INDEX idx_workflows_instances_locked_until_completed_at_queue ON workflows_instances (completed_at, locked_until, sticky_until, worker, queue);
+CREATE INDEX idx_workflows_instances_parent_instance_id_parent_execution_id ON workflows_instances (parent_instance_id, parent_execution_id);
 
-DROP TABLE IF EXISTS pending_events;
-CREATE TABLE pending_events (
+CREATE TABLE workflows_pending_events (
   id bigserial NOT NULL PRIMARY KEY,
   event_id varchar(128) NOT NULL,
   sequence_id bigserial NOT NULL,
@@ -34,11 +31,10 @@ CREATE TABLE pending_events (
   visible_at timestamptz NULL
 );
 
-CREATE INDEX idx_pending_events_inid_exid ON pending_events (instance_id, execution_id);
-CREATE INDEX idx_pending_events_inid_exid_visible_at_schedule_event_id ON pending_events (instance_id, execution_id, visible_at, schedule_event_id);
+CREATE INDEX idx_workflows_pending_events_inid_exid ON workflows_pending_events (instance_id, execution_id);
+CREATE INDEX idx_workflows_pending_events_inid_exid_visible_at_schedule_id ON workflows_pending_events (instance_id, execution_id, visible_at, schedule_event_id);
 
-DROP TABLE IF EXISTS history;
-CREATE TABLE IF NOT EXISTS history (
+CREATE TABLE workflows_history (
   id bigserial NOT NULL PRIMARY KEY,
   event_id varchar(128) NOT NULL,
   sequence_id bigserial NOT NULL,
@@ -50,11 +46,10 @@ CREATE TABLE IF NOT EXISTS history (
   visible_at timestamptz NULL
 );
 
-CREATE INDEX idx_history_instance_id_execution_id ON history (instance_id, execution_id);
-CREATE INDEX idx_history_instance_id_execution_id_sequence_id ON history (instance_id, execution_id, sequence_id);
+CREATE INDEX idx_workflows_history_instance_id_execution_id ON workflows_history (instance_id, execution_id);
+CREATE INDEX idx_workflows_history_instance_id_execution_id_sequence_id ON workflows_history (instance_id, execution_id, sequence_id);
 
-DROP TABLE IF EXISTS activities;
-CREATE TABLE IF NOT EXISTS activities (
+CREATE TABLE workflows_activities (
   id bigserial NOT NULL PRIMARY KEY,
   activity_id varchar(128) NOT NULL,
   instance_id varchar(128) NOT NULL,
@@ -68,11 +63,10 @@ CREATE TABLE IF NOT EXISTS activities (
   worker VARCHAR(64) NULL
 );
 
-CREATE UNIQUE INDEX idx_activities_instance_id_execution_id_activity_id_worker ON activities (instance_id, execution_id, activity_id, worker);
-CREATE INDEX idx_activities_locked_until_queue ON activities (locked_until, queue);
+CREATE UNIQUE INDEX idx_workflows_activities_inid_exid_activity_id_worker ON workflows_activities (instance_id, execution_id, activity_id, worker);
+CREATE INDEX idx_workflows_activities_locked_until_queue ON workflows_activities (locked_until, queue);
 
-DROP TABLE IF EXISTS attributes;
-CREATE TABLE attributes (
+CREATE TABLE workflows_attributes (
   id BIGSERIAL NOT NULL PRIMARY KEY,
   event_id varchar(128) NOT NULL,
   instance_id varchar(128) NOT NULL,
@@ -80,5 +74,5 @@ CREATE TABLE attributes (
   data bytea NOT NULL
 );
 
-CREATE UNIQUE INDEX idx_attributes_instance_id_execution_id_event_id on attributes (instance_id, execution_id, event_id);
-CREATE INDEX idx_attributes_event_id on attributes (event_id);
+CREATE UNIQUE INDEX idx_workflows_attributes_instance_id_execution_id_event_id on workflows_attributes (instance_id, execution_id, event_id);
+CREATE INDEX idx_workflows_attributes_event_id on workflows_attributes (event_id);
