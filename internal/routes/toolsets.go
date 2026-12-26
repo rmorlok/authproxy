@@ -178,7 +178,7 @@ func (r *ToolSetsRoutes) get(gctx *gin.Context) {
 }
 
 // @Summary		Create toolset
-// @Description	Create a ToolSet and its first generation. Every explicit template is compiled first. The generation is a draft unless spec.release.desiredState is primary, which publishes it. Only explicit sources are supported.
+// @Description	Create a ToolSet and its first generation. Every explicit template is compiled first. An explicit source can publish immediately with spec.release.desiredState primary. OpenAPI sources can be created as drafts and captured using the source refresh action.
 // @Tags			toolsets
 // @Accept			json
 // @Produce		json
@@ -353,6 +353,39 @@ func (r *ToolSetsRoutes) update(gctx *gin.Context) {
 	}
 
 	renderToolSet(gctx, val, http.StatusOK, updated)
+}
+
+// refreshSource checks update permission on the ToolSet and returns the draft
+// with its refreshed snapshot. Core authorizes each credentialed source fetch.
+//
+// @Summary		Refresh a ToolSet's OpenAPI source
+// @Description	Capture the configured OpenAPI source and references into an editable draft. If no draft exists, clone the newest live generation. Returns the draft after refresh. Requires toolsets:update and connections:proxy on each connection used to fetch a document.
+// @Tags			toolsets
+// @Produce		json
+// @Param			id	path	string	true	"ToolSet ID"
+// @Success		200	{object}	schemaapiopenapi.ToolSetJson
+// @Failure		400	{object}	ErrorResponse
+// @Failure		401	{object}	ErrorResponse
+// @Failure		403	{object}	ErrorResponse
+// @Failure		404	{object}	ErrorResponse
+// @Failure		409	{object}	ErrorResponse
+// @Failure		500	{object}	ErrorResponse
+// @Security		BearerAuth
+// @Router			/toolsets/{id}/_refreshSource [post]
+func (r *ToolSetsRoutes) refreshSource(gctx *gin.Context) {
+	val := auth.MustGetValidatorFromGinContext(gctx)
+	toolSet := r.loadToolSet(gctx, val)
+	if toolSet == nil {
+		return
+	}
+
+	draft, err := r.core.RefreshToolSetSource(gctx.Request.Context(), auth.MustGetAuthFromGinContext(gctx), toolSet.GetId())
+	if err != nil {
+		writeToolSetError(gctx, val, err, toolSet.GetId())
+		return
+	}
+
+	renderToolSet(gctx, val, http.StatusOK, draft)
 }
 
 // @Summary		Delete toolset
@@ -610,7 +643,7 @@ func (r *ToolSetsRoutes) updateGeneration(gctx *gin.Context) {
 
 // Register mounts the ToolSet management routes with `toolsets` resource
 // permissions. Generation reads use list/generations, generation creation uses
-// create, and draft edits and publication use update, mirroring Connectors.
+// create, and draft edits, source refresh, and publication use update.
 func (r *ToolSetsRoutes) Register(g gin.IRouter) {
 	idExtractor := func(toolSet interface{}) string {
 		return string(toolSet.(coreIface.ToolSet).GetId())
@@ -631,6 +664,7 @@ func (r *ToolSetsRoutes) Register(g gin.IRouter) {
 	g.GET("/toolsets/:id", route("get", true), r.get)
 	g.PATCH("/toolsets/:id", route("update", true), r.update)
 	g.DELETE("/toolsets/:id", route("delete", true), r.delete)
+	g.POST("/toolsets/:id/_refreshSource", route("update", true), r.refreshSource)
 	g.GET("/toolsets/:id/generations", route("list/generations", true), r.listGenerations)
 	g.POST("/toolsets/:id/generations", route("create", true), r.createGeneration)
 	g.GET("/toolsets/:id/generations/:generation", route("list/generations", true), r.getGeneration)

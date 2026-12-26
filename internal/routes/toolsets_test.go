@@ -11,6 +11,8 @@ import (
 	"time"
 
 	"github.com/rmorlok/authproxy/internal/apctx"
+	"github.com/rmorlok/authproxy/internal/apid"
+	"github.com/rmorlok/authproxy/internal/database"
 	schemaapi "github.com/rmorlok/authproxy/internal/schema/api"
 	aschema "github.com/rmorlok/authproxy/internal/schema/auth"
 	scommon "github.com/rmorlok/authproxy/internal/schema/common"
@@ -92,6 +94,63 @@ func generationStates(list schemaapi.ListToolSetsResponseJson) []string {
 // firstTemplateURL returns the URL of a ToolSet's first explicit template.
 func firstTemplateURL(toolSet toolsetschema.ToolSet) string {
 	return toolSet.Spec.Definition.Source.Explicit.Tools[0].Spec.ProxyHTTP.URL
+}
+
+// TestRefreshToolSetSource checks the route's effective grant and the draft
+// resource and snapshot returned by a successful refresh.
+func TestRefreshToolSetSource(t *testing.T) {
+	s, _ := newToolsTestSetup(t)
+	ctx := t.Context()
+	all := aschema.AllPermissions()
+	const namespace = "root.acme"
+
+	// Store an OpenAPI draft with an inline document so no network is needed.
+	inline := scommon.RawJSON(`{"openapi":"3.1.0","info":{"title":"Calendar","version":"1.0.0"},"paths":{}}`)
+	body := toolSetBody(namespace, "calendar-source", "draft")
+	body["spec"].(map[string]any)["definition"] = toolsetschema.ToolSetDefinition{
+		Source: toolsetschema.ToolSetSource{
+			OpenAPI: &toolsetschema.OpenAPISource{Document: &toolsetschema.OpenAPIDocument{Inline: &inline}},
+		},
+	}
+	w := s.do(t, http.MethodPost, "/toolsets", body, all)
+	require.Equal(t, http.StatusCreated, w.Code, w.Body.String())
+	draft := decodeToolSet(t, w)
+	id := apid.ID(draft.Metadata.ID)
+	path := "/toolsets/" + id.String() + "/_refreshSource"
+
+	refresh := func(restrictions []aschema.Permission) *httptest.ResponseRecorder {
+		t.Helper()
+		token, err := s.AuthUtil.GenerateScopedBearerToken(ctx, "refresh-admin", "root", all, restrictions)
+		require.NoError(t, err)
+		req := httptest.NewRequest(http.MethodPost, path, nil)
+		req.Header.Set("Authorization", "Bearer "+token)
+		response := httptest.NewRecorder()
+		s.Gin.ServeHTTP(response, req)
+		return response
+	}
+
+	// Restricted JWTs can't refresh unless they allow update on this ToolSet.
+	for _, permissions := range [][]aschema.Permission{
+		aschema.PermissionsSingleWithResourceIds(namespace, "toolsets", "get", id.String()),
+		aschema.PermissionsSingleWithResourceIds("root.other", "toolsets", "update", id.String()),
+		aschema.PermissionsSingleWithResourceIds(namespace, "toolsets", "update", apid.New(apid.PrefixToolSet).String()),
+	} {
+		w = refresh(permissions)
+		require.Equal(t, http.StatusForbidden, w.Code, w.Body.String())
+	}
+	_, err := s.Db.GetToolSetOpenAPISnapshot(ctx, id, draft.Metadata.Generation)
+	require.ErrorIs(t, err, database.ErrNotFound)
+
+	// An update-only JWT can refresh and receives the same editable generation.
+	w = refresh(aschema.PermissionsSingleWithResourceIds(namespace, "toolsets", "update", id.String()))
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	refreshed := decodeToolSet(t, w)
+	require.Equal(t, draft.Metadata.ID, refreshed.Metadata.ID)
+	require.Equal(t, draft.Metadata.Generation, refreshed.Metadata.Generation)
+	require.Equal(t, toolsetschema.ToolSetReleaseStateDraft, refreshed.Status.Release.State)
+	snapshot, err := s.Db.GetToolSetOpenAPISnapshot(ctx, id, refreshed.Metadata.Generation)
+	require.NoError(t, err)
+	require.NotContains(t, w.Body.String(), snapshot.Digest)
 }
 
 func TestToolSets(t *testing.T) {

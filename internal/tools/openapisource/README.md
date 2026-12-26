@@ -173,3 +173,18 @@ generation. Compare its `GenerationRevision` with the generation's revision
 to see whether it still matches the draft definition. Published generations
 keep their artifacts when a new draft is created. Namespace key rotation can
 update the ciphertext without changing the digest or generation revision.
+
+## Refresh an editable draft
+
+Create or edit an OpenAPI ToolSet draft, then send a bodyless
+`POST /api/v1/toolsets/{id}/_refreshSource`. The action refreshes the existing
+draft, or clones the newest live definition when there is no draft. It returns
+the draft as a ToolSet resource. The caller needs `toolsets:update` and
+`connections:proxy` for any connection explicitly used in the fetch plan.
+
+Refresh has a 30-second deadline, with up to 20 seconds for source fetches.
+It captures up to 32 reference documents, limits any document to 4 MiB, and
+limits the total capture to 16 MiB. It checks the captured document identities
+offline before encrypting and attaching the snapshot. A failed refresh leaves
+the last successful snapshot available. Publication requires a compiled
+operation snapshot.

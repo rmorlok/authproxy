@@ -31,8 +31,13 @@ type ToolSetReleaseWrite struct {
 
 	// NewDraftDefinition, when set, creates a revision-one draft with this
 	// definition, as CreateToolSetGeneration does. It cannot be combined with
-	// DraftGeneration.
+	// CloneLatestDraft or DraftGeneration.
 	NewDraftDefinition *encfield.EncryptedField
+
+	// CloneLatestDraft creates a revision-one draft using the latest live
+	// generation's definition. It conflicts if that generation or revision
+	// changed since preparation, or if a draft already exists.
+	CloneLatestDraft *ToolSetGenerationVersion
 
 	// DraftGeneration and DraftRevision address an existing draft to edit or
 	// publish. The write conflicts unless that draft is still at DraftRevision.
@@ -51,6 +56,13 @@ type ToolSetReleaseWrite struct {
 	// Publish promotes the created or addressed draft to primary, demoting the
 	// previous primary, as PublishToolSetGeneration does.
 	Publish bool
+}
+
+// ToolSetGenerationVersion identifies the live definition read before a
+// release write prepared a new draft.
+type ToolSetGenerationVersion struct {
+	Generation uint64
+	Revision   uint64
 }
 
 // ToolSetReleaseResult is the state a ToolSetReleaseWrite committed.
@@ -77,11 +89,23 @@ func (w *ToolSetReleaseWrite) validate(id apid.ID) error {
 			return err
 		}
 	}
-	if w.NewDraftDefinition != nil && w.DraftGeneration != 0 {
+	createsDraft := w.NewDraftDefinition != nil || w.CloneLatestDraft != nil
+	if createsDraft && w.DraftGeneration != 0 {
 		return errors.New("a toolset release write cannot both create and address a draft")
 	}
 	if w.NewDraftDefinition != nil && w.NewDraftDefinition.IsZero() {
 		return errors.New("encrypted toolset definition is required")
+	}
+	if clone := w.CloneLatestDraft; clone != nil {
+		if w.NewDraftDefinition != nil {
+			return errors.New("a toolset release write cannot both supply and clone a new draft definition")
+		}
+		if err := validateToolSetGenerationAddress(id, clone.Generation); err != nil {
+			return err
+		}
+		if err := validateToolSetGenerationRevision(clone.Revision); err != nil {
+			return err
+		}
 	}
 	if w.DraftGeneration != 0 {
 		if err := validateToolSetGenerationAddress(id, w.DraftGeneration); err != nil {
@@ -100,17 +124,17 @@ func (w *ToolSetReleaseWrite) validate(id apid.ID) error {
 		}
 	}
 	if w.DraftOpenAPISnapshot != nil {
-		if w.NewDraftDefinition == nil && w.DraftGeneration == 0 {
+		if !createsDraft && w.DraftGeneration == 0 {
 			return errors.New("an OpenAPI source snapshot requires a created or addressed draft")
 		}
 		if err := w.DraftOpenAPISnapshot.validate(); err != nil {
 			return err
 		}
 	}
-	if w.Publish && w.NewDraftDefinition == nil && w.DraftGeneration == 0 {
+	if w.Publish && !createsDraft && w.DraftGeneration == 0 {
 		return errors.New("publishing requires a created or addressed draft")
 	}
-	if w.Selector == nil && w.NewDraftDefinition == nil && w.DraftDefinition == nil && w.DraftOpenAPISnapshot == nil && !w.Publish {
+	if w.Selector == nil && !createsDraft && w.DraftDefinition == nil && w.DraftOpenAPISnapshot == nil && !w.Publish {
 		return errors.New("a toolset release write must change something")
 	}
 	return nil
@@ -119,7 +143,8 @@ func (w *ToolSetReleaseWrite) validate(id apid.ID) error {
 // WriteToolSetRelease applies w to the live ToolSet id in one transaction and
 // records one ToolSet change for any committed updates. Selector, definition,
 // and snapshot changes record Spec. Publication records State. A failure,
-// including a stale selector or draft revision, rolls back every part.
+// including a stale selector, draft revision, or clone source, rolls back
+// every part.
 func (s *service) WriteToolSetRelease(
 	ctx context.Context,
 	id apid.ID,
@@ -156,14 +181,23 @@ func (s *service) WriteToolSetRelease(
 			aspects |= ResourceChangeAspectSpec
 		}
 
+		newDraftDefinition := w.NewDraftDefinition
+		if w.CloneLatestDraft != nil {
+			definition, err := s.loadToolSetDraftCloneDefinition(ctx, tx, id, *w.CloneLatestDraft)
+			if err != nil {
+				return err
+			}
+			newDraftDefinition = &definition
+		}
+
 		generation, revision := w.DraftGeneration, w.DraftRevision
 		switch {
-		case w.NewDraftDefinition != nil:
+		case newDraftDefinition != nil:
 			if result.Generation, err = s.insertToolSetDraftTx(
 				ctx,
 				tx,
 				id,
-				*w.NewDraftDefinition,
+				*newDraftDefinition,
 			); err != nil {
 				return err
 			}
@@ -256,6 +290,41 @@ func (s *service) WriteToolSetRelease(
 	}
 
 	return result, nil
+}
+
+// loadToolSetDraftCloneDefinition checks that the source generation is still
+// the newest live generation, even if a competing draft was created and then
+// published before this write. The caller must hold the ToolSet parent lock.
+// Use the current ciphertext because key rotation preserves the revision.
+func (s *service) loadToolSetDraftCloneDefinition(
+	ctx context.Context,
+	tx *sql.Tx,
+	id apid.ID,
+	expected ToolSetGenerationVersion,
+) (encfield.EncryptedField, error) {
+	var version ToolSetGenerationVersion
+	var state toolsetschema.ToolSetReleaseState
+	var definition encfield.EncryptedField
+	err := s.sq.
+		Select("generation", "revision", "state", "encrypted_definition").
+		From(ToolSetGenerationsTable).
+		Where(sq.Eq{"tool_set_id": id, "deleted_at": nil}).
+		OrderBy("generation DESC").
+		Limit(1).
+		Suffix(s.rowWriteLock()).
+		RunWith(tx).
+		QueryRowContext(ctx).
+		Scan(&version.Generation, &version.Revision, &state, &definition)
+	if errors.Is(err, sql.ErrNoRows) {
+		return encfield.EncryptedField{}, ErrToolSetGenerationRevisionConflict
+	}
+	if err != nil {
+		return encfield.EncryptedField{}, err
+	}
+	if version != expected || state == toolsetschema.ToolSetReleaseStateDraft {
+		return encfield.EncryptedField{}, ErrToolSetGenerationRevisionConflict
+	}
+	return definition, nil
 }
 
 // validateToolSetSelectorRevision rejects an expected selector revision that

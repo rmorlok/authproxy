@@ -15,6 +15,7 @@ import (
 	"github.com/rmorlok/authproxy/internal/schema/resources/meta"
 	"github.com/rmorlok/authproxy/internal/schema/resources/namespace"
 	toolsetschema "github.com/rmorlok/authproxy/internal/schema/resources/toolsets"
+	"github.com/rmorlok/authproxy/internal/util/pagination"
 )
 
 // GetToolSet returns the default projection of a live ToolSet.
@@ -65,7 +66,8 @@ func (s *service) CreateToolSet(
 	id := apid.New(apid.PrefixToolSet)
 	candidate := resource.ApplyAPICreateDefaults(id)
 
-	encrypted, err := s.prepareToolSetDefinition(ctx, candidate.Metadata.Namespace, &candidate.Spec.Definition)
+	publish := candidate.Spec.Release.DesiredState == toolsetschema.ToolSetReleaseStatePrimary
+	encrypted, err := s.prepareToolSetDefinition(ctx, candidate.Metadata.Namespace, &candidate.Spec.Definition, publish)
 	if err != nil {
 		return nil, err
 	}
@@ -88,7 +90,7 @@ func (s *service) CreateToolSet(
 	// together.
 	release, err := s.db.WriteToolSetRelease(ctx, id, database.ToolSetReleaseWrite{
 		NewDraftDefinition: &encrypted,
-		Publish:            candidate.Spec.Release.DesiredState == toolsetschema.ToolSetReleaseStatePrimary,
+		Publish:            publish,
 	})
 	if err != nil {
 		if deleteErr := s.db.DeleteToolSet(ctx, id); deleteErr != nil {
@@ -439,6 +441,7 @@ func (s *service) newestToolSetView(
 ) (*ToolSet, error) {
 	page := s.db.ListToolSetGenerationsBuilder().
 		ForToolSetId(logical.Id).
+		OrderBy(database.ToolSetGenerationOrderByGeneration, pagination.OrderByDesc).
 		Limit(1).
 		FetchPage(ctx)
 	if page.Error != nil {
@@ -463,14 +466,15 @@ func (s *service) createToolSetDraft(
 	desiredState toolsetschema.ToolSetReleaseState,
 	selector *toolSetSelectorChange,
 ) (iface.ToolSet, error) {
-	encrypted, err := s.prepareToolSetDefinition(ctx, logical.Namespace, definition)
+	publish := desiredState == toolsetschema.ToolSetReleaseStatePrimary
+	encrypted, err := s.prepareToolSetDefinition(ctx, logical.Namespace, definition, publish)
 	if err != nil {
 		return nil, err
 	}
 
 	w := database.ToolSetReleaseWrite{
 		NewDraftDefinition: &encrypted,
-		Publish:            desiredState == toolsetschema.ToolSetReleaseStatePrimary,
+		Publish:            publish,
 	}
 	selector.apply(&w)
 	release, err := s.db.WriteToolSetRelease(ctx, logical.Id, w)
@@ -508,7 +512,7 @@ func (s *service) writeToolSetDraft(
 	}
 
 	if replace || publish {
-		encrypted, err := s.prepareToolSetDefinition(ctx, logical.Namespace, definition)
+		encrypted, err := s.prepareToolSetDefinition(ctx, logical.Namespace, definition, publish)
 		if err != nil {
 			return nil, err
 		}
@@ -544,30 +548,34 @@ func (s *service) writeToolSetDraft(
 
 // prepareToolSetDefinition validates a generation definition, compiles every
 // explicit template's executor without running authored code, and encrypts the
-// serialized definition for the ToolSet's namespace. OpenAPI and MCP sources are
-// rejected until their importers can validate them at publication.
+// serialized definition for the ToolSet's namespace. An OpenAPI draft can be
+// authored before its source is acquired. Publishing it requires the operation
+// compiler. MCP sources require the catalog importer.
 // JavaScript initialization requires a selected helper library and is checked
 // when preparing each connection's inventory, before any Tool becomes active.
 func (s *service) prepareToolSetDefinition(
 	ctx context.Context,
 	ns string,
 	definition *toolsetschema.ToolSetDefinition,
+	publish bool,
 ) (encfield.EncryptedField, error) {
 	if err := definition.Validate(nil); err != nil {
 		return encfield.EncryptedField{}, fmt.Errorf("%w: spec.definition: %w", ErrInvalidArgument, err)
 	}
-	if definition.Source.Explicit == nil {
-		return encfield.EncryptedField{}, fmt.Errorf("%w: spec.definition.source: openapi and mcp sources are not supported yet; use explicit", ErrInvalidArgument)
-	}
-
-	for i := range definition.Source.Explicit.Tools {
-		field := fmt.Sprintf("spec.definition.source.explicit.tools[%d].spec", i)
-		if err := compileToolDefinition(
-			&definition.Source.Explicit.Tools[i].Spec,
-			field,
-		); err != nil {
-			return encfield.EncryptedField{}, err
+	switch {
+	case definition.Source.Explicit != nil:
+		for i := range definition.Source.Explicit.Tools {
+			field := fmt.Sprintf("spec.definition.source.explicit.tools[%d].spec", i)
+			if err := compileToolDefinition(&definition.Source.Explicit.Tools[i].Spec, field); err != nil {
+				return encfield.EncryptedField{}, err
+			}
 		}
+	case definition.Source.OpenAPI != nil:
+		if publish {
+			return encfield.EncryptedField{}, fmt.Errorf("%w: OpenAPI toolset publication requires operation compilation", ErrInvalidArgument)
+		}
+	default:
+		return encfield.EncryptedField{}, fmt.Errorf("%w: MCP toolset sources are not supported yet", ErrInvalidArgument)
 	}
 
 	plaintext, err := json.Marshal(definition)
