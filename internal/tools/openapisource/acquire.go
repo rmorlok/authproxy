@@ -4,6 +4,7 @@ package openapisource
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"math"
@@ -12,6 +13,17 @@ import (
 
 	"github.com/rmorlok/authproxy/internal/schema/resources/toolsets"
 )
+
+// ErrAcquisitionInput identifies an invalid source declaration or a source
+// that exceeds the acquisition limits. Its details are safe to show callers.
+var ErrAcquisitionInput = errors.New("invalid OpenAPI source")
+
+// FetchError describes a failed document fetch without exposing the URL,
+// response body, or transport error.
+type FetchError string
+
+// Error reports the redacted fetch failure.
+func (e FetchError) Error() string { return string(e) }
 
 // Limits bounds a single acquisition. Byte limits count supplied JSON and
 // fetched body bytes as delivered by the transport. MaxReferences counts
@@ -35,8 +47,8 @@ type FetchDocument func(context.Context, toolsets.OpenAPIReferenceFetch) (*http.
 // before any source request is sent. The entries are read-only and ordered with
 // the root URL first, when present, followed by the explicit reference URLs.
 // Preparation shares the acquisition context and must not dispatch source
-// requests. Its errors are returned as supplied, so they must be safe for the
-// caller to receive.
+// requests. Its errors are returned as supplied and may include internal
+// details. Callers must classify them before writing a public response.
 type PrepareFetches func(context.Context, []toolsets.OpenAPIReferenceFetch) (FetchDocument, error)
 
 // Acquired contains detached source bytes and their authored document identities.
@@ -182,21 +194,21 @@ func validateInputs(
 		return 0, err
 	}
 	if document == nil {
-		return 0, fmt.Errorf("OpenAPI document is required")
+		return 0, fmt.Errorf("%w: document is required", ErrAcquisitionInput)
 	}
 
 	remaining := limits.MaxTotalBytes
 	if document.Inline != nil {
 		size := int64(len(*document.Inline))
 		if size > min(remaining, limits.MaxDocumentBytes) {
-			return 0, fmt.Errorf("OpenAPI document exceeds acquisition byte limit")
+			return 0, fmt.Errorf("%w: document exceeds acquisition byte limit", ErrAcquisitionInput)
 		}
 		remaining -= size
 	}
 	if references != nil {
 		if len(references.Bundle) > limits.MaxReferences ||
 			len(references.Fetch) > limits.MaxReferences-len(references.Bundle) {
-			return 0, fmt.Errorf("OpenAPI references exceed acquisition document limit")
+			return 0, fmt.Errorf("%w: references exceed acquisition document limit", ErrAcquisitionInput)
 		}
 
 		for uri, content := range references.Bundle {
@@ -206,11 +218,11 @@ func validateInputs(
 
 			size := int64(len(content))
 			if size > min(remaining, limits.MaxDocumentBytes) {
-				return 0, fmt.Errorf("OpenAPI reference bundle exceeds acquisition byte limit")
+				return 0, fmt.Errorf("%w: reference bundle exceeds acquisition byte limit", ErrAcquisitionInput)
 			}
 
 			if isRootURI(uri, document, references) {
-				return 0, fmt.Errorf("OpenAPI reference bundle repeats the root document URI")
+				return 0, fmt.Errorf("%w: reference bundle repeats the root document URI", ErrAcquisitionInput)
 			}
 
 			remaining -= size
@@ -218,7 +230,7 @@ func validateInputs(
 
 		for index, entry := range references.Fetch {
 			if isRootURI(entry.URL, document, references) {
-				return 0, fmt.Errorf("OpenAPI references.fetch[%d] repeats the root document URI", index)
+				return 0, fmt.Errorf("%w: references.fetch[%d] repeats the root document URI", ErrAcquisitionInput, index)
 			}
 		}
 	}
@@ -226,10 +238,10 @@ func validateInputs(
 	// The resource validators include authored field details. Use fixed
 	// messages here because reference keys may contain private URL queries.
 	if err := document.Validate(nil); err != nil {
-		return 0, fmt.Errorf("invalid OpenAPI document configuration")
+		return 0, fmt.Errorf("%w: invalid document configuration", ErrAcquisitionInput)
 	}
 	if err := references.Validate(nil); err != nil {
-		return 0, fmt.Errorf("invalid OpenAPI reference configuration")
+		return 0, fmt.Errorf("%w: invalid reference configuration", ErrAcquisitionInput)
 	}
 	return remaining, ctx.Err()
 }
@@ -259,7 +271,7 @@ func readDocument(
 		return nil, err
 	}
 	if limit == 0 {
-		return nil, fmt.Errorf("OpenAPI %s exceeds acquisition byte limit", location)
+		return nil, fmt.Errorf("%w: %s exceeds acquisition byte limit", ErrAcquisitionInput, location)
 	}
 
 	response, err := fetch(ctx, entry)
@@ -270,17 +282,17 @@ func readDocument(
 		return nil, contextErr
 	}
 	if err != nil || response == nil {
-		return nil, fmt.Errorf("OpenAPI %s fetch failed", location)
+		return nil, FetchError(fmt.Sprintf("OpenAPI %s fetch failed", location))
 	}
 
 	if response.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("OpenAPI %s fetch returned HTTP %d", location, response.StatusCode)
+		return nil, FetchError(fmt.Sprintf("OpenAPI %s fetch returned HTTP %d", location, response.StatusCode))
 	}
 	if response.Body == nil {
-		return nil, fmt.Errorf("OpenAPI %s fetch returned no body", location)
+		return nil, FetchError(fmt.Sprintf("OpenAPI %s fetch returned no body", location))
 	}
 	if response.ContentLength > limit {
-		return nil, fmt.Errorf("OpenAPI %s exceeds acquisition byte limit", location)
+		return nil, fmt.Errorf("%w: %s exceeds acquisition byte limit", ErrAcquisitionInput, location)
 	}
 
 	// Read one extra byte to distinguish an exact fit from a truncated source.
@@ -289,14 +301,14 @@ func readDocument(
 		return nil, contextErr
 	}
 	if err != nil {
-		return nil, fmt.Errorf("OpenAPI %s response could not be read", location)
+		return nil, FetchError(fmt.Sprintf("OpenAPI %s response could not be read", location))
 	}
 
 	if int64(len(content)) > limit {
-		return nil, fmt.Errorf("OpenAPI %s exceeds acquisition byte limit", location)
+		return nil, fmt.Errorf("%w: %s exceeds acquisition byte limit", ErrAcquisitionInput, location)
 	}
 	if len(bytes.TrimSpace(content)) == 0 {
-		return nil, fmt.Errorf("OpenAPI %s fetch returned an empty document", location)
+		return nil, FetchError(fmt.Sprintf("OpenAPI %s fetch returned an empty document", location))
 	}
 
 	return content, nil

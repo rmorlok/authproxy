@@ -148,6 +148,67 @@ func TestToolSetOpenAPISnapshotLifecycle(t *testing.T) {
 	requireStoredOpenAPISnapshot(t, final, stored)
 }
 
+// TestToolSetOpenAPISnapshotCloneLatestDraft checks that a refresh can clone
+// only the published definition it read before preparing the snapshot.
+func TestToolSetOpenAPISnapshotCloneLatestDraft(t *testing.T) {
+	ctx, db, parent, first := toolSetGenerationForDatabaseTest(t)
+	s := db.(*service)
+	first, err := db.PublishToolSetGeneration(ctx, parent.Id, first.Generation, first.Revision)
+	require.NoError(t, err)
+	write := ToolSetReleaseWrite{
+		CloneLatestDraft:     &ToolSetGenerationVersion{Generation: first.Generation, Revision: first.Revision},
+		DraftOpenAPISnapshot: snapshotContentForDatabaseTest("a"),
+	}
+
+	// Another editor creates and publishes a new definition while refresh
+	// prepares a snapshot from the first generation. The draft slot is free
+	// again, but cloning its old definition must conflict.
+	newDefinition := first.EncryptedDefinition
+	newDefinition.Data = "ZWRpdGVk"
+	newer, err := db.WriteToolSetRelease(ctx, parent.Id, ToolSetReleaseWrite{
+		NewDraftDefinition: &newDefinition,
+		Publish:            true,
+	})
+	require.NoError(t, err)
+	drainChanges(t, ctx, s, ResourceChangeKindToolSet)
+	_, err = db.WriteToolSetRelease(ctx, parent.Id, write)
+	require.ErrorIs(t, err, ErrToolSetGenerationRevisionConflict)
+	_, err = db.GetToolSetGenerationByState(ctx, parent.Id, toolsetschema.ToolSetReleaseStateDraft)
+	require.ErrorIs(t, err, ErrNotFound)
+	require.Empty(t, drainChanges(t, ctx, s, ResourceChangeKindToolSet))
+
+	// A caller with the right generation but a different revision also
+	// cannot attach a prepared snapshot.
+	latest := newer.Generation
+	write.CloneLatestDraft = &ToolSetGenerationVersion{Generation: latest.Generation, Revision: latest.Revision + 1}
+	_, err = db.WriteToolSetRelease(ctx, parent.Id, write)
+	require.ErrorIs(t, err, ErrToolSetGenerationRevisionConflict)
+
+	// Cloning from the observed latest revision stores the source definition
+	// and the prepared snapshot together without changing the primary.
+	write.CloneLatestDraft.Revision = latest.Revision
+	cloned, err := db.WriteToolSetRelease(ctx, parent.Id, write)
+	require.NoError(t, err)
+	created := cloned.Generation
+	require.Equal(t, latest.Generation+1, created.Generation)
+	require.Equal(t, uint64(1), created.Revision)
+	require.Equal(t, toolsetschema.ToolSetReleaseStateDraft, created.State)
+	require.Equal(t, newDefinition, created.EncryptedDefinition)
+	stored, err := db.GetToolSetOpenAPISnapshot(ctx, parent.Id, created.Generation)
+	require.NoError(t, err)
+	requireStoredOpenAPISnapshot(t, cloned.OpenAPISnapshot, stored)
+	require.Equal(t, *write.DraftOpenAPISnapshot, stored.ToolSetOpenAPISnapshotContent)
+	require.Equal(t, created.Revision, stored.GenerationRevision)
+	primary, err := db.GetToolSetGenerationByState(ctx, parent.Id, toolsetschema.ToolSetReleaseStatePrimary)
+	require.NoError(t, err)
+	require.Equal(t, latest.Generation, primary.Generation)
+
+	// An open draft cannot be cloned even when its observed version matches.
+	write.CloneLatestDraft = &ToolSetGenerationVersion{Generation: created.Generation, Revision: created.Revision}
+	_, err = db.WriteToolSetRelease(ctx, parent.Id, write)
+	require.ErrorIs(t, err, ErrToolSetGenerationRevisionConflict)
+}
+
 // TestToolSetOpenAPISnapshotConcurrentWrites verifies that different source
 // content admitted at the same draft revision has only one winner.
 func TestToolSetOpenAPISnapshotConcurrentWrites(t *testing.T) {

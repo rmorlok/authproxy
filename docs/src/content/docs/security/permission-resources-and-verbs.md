@@ -26,7 +26,7 @@ dimension. Prefer the explicit values below for least-privilege grants.
 | `resource-events` | `list` | Reading the [resource event stream](/reference/api/#resource-events): which resources changed, when, which aspects, and by which actor, but never their values. It grants no access to the resources, and access to the resources doesn't grant it. A grant with `resourceIds` covers only events for those resources, so it never includes a namespace's own events |
 | `secrets` | `replay` | Unredacted replay of secret-tagged fields in an otherwise authorized API response |
 | `tools` | `create`, `delete`, `get`, `list`, `update` | Management of standalone Tool definitions under `/tools`. Generated Tools are readable here and updated through their ToolSet |
-| `toolsets` | `create`, `delete`, `get`, `list`, `list/generations`, `update` | ToolSet definitions and generations under `/toolsets`. `create` also gates new draft generations. `update` gates logical metadata and selector changes, draft edits, publication, and internal OpenAPI source acquisition. `get` limits which ToolSets `GET /connections/{id}/toolsets` returns. `list/generations` also gates the target of a binding migration |
+| `toolsets` | `create`, `delete`, `get`, `list`, `list/generations`, `update` | ToolSet definitions and generations under `/toolsets`. `create` also gates direct creation of draft generations. `update` gates logical metadata and selector changes, draft edits, publication, and OpenAPI source refresh (`POST /toolsets/{id}/_refreshSource`). `get` limits which ToolSets `GET /connections/{id}/toolsets` returns. `list/generations` also gates the target of a binding migration |
 | `task_monitoring` | `get`, `list`, `manage` | Asynq queue, server, scheduler, and task inspection or mutation |
 | `workflow_monitoring` | `get`, `list`, `manage` | Workflow instance inspection, cancellation, and removal |
 
@@ -119,8 +119,9 @@ status only; it grants no Tool invocation.
 Grant each verb in the namespace of its respective resource. These checks
 apply whether the caller identifies the ToolSet by ID or by namespace and name.
 
-Internal OpenAPI source acquisition requires `toolsets:update` on the ToolSet's
-namespace and ID. For each declared fetch with a `fetchConnectionRef`, it also
+`POST /toolsets/{id}/_refreshSource` requires `toolsets:update` on the ToolSet's
+namespace and ID, including when it creates a draft for the source. For each
+declared fetch with a `fetchConnectionRef`, it also
 requires `connections:proxy` on the resolved connection's own namespace and ID.
 The actor's permissions and any JWT restrictions must allow each check.
 Each referenced connection must be in the `configured` lifecycle state.

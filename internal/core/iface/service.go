@@ -772,6 +772,11 @@ type C interface {
 	// ErrNotDraft.
 	UpdateToolSetGeneration(ctx context.Context, id apid.ID, generation uint64, patch *toolsetschema.ToolSetPatch) (ToolSet, error)
 
+	// RefreshToolSetSource acquires an OpenAPI source and attaches an encrypted
+	// snapshot to the editable draft, cloning the latest definition if needed.
+	// The actor must have update permission and any per-fetch proxy permissions.
+	RefreshToolSetSource(ctx context.Context, requestAuth *authcore.RequestAuth, id apid.ID) (ToolSet, error)
+
 	// DeleteToolSet soft-deletes the logical ToolSet, which hides every generation.
 	DeleteToolSet(ctx context.Context, id apid.ID) error
 

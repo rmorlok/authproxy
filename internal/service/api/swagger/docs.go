@@ -6611,7 +6611,7 @@ const docTemplateApi = `{
                 ]
             },
             "post": {
-                "description": "Create a ToolSet and its first generation. Every explicit template is compiled first. The generation is a draft unless spec.release.desiredState is primary, which publishes it. Only explicit sources are supported.",
+                "description": "Create a ToolSet and its first generation. Every explicit template is compiled first. An explicit source can publish immediately with spec.release.desiredState primary. OpenAPI sources can be created as drafts and captured using the source refresh action.",
                 "consumes": [
                     "application/json"
                 ],
@@ -6869,6 +6869,88 @@ const docTemplateApi = `{
                     },
                     "500": {
                         "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/routes.ErrorResponse"
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ]
+            }
+        },
+        "/toolsets/{id}/_refreshSource": {
+            "post": {
+                "description": "Capture the configured OpenAPI source and references into an editable draft. If no draft exists, clone the newest live generation. Returns the draft after refresh. Requires toolsets:update and connections:proxy on each connection used to fetch a document.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "toolsets"
+                ],
+                "summary": "Refresh a ToolSet's OpenAPI source",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "ToolSet ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/openapi.ToolSetJson"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/routes.ErrorResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/routes.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/routes.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/routes.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict",
+                        "schema": {
+                            "$ref": "#/definitions/routes.ErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/routes.ErrorResponse"
+                        }
+                    },
+                    "502": {
+                        "description": "Source fetch failed",
+                        "schema": {
+                            "$ref": "#/definitions/routes.ErrorResponse"
+                        }
+                    },
+                    "504": {
+                        "description": "Source refresh timed out",
                         "schema": {
                             "$ref": "#/definitions/routes.ErrorResponse"
                         }
