@@ -33,7 +33,10 @@ import (
 const (
 	DefaultQueue = wflib.QueueDefault
 
-	workflowMigrationsTable = "authproxy_workflows_schema_migrations"
+	// Both backends share the application database. Keep their table names
+	// and the migration tracker in sync with the embedded SQL migrations.
+	workflowTablePrefix     = "workflows_"
+	workflowMigrationsTable = workflowTablePrefix + "schema_migrations"
 )
 
 //go:embed migrations/postgres/*.sql migrations/sqlite/*.sql
@@ -160,6 +163,7 @@ func NewRuntime(
 
 		b = sqlite.NewSqliteBackendWithDB(
 			db,
+			sqlite.WithTablePrefix(workflowTablePrefix),
 			sqlite.WithApplyMigrations(false),
 			sqlite.WithBackendOptions(backendOptions...),
 		)
@@ -175,6 +179,7 @@ func NewRuntime(
 
 		b = postgres.NewPostgresBackendWithDB(
 			db,
+			postgres.WithTablePrefix(workflowTablePrefix),
 			postgres.WithApplyMigrations(false),
 			postgres.WithBackendOptions(backendOptions...),
 		)

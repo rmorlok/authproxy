@@ -241,3 +241,6 @@ require (
 )
 
 replace github.com/Masterminds/squirrel v1.5.4 => github.com/jack-t/squirrel v1.6.0
+
+// The fork adds WithTablePrefix to the SQLite and PostgreSQL backends.
+replace github.com/cschleiden/go-workflows => github.com/rmorlok/go-workflows v0.0.0-20260703150245-93ea81a47add

@@ -1,10 +1,10 @@
-ALTER TABLE `activities` ADD COLUMN `attributes` BLOB NULL;
-UPDATE `activities` SET `attributes` = `attributes`.`data` FROM `attributes` WHERE `activities`.`id` = `attributes`.`id` AND `activities`.`instance_id` = `attributes`.`instance_id` AND `activities`.`execution_id` = `attributes`.`execution_id`;
+ALTER TABLE `workflows_activities` ADD COLUMN `attributes` BLOB NULL;
+UPDATE `workflows_activities` SET `attributes` = `workflows_attributes`.`data` FROM `workflows_attributes` WHERE `workflows_activities`.`id` = `workflows_attributes`.`id` AND `workflows_activities`.`instance_id` = `workflows_attributes`.`instance_id` AND `workflows_activities`.`execution_id` = `workflows_attributes`.`execution_id`;
 
-ALTER TABLE `history` ADD COLUMN `attributes` BLOB NULL;
-UPDATE `history` SET `attributes` = `attributes`.`data` FROM `attributes` WHERE `history`.`id` = `attributes`.`id` AND `history`.`instance_id` = `attributes`.`instance_id` AND `history`.`execution_id` = `attributes`.`execution_id`;
+ALTER TABLE `workflows_history` ADD COLUMN `attributes` BLOB NULL;
+UPDATE `workflows_history` SET `attributes` = `workflows_attributes`.`data` FROM `workflows_attributes` WHERE `workflows_history`.`id` = `workflows_attributes`.`id` AND `workflows_history`.`instance_id` = `workflows_attributes`.`instance_id` AND `workflows_history`.`execution_id` = `workflows_attributes`.`execution_id`;
 
-ALTER TABLE `pending_events` ADD COLUMN `attributes` BLOB NULL;
-UPDATE `pending_events` SET `attributes` = `attributes`.`data` FROM `attributes` WHERE `pending_events`.`id` = `attributes`.`id` AND `pending_events`.`instance_id` = `attributes`.`instance_id` AND `pending_events`.`execution_id` = `attributes`.`execution_id`;
+ALTER TABLE `workflows_pending_events` ADD COLUMN `attributes` BLOB NULL;
+UPDATE `workflows_pending_events` SET `attributes` = `workflows_attributes`.`data` FROM `workflows_attributes` WHERE `workflows_pending_events`.`id` = `workflows_attributes`.`id` AND `workflows_pending_events`.`instance_id` = `workflows_attributes`.`instance_id` AND `workflows_pending_events`.`execution_id` = `workflows_attributes`.`execution_id`;
 
-DROP TABLE `attributes`;
+DROP TABLE `workflows_attributes`;
