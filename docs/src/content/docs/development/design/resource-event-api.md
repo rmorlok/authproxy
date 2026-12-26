@@ -292,14 +292,26 @@ select ... from resource_events
 
 With `wait`, a request at the head of the stream doesn't return an empty
 page immediately. It waits for the next publish and then reads again, or
-returns empty with the same `continue` when `wait` expires.
+returns empty when `wait` expires. `continue` is then the same as before,
+unless events that didn't match were published meanwhile. In that case it has
+moved past them, so the next request doesn't scan them again.
 
+- Only a caught-up request waits. One whose window held no matches returns
+  its empty page at once, so a request never scans more than one window of
+  old events.
 - After its publish transaction commits, the relay sends a Redis pub/sub
-  message on `resource_events:published`, carrying the new head. API
-  processes subscribe once and wake their waiting requests.
+  message on `resource_events:published`. Each API service subscribes once,
+  when its first request waits, and wakes all its waiting requests. The
+  message is empty: a woken request has to read the head from the database
+  anyway, so that it only moves past events it can see.
 - A lost message costs at most one poll interval: waiting requests also
   re-read every second.
 - Waiting requests hold no database connection while they wait.
+- A waiting request keeps the grants it started with, so a revoked permission
+  can take up to 30 seconds to apply to it.
+- When a server shuts down, it answers its waiting requests with an empty
+  page. They would otherwise outlast the graceful shutdown, which allows
+  5 seconds.
 
 ### Errors
 

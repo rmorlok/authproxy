@@ -12,6 +12,7 @@ import (
 
 	"github.com/rmorlok/authproxy/internal/apid"
 	"github.com/rmorlok/authproxy/internal/apredis"
+	"github.com/rmorlok/authproxy/internal/core/iface"
 	"github.com/rmorlok/authproxy/internal/database"
 )
 
@@ -43,6 +44,10 @@ const (
 	// relayWakeTimeout bounds the Redis publish a committed write makes to wake
 	// the relay.
 	relayWakeTimeout = time.Second
+
+	// relayNotifyTimeout bounds the Redis publish the relay makes to tell event
+	// stream readers about a published batch.
+	relayNotifyTimeout = time.Second
 )
 
 // changeRelay delivers changes from the resource change outbox to subscribers.
@@ -248,6 +253,9 @@ func (r *changeRelay) deliver(
 		return fmt.Errorf("mark resource changes published: %w", err)
 	}
 	stats.marked += marked
+	if marked > 0 {
+		r.notifyEventsPublished(ctx)
+	}
 	if marked < int64(len(claim.Changes)) {
 		// The lease lapsed and another claim took some rows; that claim delivers
 		// them, and task ids deduplicate what this one already dispatched.
@@ -266,6 +274,22 @@ func (r *changeRelay) deliver(
 	)
 
 	return nil
+}
+
+// notifyEventsPublished tells requests waiting on the resource event stream
+// that it has new events. Call it after the publish transaction commits.
+// Failure is only logged, because waiting requests also poll.
+func (r *changeRelay) notifyEventsPublished(ctx context.Context) {
+	if r.r == nil {
+		return
+	}
+
+	ctx, cancel := context.WithTimeout(ctx, relayNotifyTimeout)
+	defer cancel()
+
+	if err := r.r.Publish(ctx, iface.ResourceEventsPublishedChannel, "").Err(); err != nil {
+		r.logger.Debug("failed to notify resource event readers", "error", err)
+	}
 }
 
 // mergedResourceChange is one resource's changes within a batch, combined.

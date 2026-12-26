@@ -12,6 +12,8 @@ import (
 	"github.com/hibiken/asynq"
 	"github.com/rmorlok/authproxy/internal/apid"
 	"github.com/rmorlok/authproxy/internal/aplog"
+	"github.com/rmorlok/authproxy/internal/apredis"
+	"github.com/rmorlok/authproxy/internal/core/iface"
 	"github.com/rmorlok/authproxy/internal/database"
 	scommon "github.com/rmorlok/authproxy/internal/schema/common"
 	"github.com/rmorlok/authproxy/internal/schema/resources/meta"
@@ -257,6 +259,49 @@ func TestChangeRelayWakeUp(t *testing.T) {
 
 	cancel()
 	require.NoError(t, <-done)
+}
+
+func TestChangeRelayNotifiesEventReaders(t *testing.T) {
+	sub := &fakeSubscriber{name: "connections", kind: ResourceKindConnection}
+	relay, _, db := newRelayTest(t, sub)
+	_, redis := apredis.MustApplyTestConfig(nil)
+	relay.r = redis
+
+	// Receive confirms the subscription before anything is published.
+	pubsub := redis.Subscribe(t.Context(), iface.ResourceEventsPublishedChannel)
+	defer pubsub.Close()
+	_, err := pubsub.Receive(t.Context())
+	require.NoError(t, err)
+	messages := pubsub.Channel()
+
+	// A drain that finds nothing sends nothing.
+	require.NoError(t, relay.drain(t.Context()))
+	select {
+	case <-messages:
+		t.Fatal("an idle drain notified readers")
+	case <-time.After(50 * time.Millisecond):
+	}
+
+	// A published batch sends a message, and its events are already visible.
+	id := apid.New(apid.PrefixConnection)
+	createConnectionChanges(t, db, id)
+	require.NoError(t, relay.drain(t.Context()))
+	select {
+	case <-messages:
+	case <-time.After(5 * time.Second):
+		t.Fatal("readers were not notified")
+	}
+	bounds, err := db.GetResourceEventBounds(t.Context())
+	require.NoError(t, err)
+	require.Equal(t, int64(1), bounds.Head)
+
+	// Changes are still published when Redis can't be reached.
+	require.NoError(t, redis.Close())
+	require.NoError(t, db.SetConnectionState(t.Context(), id, database.ConnectionStateConfigured))
+	require.NoError(t, relay.drain(t.Context()))
+	backlog, err := db.CountPendingResourceChanges(t.Context())
+	require.NoError(t, err)
+	require.Zero(t, backlog.Pending)
 }
 
 func TestMergeResourceChanges(t *testing.T) {
