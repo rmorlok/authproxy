@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -20,6 +21,7 @@ import (
 	"github.com/rmorlok/authproxy/internal/apctx"
 	"github.com/rmorlok/authproxy/internal/apgin"
 	"github.com/rmorlok/authproxy/internal/apid"
+	"github.com/rmorlok/authproxy/internal/apredis"
 	"github.com/rmorlok/authproxy/internal/database"
 	schemaapi "github.com/rmorlok/authproxy/internal/schema/api"
 	aschema "github.com/rmorlok/authproxy/internal/schema/auth"
@@ -36,12 +38,18 @@ var resourceEventsNow = time.Date(2026, 12, 19, 15, 0, 0, 0, time.UTC)
 // one to stand in for something happening while a request is being served.
 type recordingEventReader struct {
 	resourceEventReader
+
+	// mu guards queries, since waiting requests run concurrently. Read queries
+	// directly only when no request is running.
+	mu        sync.Mutex
 	queries   []database.ResourceEventQuery
 	afterList func()
 }
 
 func (r *recordingEventReader) ListResourceEvents(ctx context.Context, q database.ResourceEventQuery) ([]database.ResourceEvent, error) {
+	r.mu.Lock()
 	r.queries = append(r.queries, q)
+	r.mu.Unlock()
 	events, err := r.resourceEventReader.ListResourceEvents(ctx, q)
 	if r.afterList != nil {
 		r.afterList()
@@ -53,6 +61,8 @@ func (r *recordingEventReader) ListResourceEvents(ctx context.Context, q databas
 type resourceEventsSetup struct {
 	t        *testing.T
 	db       database.DB
+	redis    apredis.Client
+	routes   *ResourceEventsRoutes
 	reader   *recordingEventReader
 	router   *gin.Engine
 	authUtil *authservice.AuthTestUtil
@@ -62,13 +72,16 @@ func setupResourceEvents(t *testing.T, window int64) *resourceEventsSetup {
 	t.Helper()
 	cfg, db := database.MustApplyBlankTestDbConfig(t, nil)
 	_, auth, authUtil := authservice.TestAuthServiceWithDb(sconfig.ServiceIdApi, cfg, db)
-	routes := NewResourceEventsRoutes(auth, db, test_utils.NewTestLogger())
+	_, redis := apredis.MustApplyTestConfig(nil)
+	t.Cleanup(func() { _ = redis.Close() })
+	routes := NewResourceEventsRoutes(auth, db, redis, test_utils.NewTestLogger())
+	t.Cleanup(routes.OnHttpServerShutdown)
 	reader := &recordingEventReader{resourceEventReader: db}
 	routes.db = reader
 	routes.window = window
 	router := apgin.ForTest(nil)
 	routes.Register(router)
-	return &resourceEventsSetup{t: t, db: db, reader: reader, router: router, authUtil: authUtil}
+	return &resourceEventsSetup{t: t, db: db, redis: redis, routes: routes, reader: reader, router: router, authUtil: authUtil}
 }
 
 // at returns a context whose clock is offset from resourceEventsNow.
@@ -416,6 +429,11 @@ func TestResourceEventsInvalidRequests(t *testing.T) {
 		"actor id of another kind":      {"actorId": {"cxn_1"}},
 		"too many resource ids":         {"resourceId": tooMany},
 		"too many actor ids":            {"actorId": tooMany},
+		"wait not a duration":           {"wait": {"soon"}},
+		"wait without a unit":           {"wait": {"5"}},
+		"wait empty":                    {"wait": {""}},
+		"wait negative":                 {"wait": {"-1s"}},
+		"wait too long":                 {"wait": {"31s"}},
 		"continue with a filter":        {"continue": {valid}, "kind": {"Actor"}},
 		"continue with after":           {"continue": {valid}, "after": {"0"}},
 		"continue not a token":          {"continue": {"%%%"}},

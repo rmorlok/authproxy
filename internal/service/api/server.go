@@ -144,6 +144,7 @@ func GetGinServer(dm *service.DependencyManager) (httpServer *http.Server, httpH
 	routesResourceEvents := common_routes.NewResourceEventsRoutes(
 		authService,
 		dm.GetDatabase(),
+		dm.GetRedisClient(),
 		logger,
 	)
 	routesActors := common_routes.NewActorsRoutes(
@@ -193,7 +194,14 @@ func GetGinServer(dm *service.DependencyManager) (httpServer *http.Server, httpH
 	common_routes.NewAgentToolsRoutes(authService, dm.GetCoreService()).Register(api)
 	routesNotifications.Register(api)
 
-	return service.GetServerAndHealthChecker(server, healthChecker)
+	httpServer, httpHealthChecker, err = service.GetServerAndHealthChecker(server, healthChecker)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	httpServer.RegisterOnShutdown(routesResourceEvents.OnHttpServerShutdown)
+
+	return httpServer, httpHealthChecker, nil
 }
 
 func Serve(cfg config.C) {
