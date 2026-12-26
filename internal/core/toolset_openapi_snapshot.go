@@ -74,7 +74,7 @@ func (s *service) decryptOpenAPISourceSnapshot(
 	); err != nil {
 		return nil, err
 	}
-	
+
 	return openapisource.DecodeSnapshot(ctx, plaintext, digest, maxBytes)
 }
 

@@ -75,24 +75,45 @@ func init() {
 // cols lists snapshot columns in migration order, matching fields and values.
 func (r *ToolSetOpenAPISnapshot) cols() []string {
 	return []string{
-		"tool_set_id", "generation", "generation_revision", "encrypted_snapshot",
-		"digest", "created_at", "updated_at", "encrypted_at", "deleted_at",
+		"tool_set_id",
+		"generation",
+		"generation_revision",
+		"encrypted_snapshot",
+		"digest",
+		"created_at",
+		"updated_at",
+		"encrypted_at",
+		"deleted_at",
 	}
 }
 
 // fields supplies scan destinations for one encrypted snapshot.
 func (r *ToolSetOpenAPISnapshot) fields() []any {
 	return []any{
-		&r.ToolSetId, &r.Generation, &r.GenerationRevision, &r.EncryptedSnapshot,
-		&r.Digest, &r.CreatedAt, &r.UpdatedAt, &r.EncryptedAt, &r.DeletedAt,
+		&r.ToolSetId,
+		&r.Generation,
+		&r.GenerationRevision,
+		&r.EncryptedSnapshot,
+		&r.Digest,
+		&r.CreatedAt,
+		&r.UpdatedAt,
+		&r.EncryptedAt,
+		&r.DeletedAt,
 	}
 }
 
 // values supplies snapshot insertion values in column order.
 func (r *ToolSetOpenAPISnapshot) values() []any {
 	return []any{
-		r.ToolSetId, r.Generation, r.GenerationRevision, r.EncryptedSnapshot,
-		r.Digest, r.CreatedAt, r.UpdatedAt, r.EncryptedAt, r.DeletedAt,
+		r.ToolSetId,
+		r.Generation,
+		r.GenerationRevision,
+		r.EncryptedSnapshot,
+		r.Digest,
+		r.CreatedAt,
+		r.UpdatedAt,
+		r.EncryptedAt,
+		r.DeletedAt,
 	}
 }
 
@@ -155,14 +176,19 @@ func (s *service) storeToolSetDraftOpenAPISnapshotTx(
 	content ToolSetOpenAPISnapshotContent,
 	advanceRevision bool,
 ) (*ToolSetOpenAPISnapshot, bool, error) {
-	if draft.State != toolsetschema.ToolSetReleaseStateDraft || draft.DeletedAt != nil {
+	if draft.State != toolsetschema.ToolSetReleaseStateDraft ||
+		draft.DeletedAt != nil {
 		return nil, false, ErrToolSetGenerationRevisionConflict
 	}
+
 	current, err := s.getToolSetOpenAPISnapshot(ctx, tx, draft.ToolSetId, draft.Generation)
 	if err != nil && !errors.Is(err, ErrNotFound) {
 		return nil, false, err
 	}
-	if current != nil && current.Digest == content.Digest && current.GenerationRevision == draft.Revision {
+
+	if current != nil &&
+		current.Digest == content.Digest &&
+		current.GenerationRevision == draft.Revision {
 		return current, false, nil
 	}
 
@@ -172,6 +198,7 @@ func (s *service) storeToolSetDraftOpenAPISnapshotTx(
 		if draft.Revision == math.MaxInt64 {
 			return nil, false, ErrToolSetGenerationRevisionConflict
 		}
+
 		err = s.sq.
 			Update(ToolSetGenerationsTable).
 			Set("revision", sq.Expr("revision + 1")).
@@ -230,6 +257,7 @@ func (s *service) storeToolSetDraftOpenAPISnapshotTx(
 				Set("encrypted_snapshot", content.EncryptedSnapshot).
 				Set("encrypted_at", now)
 		}
+
 		// Reattaching unchanged content keeps the stored ciphertext, including
 		// any key rotation that happened since it was read.
 		err = update.Suffix(returning).RunWith(tx).QueryRowContext(ctx).Scan(result.fields()...)
@@ -240,6 +268,8 @@ func (s *service) storeToolSetDraftOpenAPISnapshotTx(
 	if err != nil {
 		return nil, false, wrapDatabaseMutationError("failed to store toolset OpenAPI snapshot", err)
 	}
+
 	draft.Revision, draft.UpdatedAt = revision, generationUpdatedAt
+
 	return &result, true, nil
 }
