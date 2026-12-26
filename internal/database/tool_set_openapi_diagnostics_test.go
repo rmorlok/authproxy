@@ -47,6 +47,23 @@ func requireStoredOpenAPIRefresh(t *testing.T, ctx context.Context, db DB, gener
 	require.True(t, generation.UpdatedAt.Equal(stored.UpdatedAt))
 }
 
+// TestToolSetOpenAPIDiagnosticsNULRoundTrip verifies that both database
+// providers preserve escaped NUL characters in OpenAPI diagnostic fields.
+func TestToolSetOpenAPIDiagnosticsNULRoundTrip(t *testing.T) {
+	ctx, db, parent, draft := toolSetGenerationForDatabaseTest(t)
+	diagnostics := toolSetImportFailureForTest()
+	diagnostics[0].SourceKey = "operation\x00name"
+	diagnostics[0].Message = "Invalid property a\x00b."
+	diagnostics[0].Location.JSONPointer = util.ToPtr("/properties/a\x00b")
+
+	// Store the report, then read it back to verify the message, source
+	// identity, and pointer retain the original strings.
+	failed, err := db.WriteToolSetRelease(ctx, parent.Id, toolSetRefreshWriteForTest(draft, diagnostics, nil))
+	require.NoError(t, err)
+	require.Equal(t, diagnostics, failed.Generation.ImportDiagnostics)
+	requireStoredOpenAPIRefresh(t, ctx, db, failed.Generation)
+}
+
 // TestToolSetOpenAPIDiagnosticsLifecycle verifies that refresh status tracks
 // failures and recoveries independently of the last good artifact.
 func TestToolSetOpenAPIDiagnosticsLifecycle(t *testing.T) {

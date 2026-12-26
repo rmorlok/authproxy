@@ -119,7 +119,8 @@ func (g *ToolSetGeneration) values() []any {
 // SQL NULL represents an empty report.
 type toolSetImportDiagnostics []toolsetschema.SourceDiagnostic
 
-// Value stores the report as JSON text in SQLite or as JSONB in PostgreSQL.
+// Value stores the report as JSON text on both providers. The text column
+// preserves escapes such as \u0000 in exact source keys and JSON Pointers.
 func (d toolSetImportDiagnostics) Value() (driver.Value, error) {
 	if len(d) == 0 {
 		return nil, nil
