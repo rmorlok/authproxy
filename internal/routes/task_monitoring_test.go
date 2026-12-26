@@ -385,12 +385,12 @@ func TestTaskMonitoringRoutes(t *testing.T) {
 			all := aschema.AllPermissions()
 
 			// Four tasks total: page 1 (limit=1) -> task-1; page 2 (limit=2) ->
-			// stitches page 1 (skip 1) + page 2 (take 1) -> task-2, task-3;
+			// aligned sub-pages for slots [1,2) and [2,3) -> task-2, task-3;
 			// page 3 (no limit) -> defaults back to original limit=1 -> task-4.
 			tu.MockInspector.EXPECT().GetQueueInfo("default").
 				Return(&asynq.QueueInfo{Queue: "default", Pending: 4, Timestamp: time.Now().UTC()}, nil).Times(3)
 
-			tu.MockInspector.EXPECT().ListPendingTasks("default", gomock.Any(), gomock.Any()).
+			tu.MockInspector.EXPECT().ListPendingTasks("default", asynq.Page(1), asynq.PageSize(1)).
 				Return([]*asynq.TaskInfo{{ID: "task-1", Queue: "default", State: asynq.TaskStatePending}}, nil)
 			w := getListWithScope(t, tu.Gin, tu.AuthUtil, path+"?limit=1", all)
 			require.Equal(t, http.StatusOK, w.Code, w.Body.String())
@@ -400,18 +400,12 @@ func TestTaskMonitoringRoutes(t *testing.T) {
 			require.Equal(t, "task-1", p1.Items[0].Metadata.ID)
 			require.NotEmpty(t, p1.Metadata.Continue)
 
-			// Offset=1, limit=2 stitches Asynq page 1 ([task-1, task-2]) and page 2 ([task-3, task-4]).
+			// Offset=1, limit=2 decomposes into aligned pages (Page 2, Size 1) and (Page 3, Size 1).
 			gomock.InOrder(
-				tu.MockInspector.EXPECT().ListPendingTasks("default", gomock.Any(), gomock.Any()).
-					Return([]*asynq.TaskInfo{
-						{ID: "task-1", Queue: "default", State: asynq.TaskStatePending},
-						{ID: "task-2", Queue: "default", State: asynq.TaskStatePending},
-					}, nil),
-				tu.MockInspector.EXPECT().ListPendingTasks("default", gomock.Any(), gomock.Any()).
-					Return([]*asynq.TaskInfo{
-						{ID: "task-3", Queue: "default", State: asynq.TaskStatePending},
-						{ID: "task-4", Queue: "default", State: asynq.TaskStatePending},
-					}, nil),
+				tu.MockInspector.EXPECT().ListPendingTasks("default", asynq.Page(2), asynq.PageSize(1)).
+					Return([]*asynq.TaskInfo{{ID: "task-2", Queue: "default", State: asynq.TaskStatePending}}, nil),
+				tu.MockInspector.EXPECT().ListPendingTasks("default", asynq.Page(3), asynq.PageSize(1)).
+					Return([]*asynq.TaskInfo{{ID: "task-3", Queue: "default", State: asynq.TaskStatePending}}, nil),
 			)
 			w = getListWithScope(t, tu.Gin, tu.AuthUtil, path+"?continue="+url.QueryEscape(p1.Metadata.Continue)+"&limit=2", all)
 			require.Equal(t, http.StatusOK, w.Code, w.Body.String())
@@ -423,7 +417,7 @@ func TestTaskMonitoringRoutes(t *testing.T) {
 			require.NotEmpty(t, p2.Metadata.Continue)
 
 			// Omitting limit on page 3 defaults back to original limit=1 (offset=3 -> page 4, size 1).
-			tu.MockInspector.EXPECT().ListPendingTasks("default", gomock.Any(), gomock.Any()).
+			tu.MockInspector.EXPECT().ListPendingTasks("default", asynq.Page(4), asynq.PageSize(1)).
 				Return([]*asynq.TaskInfo{{ID: "task-4", Queue: "default", State: asynq.TaskStatePending}}, nil)
 			w = getListWithScope(t, tu.Gin, tu.AuthUtil, path+"?continue="+url.QueryEscape(p2.Metadata.Continue), all)
 			require.Equal(t, http.StatusOK, w.Code, w.Body.String())
@@ -431,6 +425,106 @@ func TestTaskMonitoringRoutes(t *testing.T) {
 			require.NoError(t, json.Unmarshal(w.Body.Bytes(), &p3))
 			require.Len(t, p3.Items, 1)
 			require.Equal(t, "task-4", p3.Items[0].Metadata.ID)
+			require.Empty(t, p3.Metadata.Continue)
+		})
+
+		t.Run("short pages from undecodable tasks advance and do not drop neighbors", func(t *testing.T) {
+			tu := setup(t, nil)
+			const path = "/task-monitoring/queues/default/tasks/scheduled"
+			all := aschema.AllPermissions()
+
+			// Simulate seven scheduled slots [t0, t1, <corrupt t2>, t3, t4, t5, t6]
+			// where Asynq silently omits the undecodable slot t2 while QueueInfo
+			// still reports Scheduled=7.
+			tu.MockInspector.EXPECT().GetQueueInfo("default").
+				Return(&asynq.QueueInfo{Queue: "default", Scheduled: 7, Timestamp: time.Now().UTC()}, nil).Times(3)
+
+			// Page 1 (limit=3, slots [0,3)) returns only [t0, t1] because t2 is corrupt.
+			// Offset must still advance to 3 so page 2 reads slots [3,6), not [2,5).
+			gomock.InOrder(
+				tu.MockInspector.EXPECT().ListScheduledTasks("default", asynq.Page(1), asynq.PageSize(3)).
+					Return([]*asynq.TaskInfo{
+						{ID: "t0", Queue: "default", State: asynq.TaskStateScheduled},
+						{ID: "t1", Queue: "default", State: asynq.TaskStateScheduled},
+					}, nil),
+				tu.MockInspector.EXPECT().ListScheduledTasks("default", asynq.Page(2), asynq.PageSize(3)).
+					Return([]*asynq.TaskInfo{
+						{ID: "t3", Queue: "default", State: asynq.TaskStateScheduled},
+						{ID: "t4", Queue: "default", State: asynq.TaskStateScheduled},
+						{ID: "t5", Queue: "default", State: asynq.TaskStateScheduled},
+					}, nil),
+				tu.MockInspector.EXPECT().ListScheduledTasks("default", asynq.Page(3), asynq.PageSize(3)).
+					Return([]*asynq.TaskInfo{
+						{ID: "t6", Queue: "default", State: asynq.TaskStateScheduled},
+					}, nil),
+			)
+
+			var seen []string
+			next := path + "?limit=3"
+			for next != "" {
+				w := getListWithScope(t, tu.Gin, tu.AuthUtil, next, all)
+				require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+				var page schemaapi.ListTaskExecutionsResponseJson
+				require.NoError(t, json.Unmarshal(w.Body.Bytes(), &page))
+				for _, item := range page.Items {
+					seen = append(seen, item.Metadata.ID)
+				}
+				if page.Metadata.Continue != "" {
+					next = path + "?continue=" + url.QueryEscape(page.Metadata.Continue)
+				} else {
+					next = ""
+				}
+			}
+			require.Equal(t, []string{"t0", "t1", "t3", "t4", "t5", "t6"}, seen)
+		})
+
+		t.Run("unaligned limit override with corrupt slots does not drop neighbors or loop", func(t *testing.T) {
+			tu := setup(t, nil)
+			const path = "/task-monitoring/queues/default/tasks/scheduled"
+			all := aschema.AllPermissions()
+
+			// Five slots [<corrupt t0>, t1, <corrupt t2>, t3, t4] with Scheduled=5.
+			tu.MockInspector.EXPECT().GetQueueInfo("default").
+				Return(&asynq.QueueInfo{Queue: "default", Scheduled: 5, Timestamp: time.Now().UTC()}, nil).Times(3)
+
+			// Page 1 (limit=1, slot [0,1)) returns [] because t0 is corrupt, yet
+			// advances offset to 1 instead of looping at offset 0.
+			// Page 2 (limit=3, slots [1,4)) reads aligned [1,2) -> [t1] and [2,4) -> [t3]
+			// without slicing across t0 or stopping early on the short [2,4) batch.
+			// Page 3 (no limit, defaults back to 1, slot [4,5)) returns [t4] and ends.
+			gomock.InOrder(
+				tu.MockInspector.EXPECT().ListScheduledTasks("default", asynq.Page(1), asynq.PageSize(1)).
+					Return([]*asynq.TaskInfo{}, nil),
+				tu.MockInspector.EXPECT().ListScheduledTasks("default", asynq.Page(2), asynq.PageSize(1)).
+					Return([]*asynq.TaskInfo{{ID: "t1", Queue: "default", State: asynq.TaskStateScheduled}}, nil),
+				tu.MockInspector.EXPECT().ListScheduledTasks("default", asynq.Page(2), asynq.PageSize(2)).
+					Return([]*asynq.TaskInfo{{ID: "t3", Queue: "default", State: asynq.TaskStateScheduled}}, nil),
+				tu.MockInspector.EXPECT().ListScheduledTasks("default", asynq.Page(5), asynq.PageSize(1)).
+					Return([]*asynq.TaskInfo{{ID: "t4", Queue: "default", State: asynq.TaskStateScheduled}}, nil),
+			)
+
+			w := getListWithScope(t, tu.Gin, tu.AuthUtil, path+"?limit=1", all)
+			require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+			var p1 schemaapi.ListTaskExecutionsResponseJson
+			require.NoError(t, json.Unmarshal(w.Body.Bytes(), &p1))
+			require.Empty(t, p1.Items)
+			require.NotEmpty(t, p1.Metadata.Continue)
+
+			w = getListWithScope(t, tu.Gin, tu.AuthUtil, path+"?continue="+url.QueryEscape(p1.Metadata.Continue)+"&limit=3", all)
+			require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+			var p2 schemaapi.ListTaskExecutionsResponseJson
+			require.NoError(t, json.Unmarshal(w.Body.Bytes(), &p2))
+			require.Len(t, p2.Items, 2)
+			require.Equal(t, "t1", p2.Items[0].Metadata.ID)
+			require.Equal(t, "t3", p2.Items[1].Metadata.ID)
+			require.NotEmpty(t, p2.Metadata.Continue)
+
+			w = getListWithScope(t, tu.Gin, tu.AuthUtil, path+"?continue="+url.QueryEscape(p2.Metadata.Continue), all)
+			require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+			var p3 schemaapi.ListTaskExecutionsResponseJson
+			require.NoError(t, json.Unmarshal(w.Body.Bytes(), &p3))
+			require.Len(t, p3.Items, 1)
+			require.Equal(t, "t4", p3.Items[0].Metadata.ID)
 			require.Empty(t, p3.Metadata.Continue)
 		})
 
@@ -919,4 +1013,29 @@ func TestTaskMonitoringRoutes(t *testing.T) {
 			require.Equal(t, 12, resp.Status.AffectedCount)
 		})
 	})
+}
+
+// TestTaskAlignedPageRanges verifies that taskAlignedPageRanges covers any
+// [offset, offset+count) range with disjoint, contiguous, aligned Asynq pages
+// and emits a single page whenever offset is aligned to count.
+func TestTaskAlignedPageRanges(t *testing.T) {
+	t.Parallel()
+	for offset := 0; offset <= 105; offset++ {
+		for count := 1; count <= 100; count++ {
+			ranges := taskAlignedPageRanges(offset, count)
+			require.NotEmpty(t, ranges)
+			if offset == 0 || offset%count == 0 {
+				require.Len(t, ranges, 1, "offset=%d count=%d", offset, count)
+			}
+			cur := offset
+			for _, pr := range ranges {
+				require.Positive(t, pr.Page)
+				require.Positive(t, pr.PageSize)
+				start := (pr.Page - 1) * pr.PageSize
+				require.Equal(t, cur, start, "offset=%d count=%d", offset, count)
+				cur += pr.PageSize
+			}
+			require.Equal(t, offset+count, cur, "offset=%d count=%d", offset, count)
+		}
+	}
 }

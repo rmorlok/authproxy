@@ -162,6 +162,47 @@ type taskListCursor struct {
 	State    string `json:"state"`
 }
 
+// maxTaskListPageSize caps task list page sizes to match workflow monitoring
+// and bound aligned sub-page reads when a continuation overrides limit.
+const maxTaskListPageSize = 100
+
+// taskPageRange is one aligned Asynq inspector page request covering Redis
+// slots [(Page-1)*PageSize, Page*PageSize).
+type taskPageRange struct {
+	Page     int
+	PageSize int
+}
+
+// taskAlignedPageRanges decomposes [offset, offset+count) into disjoint,
+// aligned Asynq inspector pages without overlapping or slicing. Because Asynq
+// silently omits undecodable tasks from returned pages, slicing an overlapping
+// page by index can drop or hide neighbors whenever an earlier slot is corrupt.
+// Aligned ranges avoid slicing: aligned requests yield 1 page, and unaligned
+// requests use power-of-two steps dividing cur (bounded by <= 2*log2(count)).
+func taskAlignedPageRanges(offset, count int) []taskPageRange {
+	var ranges []taskPageRange
+	cur := offset
+	end := offset + count
+	for cur < end {
+		rem := end - cur
+		var step int
+		if cur == 0 || cur%rem == 0 {
+			step = rem
+		} else {
+			step = cur & -cur
+			for step > rem {
+				step >>= 1
+			}
+		}
+		ranges = append(ranges, taskPageRange{
+			Page:     cur/step + 1,
+			PageSize: step,
+		})
+		cur += step
+	}
+	return ranges
+}
+
 // listTasksPage fetches one Asynq inspector page for queue and state.
 func (r *TaskMonitoringRoutes) listTasksPage(
 	queue string,
@@ -341,36 +382,23 @@ func (r *TaskMonitoringRoutes) listTasksByState(gctx *gin.Context) {
 		}
 	}
 
-	// Asynq's inspector only exposes fixed-size page reads. When offset aligns
-	// with pageSize, a single read suffices; otherwise stitch across two
-	// adjacent pages so overriding limit never skips or duplicates tasks.
-	startPage := offset/pageSize + 1
-	skip := offset % pageSize
-	firstBatch, err := r.listTasksPage(queue, state, startPage, pageSize)
-	if err != nil {
-		apgin.WriteError(gctx, nil, httperr.InternalServerErrorMsg("failed to list tasks", httperr.WithInternalErr(err)))
-		return
+	if pageSize > maxTaskListPageSize {
+		pageSize = maxTaskListPageSize
+	}
+	if savedPageSize > maxTaskListPageSize {
+		savedPageSize = maxTaskListPageSize
 	}
 
+	// Read [offset, offset+pageSize) using disjoint aligned Asynq pages so
+	// undecodable tasks silently skipped by Asynq cannot drop neighbors.
 	var tasks []*asynq.TaskInfo
-	if skip == 0 {
-		tasks = firstBatch
-	} else {
-		if len(firstBatch) > skip {
-			tasks = append(tasks, firstBatch[skip:]...)
+	for _, pr := range taskAlignedPageRanges(offset, pageSize) {
+		batch, err := r.listTasksPage(queue, state, pr.Page, pr.PageSize)
+		if err != nil {
+			apgin.WriteError(gctx, nil, httperr.InternalServerErrorMsg("failed to list tasks", httperr.WithInternalErr(err)))
+			return
 		}
-		if len(firstBatch) == pageSize && len(tasks) < pageSize {
-			secondBatch, err := r.listTasksPage(queue, state, startPage+1, pageSize)
-			if err != nil {
-				apgin.WriteError(gctx, nil, httperr.InternalServerErrorMsg("failed to list tasks", httperr.WithInternalErr(err)))
-				return
-			}
-			need := pageSize - len(tasks)
-			if len(secondBatch) > need {
-				secondBatch = secondBatch[:need]
-			}
-			tasks = append(tasks, secondBatch...)
-		}
+		tasks = append(tasks, batch...)
 	}
 
 	items := make([]schemaapi.TaskExecutionJson, 0, len(tasks))
@@ -378,11 +406,13 @@ func (r *TaskMonitoringRoutes) listTasksByState(gctx *gin.Context) {
 		items = append(items, *taskInfoToJson(t))
 	}
 
-	// Determine if there are more pages by checking total count from queue info.
-	// Preserve savedPageSize in the next token so omitting limit later defaults
-	// back to the original page size.
+	// Advance by the requested slot range rather than len(tasks): Asynq
+	// silently omits undecodable tasks while QueueInfo still counts them, so
+	// advancing by len(tasks) could loop forever on a corrupt slot. Preserve
+	// savedPageSize in the next token so omitting limit later defaults back to
+	// the original page size.
 	var cursor string
-	nextOffset := offset + len(tasks)
+	nextOffset := offset + pageSize
 	qi, qiErr := r.inspector.GetQueueInfo(queue)
 	if qiErr == nil {
 		total := getTaskCountForState(qi, state)
@@ -393,6 +423,7 @@ func (r *TaskMonitoringRoutes) listTasksByState(gctx *gin.Context) {
 				Queue:    queue,
 				State:    state,
 			}
+			var err error
 			cursor, err = pagination.MakeCursor(ctx, r.cursorEncryptor, &nextCursor)
 			if err != nil {
 				apgin.WriteError(gctx, nil, httperr.InternalServerError(httperr.WithInternalErr(err)))
