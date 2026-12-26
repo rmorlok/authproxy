@@ -217,6 +217,7 @@ func (r *ToolsRoutes) create(gctx *gin.Context) {
 // @Success		200				{object}	schemaapiopenapi.ListToolsResponseJson
 // @Failure		400				{object}	ErrorResponse
 // @Failure		401				{object}	ErrorResponse
+// @Failure		410				{object}	ErrorResponse
 // @Failure		500				{object}	ErrorResponse
 // @Security		BearerAuth
 // @Router			/tools [get]
@@ -236,9 +237,17 @@ func (r *ToolsRoutes) list(gctx *gin.Context) {
 		var err error
 		ex, err = r.core.ListToolsFromCursor(ctx, *req.Continue)
 		if err != nil {
-			apgin.WriteError(gctx, nil, httperr.BadRequest("invalid continue token", httperr.WithInternalErr(err)))
+			apgin.WriteError(gctx, nil, continueTokenError(err))
 			val.MarkErrorReturn()
 			return
+		}
+		if req.LimitVal != nil {
+			if *req.LimitVal < 1 {
+				apgin.WriteError(gctx, nil, httperr.BadRequest("limit must be positive"))
+				val.MarkErrorReturn()
+				return
+			}
+			ex.OverrideLimit(*req.LimitVal)
 		}
 	} else {
 		b := r.core.

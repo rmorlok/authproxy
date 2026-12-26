@@ -565,6 +565,9 @@ func (s *service) SetNamespaceState(ctx context.Context, path string, state Name
 type ListNamespacesExecutor interface {
 	FetchPage(context.Context) pagination.PageResult[Namespace]
 	Enumerate(context.Context, pagination.EnumerateCallback[Namespace]) error
+	// OverrideLimit sets the page size for this continuation request without
+	// overwriting the original limit saved in the token.
+	OverrideLimit(int32)
 }
 
 type ListNamespacesBuilder interface {
@@ -609,6 +612,10 @@ func (l *listNamespacesFilters) addError(e error) ListNamespacesBuilder {
 func (l *listNamespacesFilters) Limit(limit int32) ListNamespacesBuilder {
 	l.listPaging.setLimit(limit)
 	return l
+}
+
+func (l *listNamespacesFilters) OverrideLimit(limit int32) {
+	l.listPaging.overrideLimit(limit)
 }
 
 // ResumeAfter selects key order, continuing after position.

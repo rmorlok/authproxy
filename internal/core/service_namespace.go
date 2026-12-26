@@ -306,6 +306,10 @@ func (l *listNamespaceWrapper) Limit(lim int32) iface.ListNamespacesBuilder {
 	}
 }
 
+func (l *listNamespaceWrapper) OverrideLimit(lim int32) {
+	l.executor().OverrideLimit(lim)
+}
+
 func (l *listNamespaceWrapper) ForPathPrefix(prefix string) iface.ListNamespacesBuilder {
 	return &listNamespaceWrapper{
 		l: l.l.ForPathPrefix(prefix),

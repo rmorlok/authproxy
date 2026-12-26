@@ -303,6 +303,10 @@ func (l *listKeyWrapper) Limit(lim int32) iface.ListKeysBuilder {
 	return &listKeyWrapper{l: l.l.Limit(lim), s: l.s}
 }
 
+func (l *listKeyWrapper) OverrideLimit(lim int32) {
+	l.executor().OverrideLimit(lim)
+}
+
 func (l *listKeyWrapper) ForNamespaceMatcher(matcher string) iface.ListKeysBuilder {
 	return &listKeyWrapper{l: l.l.ForNamespaceMatcher(matcher), s: l.s}
 }

@@ -27,6 +27,7 @@ import {useQueryState, parseAsInteger} from 'nuqs';
 import {
     getQueueInfo,
     getQueueHistory,
+    isStaleContinuationError,
     listTasksByState,
     runTask,
     archiveTask,
@@ -85,7 +86,7 @@ export default function TaskQueueDetail() {
     const [hasNextPage, setHasNextPage] = useState(false);
     const [rowCount, setRowCount] = useState(-1);
 
-    // Cursor cache for sequential page fetching
+    // Continuation cache for sequential page fetching
     const responsesCacheRef = useRef<TaskExecutionList[]>([]);
     const pageRequestCacheRef = useRef<Set<number>>(new Set());
 
@@ -123,7 +124,7 @@ export default function TaskQueueDetail() {
         setPage(1);
     }, [setPage]);
 
-    const fetchPage = useCallback(async (targetPageOneBased: number) => {
+    const fetchPage = useCallback(async (targetPageOneBased: number, retriedStale = false) => {
         if (!queue) return;
 
         const targetPageZeroBased = targetPageOneBased - 1;
@@ -137,14 +138,14 @@ export default function TaskQueueDetail() {
             if (cached) {
                 setTasks(cached.items);
                 setTasksLoading(false);
-                setHasNextPage(!!cached.metadata.continue);
+                setHasNextPage(!!cached.metadata?.continue);
                 return;
             }
 
-            // Advance sequentially from the last known cursor
+            // Advance sequentially from the last known continuation token
             while (responsesCacheRef.current.length <= targetPageZeroBased && (
                 responsesCacheRef.current.length === 0 ||
-                !!responsesCacheRef.current[responsesCacheRef.current.length - 1].metadata.continue
+                !!responsesCacheRef.current[responsesCacheRef.current.length - 1].metadata?.continue
             )) {
                 const thisPage = responsesCacheRef.current.length;
 
@@ -156,7 +157,7 @@ export default function TaskQueueDetail() {
 
                 const prevResp = responsesCacheRef.current[responsesCacheRef.current.length - 1];
 
-                const params: ListTasksParams = prevResp?.metadata.continue
+                const params: ListTasksParams = prevResp?.metadata?.continue
                     ? {continue: prevResp.metadata.continue}
                     : {limit: pageSize};
 
@@ -173,7 +174,7 @@ export default function TaskQueueDetail() {
             const data = responsesCacheRef.current[targetPageZeroBased];
             setTasks(data?.items || []);
 
-            const hnp = !!data?.metadata.continue;
+            const hnp = !!data?.metadata?.continue;
             setHasNextPage(hnp);
 
             if (!hnp) {
@@ -183,12 +184,18 @@ export default function TaskQueueDetail() {
                         .reduce((acc, val) => acc + val, 0)
                 );
             }
-        } catch {
+        } catch (err) {
+            // Restart from page 1 once when the server reports a stale continuation token (HTTP 410).
+            if (!retriedStale && targetPageOneBased > 1 && isStaleContinuationError(err)) {
+                resetPagination();
+                await fetchPage(1, true);
+                return;
+            }
             setError('Failed to load tasks');
         } finally {
             setTasksLoading(false);
         }
-    }, [queue, currentState, pageSize]);
+    }, [queue, currentState, pageSize, resetPagination]);
 
     // Initial load
     useEffect(() => {

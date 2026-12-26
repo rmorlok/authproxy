@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	"github.com/rmorlok/authproxy/internal/database"
+	"github.com/rmorlok/authproxy/internal/util/pagination"
 )
 
 var ErrNotFound = database.ErrNotFound
@@ -18,3 +19,8 @@ var ErrKeyDataNotConfigured = errors.New("key data is not configured")
 // service can't operate on (missing required field, malformed value,
 // etc.). Higher layers wrap it into the appropriate HTTP 400.
 var ErrInvalidArgument = errors.New("invalid argument")
+
+// ErrStaleContinuation signals that an authentic continuation token is no
+// longer valid because caller permissions or the visible catalog changed.
+// Higher layers wrap it into HTTP 410 Gone so callers know to restart the list.
+var ErrStaleContinuation = pagination.ErrStaleCursor

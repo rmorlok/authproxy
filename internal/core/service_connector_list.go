@@ -59,6 +59,10 @@ func (l *listConnectorWrapper) Limit(lim int32) iface.ListConnectorsBuilder {
 	}
 }
 
+func (l *listConnectorWrapper) OverrideLimit(lim int32) {
+	l.executor().OverrideLimit(lim)
+}
+
 func (l *listConnectorWrapper) ForType(t string) iface.ListConnectorsBuilder {
 	return &listConnectorWrapper{
 		l: l.l.ForType(t),

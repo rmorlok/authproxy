@@ -18,22 +18,27 @@ import (
 
 const (
 	// A versioned purpose distinguishes discovery tokens from other resource cursors.
-	toolSearchCursorPurpose = "tool-search:v2"
-	// The cursor contains only three fixed-size digests and a rank position.
+	toolSearchCursorPurpose = "tool-search:v3"
+	// The cursor contains only fixed-size digests, original limit, and a rank position.
 	maxToolSearchCursorBytes = 4096
 )
 
-// errInvalidToolSearchCursor represents malformed, mismatched, or stale tokens.
-// Callers can restart the search with the current catalog and permissions.
+// errInvalidToolSearchCursor represents malformed, foreign, or query-mismatched tokens.
 var errInvalidToolSearchCursor = fmt.Errorf("%w: invalid tool search continuation", ErrInvalidArgument)
+
+// errStaleToolSearchCursor represents an authentic token for the same caller
+// and query whose authorization scope or matching catalog has since changed.
+var errStaleToolSearchCursor = fmt.Errorf("%w: tool search continuation is stale; restart the search", ErrStaleContinuation)
 
 // toolSearchCursor is the encrypted continuation state. The rank position
 // identifies the last emitted descriptor rather than the lookahead result.
 type toolSearchCursor struct {
 	Purpose            string     `json:"purpose"`
+	ActorID            apid.ID    `json:"actorId"`
 	ScopeFingerprint   string     `json:"scopeFingerprint"`
 	QueryFingerprint   string     `json:"queryFingerprint"`
 	CatalogFingerprint string     `json:"catalogFingerprint"`
+	Limit              int        `json:"limit"`
 	AfterID            apid.ID    `json:"afterId"`
 	AfterScore         int        `json:"afterScore"`
 	AfterTimestamp     *time.Time `json:"afterTimestamp,omitempty"`
@@ -70,6 +75,7 @@ func (s *service) SearchTools(
 		return nil, fmt.Errorf("%w: invalid tool label selector: %v", ErrInvalidArgument, err)
 	}
 
+	requestedLimit := query.Limit
 	query = query.WithDefaults()
 
 	orderField, _, err := query.ResolveOrderBy()
@@ -85,19 +91,26 @@ func (s *service) SearchTools(
 		return nil, err
 	}
 
-	queryData, err := json.Marshal(query)
+	// Exclude Limit from QueryFingerprint so callers can override limit per page
+	// or omit it to fall back to the original page size stored in the token.
+	fingerprintQuery := query
+	fingerprintQuery.Limit = nil
+	queryData, err := json.Marshal(fingerprintQuery)
 	if err != nil {
 		return nil, err
 	}
 
 	bindings := toolSearchCursor{
 		Purpose:          toolSearchCursorPurpose,
+		ActorID:          ra.MustGetActor().GetId(),
 		ScopeFingerprint: permissionFingerprint,
 		QueryFingerprint: sha256Hex(queryData),
 	}
 
 	var after *toolSearchPosition
 	var prior *toolSearchCursor
+	var limit int
+	var savedLimit int
 	if token != "" {
 		if len(terms) == 0 && strings.TrimSpace(query.Query) != "" {
 			return nil, errInvalidToolSearchCursor
@@ -114,6 +127,14 @@ func (s *service) SearchTools(
 			return nil, err
 		}
 
+		savedLimit = prior.Limit
+		if requestedLimit != nil {
+			limit = *requestedLimit
+		} else {
+			limit = prior.Limit
+		}
+		query.Limit = &limit
+
 		after = &toolSearchPosition{
 			score: prior.AfterScore,
 			id:    prior.AfterID,
@@ -122,7 +143,11 @@ func (s *service) SearchTools(
 		if prior.AfterTimestamp != nil {
 			after.timestamp = *prior.AfterTimestamp
 		}
+	} else {
+		limit = *query.Limit
+		savedLimit = limit
 	}
+	bindings.Limit = savedLimit
 
 	batch, err := s.searchToolDescriptorBatch(ctx, ra, query, after)
 	if err != nil {
@@ -130,10 +155,9 @@ func (s *service) SearchTools(
 	}
 
 	if prior != nil && prior.CatalogFingerprint != batch.catalogFingerprint {
-		return nil, errInvalidToolSearchCursor
+		return nil, errStaleToolSearchCursor
 	}
 
-	limit := *query.Limit
 	var continuation string
 	if len(batch.items) > limit {
 		last := batch.items[limit-1].position
@@ -190,8 +214,10 @@ func (s *service) parseToolSearchCursor(
 	}
 	if err != nil ||
 		parsed.Purpose != bindings.Purpose ||
-		parsed.ScopeFingerprint != bindings.ScopeFingerprint ||
+		parsed.ActorID != bindings.ActorID ||
 		parsed.QueryFingerprint != bindings.QueryFingerprint ||
+		parsed.Limit < 1 ||
+		parsed.Limit > api.MaxToolSearchLimit ||
 		parsed.AfterID.IsNil() ||
 		parsed.AfterID.ValidatePrefix(apid.PrefixTool) != nil ||
 		parsed.AfterScore < termCount ||
@@ -212,6 +238,10 @@ func (s *service) parseToolSearchCursor(
 		if parsed.AfterTimestamp != nil {
 			return nil, errInvalidToolSearchCursor
 		}
+	}
+
+	if parsed.ScopeFingerprint != bindings.ScopeFingerprint {
+		return nil, errStaleToolSearchCursor
 	}
 
 	return parsed, nil

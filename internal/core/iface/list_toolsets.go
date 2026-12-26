@@ -15,6 +15,7 @@ import (
 type ListToolSetsExecutor interface {
 	FetchPage(context.Context) pagination.PageResult[ToolSet]
 	Enumerate(context.Context, pagination.EnumerateCallback[ToolSet]) error
+	OverrideLimit(int32)
 }
 
 // ListToolSetsBuilder filters a management listing of logical ToolSets. Namespace
@@ -36,6 +37,7 @@ type ListToolSetsBuilder interface {
 type ListToolSetGenerationsExecutor interface {
 	FetchPage(context.Context) pagination.PageResult[ToolSet]
 	Enumerate(context.Context, pagination.EnumerateCallback[ToolSet]) error
+	OverrideLimit(int32)
 }
 
 // ListToolSetGenerationsBuilder pages one ToolSet's generations, oldest first
@@ -52,6 +54,7 @@ type ListToolSetGenerationsBuilder interface {
 type ListConnectionToolSetBindingsExecutor interface {
 	FetchPage(context.Context) pagination.PageResult[ConnectionToolSetBinding]
 	Enumerate(context.Context, pagination.EnumerateCallback[ConnectionToolSetBinding]) error
+	OverrideLimit(int32)
 }
 
 // ListConnectionToolSetBindingsBuilder pages one connection's ToolSet assignments,

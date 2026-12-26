@@ -1,6 +1,6 @@
 import { createAsyncThunk, createSlice } from '@reduxjs/toolkit';
 import type { RootState } from './store';
-import {connectors, Connector, ListConnectorsParams} from '@authproxy/api';
+import {connectors, Connector, isStaleContinuationError, ListConnectorsParams} from '@authproxy/api';
 
 interface ConnectorsState {
   items: Connector[];
@@ -17,23 +17,35 @@ const initialState: ConnectorsState = {
 export const fetchConnectorsAsync = createAsyncThunk(
   'connectors/fetchConnectors',
   async () => {
-      let allItems: Connector[] = [];
       const params: ListConnectorsParams = {limit: 100};
-      let response = await connectors.list(params);
-      if(response.status === 200 && response.data.items) {
-          allItems = allItems.concat(response.data.items);
-      }
 
-      while(response.data.metadata.continue) {
-          response = await connectors.list({continue: response.data.metadata.continue});
-          if(response.status === 200) {
+      // Drain all pages, restarting once from page 1 if a continuation token goes stale (HTTP 410).
+      for (let attempt = 0; attempt < 2; attempt++) {
+          let allItems: Connector[] = [];
+          let response = await connectors.list(params);
+          if (response.status === 200 && response.data.items) {
               allItems = allItems.concat(response.data.items);
-          } else {
+          }
+
+          try {
+              while (response.data.metadata?.continue) {
+                  response = await connectors.list({continue: response.data.metadata.continue});
+                  if (response.status === 200) {
+                      allItems = allItems.concat(response.data.items);
+                  } else {
+                      return allItems;
+                  }
+              }
               return allItems;
+          } catch (err) {
+              if (attempt === 0 && isStaleContinuationError(err)) {
+                  continue;
+              }
+              throw err;
           }
       }
 
-      return allItems;
+      return [];
   }
 );
 

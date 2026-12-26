@@ -27,6 +27,7 @@ type RateLimit interface {
 type ListRateLimitsExecutor interface {
 	FetchPage(context.Context) pagination.PageResult[RateLimit]
 	Enumerate(context.Context, pagination.EnumerateCallback[RateLimit]) error
+	OverrideLimit(int32)
 }
 
 type ListRateLimitsBuilder interface {

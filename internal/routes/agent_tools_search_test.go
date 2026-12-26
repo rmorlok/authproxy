@@ -242,20 +242,35 @@ func TestAgentSearchTools(t *testing.T) {
 		require.Len(t, first.Items, 1)
 		require.Equal(t, byName, first.Items[0].ToolID)
 		require.NotEmpty(t, first.Metadata.Continue)
-		params.Set("continue", first.Metadata.Continue)
-		second, _ := readAgentToolSearch(t, s, params, token)
+		// Omitting limit on continuation defaults back to the original limit=1,
+		// and overriding limit succeeds without invalidating the query binding.
+		noLimit := url.Values{"query": {"calendar"}, "labelSelector": {"env=production"}, "continue": {first.Metadata.Continue}}
+		second, _ := readAgentToolSearch(t, s, noLimit, token)
 		require.Len(t, second.Items, 1)
 		require.Equal(t, byDescription, second.Items[0].ToolID)
 		require.Empty(t, second.Metadata.Continue)
 
-		// A narrower JWT for the same principal or another principal with the
-		// same grants cannot reuse the issued continuation.
+		overrideLimit := url.Values{"query": {"calendar"}, "labelSelector": {"env=production"}, "limit": {"2"}, "continue": {first.Metadata.Continue}}
+		overridden, _ := readAgentToolSearch(t, s, overrideLimit, token)
+		require.Len(t, overridden.Items, 1)
+		require.Equal(t, byDescription, overridden.Items[0].ToolID)
+		require.Empty(t, overridden.Metadata.Continue)
+
+		// A narrower JWT for the same principal returns 410 Gone (stale), while
+		// another principal with the same grants returns 400 Bad Request (foreign).
+		params.Set("continue", first.Metadata.Continue)
 		narrower := agentDescribeToken(t, s, actor, agentDescribeGrant(calendar.Namespace, calendar.Id, lookup))
 		otherActor, err := s.AuthUtil.GenerateScopedBearerToken(t.Context(), "different-search-agent", "root", actor, scope)
 		require.NoError(t, err)
-		for _, changedToken := range []string{narrower, otherActor} {
-			w := agentDescribeRequest(t, s, agentSearchPath(params), changedToken)
-			require.Equal(t, http.StatusBadRequest, w.Code, w.Body.String())
+		for _, tc := range []struct {
+			token      string
+			wantStatus int
+		}{
+			{narrower, http.StatusGone},
+			{otherActor, http.StatusBadRequest},
+		} {
+			w := agentDescribeRequest(t, s, agentSearchPath(params), tc.token)
+			require.Equal(t, tc.wantStatus, w.Code, w.Body.String())
 			require.Equal(t, "private, no-store", w.Header().Get("Cache-Control"))
 			require.NotContains(t, w.Body.String(), byDescription)
 		}
@@ -264,15 +279,15 @@ func TestAgentSearchTools(t *testing.T) {
 		require.Equal(t, http.StatusBadRequest, w.Code, w.Body.String())
 		require.Equal(t, "private, no-store", w.Header().Get("Cache-Control"))
 
-		// A connection lifecycle change also invalidates the continuation's
-		// catalog binding. Restore the connection for the remaining scenarios.
+		// A connection lifecycle change makes the continuation stale (410 Gone).
+		// Restore the connection for the remaining scenarios.
 		params.Set("query", "calendar")
 		require.NoError(t, s.Db.SetConnectionState(t.Context(), calendar.Id, database.ConnectionStateDisabled))
 		t.Cleanup(func() {
 			require.NoError(t, s.Db.SetConnectionState(context.Background(), calendar.Id, database.ConnectionStateConfigured))
 		})
 		w = agentDescribeRequest(t, s, agentSearchPath(params), token)
-		require.Equal(t, http.StatusBadRequest, w.Code, w.Body.String())
+		require.Equal(t, http.StatusGone, w.Code, w.Body.String())
 		require.Equal(t, "private, no-store", w.Header().Get("Cache-Control"))
 	})
 

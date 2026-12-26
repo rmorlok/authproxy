@@ -20,7 +20,7 @@ import Tooltip from '@mui/material/Tooltip';
 import Alert from '@mui/material/Alert';
 import TextField from '@mui/material/TextField';
 import {
-    listRateLimits, RateLimit, RateLimitMode, RateLimitSpec,
+    isStaleContinuationError, listRateLimits, RateLimit, RateLimitMode, RateLimitSpec,
     RateLimitList, ListRateLimitsParams,
     createRateLimit, updateRateLimit, CreateRateLimitRequest,
     API_VERSION, RATE_LIMIT_KIND,
@@ -143,7 +143,7 @@ export default function RateLimits() {
         setRowCount(-1);
     };
 
-    const fetchPage = async (targetPageOneBased: number) => {
+    const fetchPage = async (targetPageOneBased: number, retriedStale = false) => {
         const targetPageZeroBased = targetPageOneBased - 1;
         setLoading(true);
         setHasNextPage(false);
@@ -153,24 +153,24 @@ export default function RateLimits() {
             if (cached) {
                 setRows(cached.items);
                 setLoading(false);
-                setHasNextPage(!!cached.metadata.continue);
+                setHasNextPage(!!cached.metadata?.continue);
                 return;
             }
 
             while (responsesCacheRef.current.length <= targetPageZeroBased && (
                     responsesCacheRef.current.length === 0 ||
-                    !!responsesCacheRef.current[responsesCacheRef.current.length - 1].metadata.continue
+                    !!responsesCacheRef.current[responsesCacheRef.current.length - 1].metadata?.continue
                 )
             ) {
-                if (pageRequestCacheRef.current.has(targetPageZeroBased)) {
+                const thisPage = responsesCacheRef.current.length;
+                if (pageRequestCacheRef.current.has(thisPage)) {
                     return;
                 }
-                pageRequestCacheRef.current.add(targetPageZeroBased);
+                pageRequestCacheRef.current.add(thisPage);
 
-                const thisPage = responsesCacheRef.current.length;
                 const prevResp = responsesCacheRef.current[responsesCacheRef.current.length - 1];
 
-                const params: ListRateLimitsParams = prevResp?.metadata.continue ? {continue: prevResp.metadata.continue} : {
+                const params: ListRateLimitsParams = prevResp?.metadata?.continue ? {continue: prevResp.metadata.continue} : {
                     namespace: namespaceMatcher,
                     orderBy: sort || undefined,
                     limit: pageSize,
@@ -197,13 +197,19 @@ export default function RateLimits() {
 
             setRows(items);
 
-            const hnp = !!data?.metadata.continue;
+            const hnp = !!data?.metadata?.continue;
             setHasNextPage(hnp);
 
             if(!hnp) {
                 setRowCount(responsesCacheRef.current.map((v) => v.items.length).reduceRight((acc, val)=> acc+val, 0));
             }
         } catch (e: any) {
+            // Restart from page 1 once when the server reports a stale continuation token (HTTP 410).
+            if (!retriedStale && targetPageOneBased > 1 && isStaleContinuationError(e)) {
+                resetPagination();
+                await fetchPage(1, true);
+                return;
+            }
             setError(e?.message || 'Failed to load rate limits');
         } finally {
             setLoading(false);

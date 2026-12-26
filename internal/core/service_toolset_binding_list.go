@@ -2,6 +2,7 @@ package core
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"github.com/rmorlok/authproxy/internal/apid"
@@ -151,6 +152,10 @@ func (l *listConnectionToolSetBindingsWrapper) Limit(limit int32) iface.ListConn
 	return &listConnectionToolSetBindingsWrapper{l: l.l.Limit(limit)}
 }
 
+func (l *listConnectionToolSetBindingsWrapper) OverrideLimit(limit int32) {
+	l.executor().OverrideLimit(limit)
+}
+
 func (l *listConnectionToolSetBindingsWrapper) ForConnectionId(id apid.ID) iface.ListConnectionToolSetBindingsBuilder {
 	return &listConnectionToolSetBindingsWrapper{l: l.l.ForConnectionId(id)}
 }
@@ -173,6 +178,9 @@ func (s *service) ListConnectionToolSetBindingsFromCursor(
 ) (iface.ListConnectionToolSetBindingsExecutor, error) {
 	e, err := s.db.ListToolSetBindingsFromCursor(ctx, cursor)
 	if err != nil {
+		if errors.Is(err, pagination.ErrStaleCursor) {
+			return nil, fmt.Errorf("%w: %w", ErrStaleContinuation, err)
+		}
 		return nil, fmt.Errorf("%w: %w", ErrInvalidArgument, err)
 	}
 	return &listConnectionToolSetBindingsWrapper{e: e}, nil

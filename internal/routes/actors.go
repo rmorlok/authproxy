@@ -59,6 +59,7 @@ type ListActorsRequestQuery struct {
 // @Success		200				{object}	schemaapiopenapi.ListActorsResponseJson
 // @Failure		400				{object}	ErrorResponse
 // @Failure		401				{object}	ErrorResponse
+// @Failure		410				{object}	ErrorResponse
 // @Failure		500				{object}	ErrorResponse
 // @Security		BearerAuth
 // @Router			/actors [get]
@@ -80,9 +81,17 @@ func (r *ActorsRoutes) list(gctx *gin.Context) {
 	if req.Continue != nil {
 		ex, err = r.core.ListActorsFromCursor(ctx, *req.Continue)
 		if err != nil {
-			apgin.WriteError(gctx, r.logger, httperr.BadRequest("invalid continue token", httperr.WithInternalErr(err)))
+			apgin.WriteError(gctx, r.logger, continueTokenError(err))
 			val.MarkErrorReturn()
 			return
+		}
+		if req.LimitVal != nil {
+			if *req.LimitVal < 1 {
+				apgin.WriteError(gctx, r.logger, httperr.BadRequest("limit must be positive"))
+				val.MarkErrorReturn()
+				return
+			}
+			ex.OverrideLimit(*req.LimitVal)
 		}
 	} else {
 		b := r.core.ListActorsBuilder()

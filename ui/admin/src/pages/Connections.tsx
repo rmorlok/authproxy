@@ -13,6 +13,7 @@ import MenuItem from '@mui/material/MenuItem';
 import {
     Connection,
     ConnectionState,
+    isStaleContinuationError,
     listConnections,
     ListConnectionsParams,
     ConnectionList,
@@ -194,9 +195,9 @@ export default function Connections() {
         setRowCount(-1);
     };
 
-    const fetchPage = async (targetPageOneBased: number) => {
+    const fetchPage = async (targetPageOneBased: number, retriedStale = false) => {
         const targetPageZeroBased = targetPageOneBased - 1;
-        // Require stepping forward: if asking to jump ahead more than one page and cursor missing, fetch sequentially
+        // Require stepping forward: if asking to jump ahead more than one page without a continuation token, fetch sequentially
         setLoading(true);
         setHasNextPage(false);
         setError(null);
@@ -206,26 +207,26 @@ export default function Connections() {
             if (cached) {
                 setRows(cached.items);
                 setLoading(false);
-                setHasNextPage(!!cached.metadata.continue);
+                setHasNextPage(!!cached.metadata?.continue);
                 return;
             }
 
-            // If we don't know the cursor for this page yet, advance sequentially from the last known
+            // If we don't have the continuation token for this page yet, advance sequentially from the last known page
             while (responsesCacheRef.current.length <= targetPageZeroBased && (
                 responsesCacheRef.current.length === 0 ||
-                    !!responsesCacheRef.current[responsesCacheRef.current.length - 1].metadata.continue
+                    !!responsesCacheRef.current[responsesCacheRef.current.length - 1].metadata?.continue
                 )
             ) {
+                const thisPage = responsesCacheRef.current.length;
                 // Avoid multiple calls for the same page
-                if (pageRequestCacheRef.current.has(targetPageZeroBased)) {
+                if (pageRequestCacheRef.current.has(thisPage)) {
                     return;
                 }
-                pageRequestCacheRef.current.add(targetPageZeroBased);
+                pageRequestCacheRef.current.add(thisPage);
 
-                const thisPage = responsesCacheRef.current.length;
                 const prevResp = responsesCacheRef.current[responsesCacheRef.current.length - 1];
 
-                const params: ListConnectionsParams = prevResp?.metadata.continue ? {continue: prevResp.metadata.continue} : {
+                const params: ListConnectionsParams = prevResp?.metadata?.continue ? {continue: prevResp.metadata.continue} : {
                     state: (stateFilter as ConnectionState) || undefined,
                     namespace: namespaceMatcher,
                     orderBy: sort || undefined,
@@ -245,13 +246,19 @@ export default function Connections() {
             const data = responsesCacheRef.current[targetPageZeroBased];
             setRows(data?.items || []);
 
-            const hnp = !!data?.metadata.continue;
+            const hnp = !!data?.metadata?.continue;
             setHasNextPage(hnp);
 
             if(!hnp) {
                 setRowCount(responsesCacheRef.current.map((v) => v.items.length).reduceRight((acc, val)=> acc+val, 0));
             }
         } catch (e: any) {
+            // Restart from page 1 once when the server reports a stale continuation token (HTTP 410).
+            if (!retriedStale && targetPageOneBased > 1 && isStaleContinuationError(e)) {
+                resetPagination();
+                await fetchPage(1, true);
+                return;
+            }
             setError(e?.message || 'Failed to load connections');
         } finally {
             setLoading(false);
@@ -260,7 +267,7 @@ export default function Connections() {
 
     // Initial load and when filter/pageSize changes
     useEffect(() => {
-        // Reset cursors/cache and immediately fetch first page to ensure initial load
+        // Reset continuation cache and immediately fetch first page to ensure initial load
         resetPagination();
         fetchPage(1);
     }, [namespaceMatcher, pageSize, sort, stateFilter]);

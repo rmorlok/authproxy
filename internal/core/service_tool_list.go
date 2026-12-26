@@ -83,6 +83,10 @@ func (l *listToolsWrapper) Limit(limit int32) iface.ListToolsBuilder {
 	return &listToolsWrapper{l: l.l.Limit(limit), s: l.s}
 }
 
+func (l *listToolsWrapper) OverrideLimit(limit int32) {
+	l.executor().OverrideLimit(limit)
+}
+
 func (l *listToolsWrapper) ForNamespaceMatcher(matcher string) iface.ListToolsBuilder {
 	return &listToolsWrapper{l: l.l.ForNamespaceMatcher(matcher), s: l.s}
 }
@@ -116,6 +120,9 @@ func (s *service) ListToolsBuilder() iface.ListToolsBuilder {
 func (s *service) ListToolsFromCursor(ctx context.Context, cursor string) (iface.ListToolsExecutor, error) {
 	e, err := s.db.ListToolsFromCursor(ctx, cursor)
 	if err != nil {
+		if errors.Is(err, pagination.ErrStaleCursor) {
+			return nil, fmt.Errorf("%w: %w", ErrStaleContinuation, err)
+		}
 		return nil, fmt.Errorf("%w: invalid continue token: %w", ErrInvalidArgument, err)
 	}
 	return &listToolsWrapper{e: e, s: s}, nil

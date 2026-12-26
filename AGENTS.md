@@ -178,6 +178,22 @@ Schema ownership lives under `internal/schema`; read `internal/schema/AGENTS.md`
 - `internal/httpf` — HTTP client factory with mock support and OpenTelemetry instrumentation.
 - `internal/aptelemetry` — bootstrap and shared helpers for OpenTelemetry (`New`, `NoopProviders`, `LabelProjector`). All services route through this package; no other code should construct OTel providers directly.
 
+### List pagination and continuation conventions
+
+Full public reference: [`docs/src/content/docs/reference/api.md`](docs/src/content/docs/reference/api.md#list-order-and-pagination). Rules for every paginated API endpoint, SDK, CLI, UI caller, and doc:
+
+- **Use `continue` everywhere on the wire and in public text.** Responses return the opaque token in `metadata.continue` (omitted when exhausted on ordinary lists; the resource event stream keeps its own `metadata.caughtUp` semantics). Clients send it back as `?continue=<url-encoded-token>`. Never add or accept a `cursor` query parameter or `cursor` SDK option.
+- **Public terminology is "continuation token" / "continue token", never "cursor".** Swagger annotations, public docs, and HTTP error messages must name `continue` (e.g. `"invalid continue token"`, `"continue token is stale; restart the list"`). Internal Go helpers and methods (such as `pagination.MakeCursor` and `List*FromCursor`) may keep internal `cursor` names, but never leak `"cursor"` into API responses.
+- **Distinguish stale tokens (`410 Gone`) from invalid tokens (`400 Bad Request`).**
+  - Collection, metrics, and monitoring routes rely on `pagination.WithCursorScope` (attached by `internal/apauth/service` middleware) to bind tokens to `owner + path` separately from `PermissionFingerprint` (`list:v2:`). Agent discovery endpoints bind `ActorID`, `ScopeFingerprint`, `QueryFingerprint` (excluding `limit`), and `CatalogFingerprint` directly.
+  - Return **HTTP `410 Gone`** (via `continueTokenError`, `httperr.Gone`, `pagination.ErrStaleCursor`, or `coreiface.ErrStaleContinuation`) when an authentic token for the same caller and endpoint is stale because permissions, JWT restrictions, actor metadata, or the visible catalog changed, so clients know to restart the list. Document `@Failure 410 {object} ErrorResponse` in Swagger annotations.
+  - Return **HTTP `400 Bad Request`** for malformed, corrupted, legacy/unbound, foreign-actor, cross-endpoint, or query-mismatched tokens. Never leak `items` or `metadata.continue` in error responses.
+- **Allow per-request `limit` overrides, defaulting back to the original `limit`.**
+  - Ordinary collection lists encode filters, ordering, and original page size in the encrypted token and ignore new filters/`orderBy` on subsequent pages. (Agent discovery endpoints require repeating non-`limit` search options and reject mismatches with `400`.)
+  - Accept `?limit=<n>` alongside `?continue=...` to override the page size for that request only, rejecting non-positive values (`limit < 1`) with `400 Bad Request`.
+  - Implement overrides with `OverrideLimit(int32)` backed by an unserialized (`json:"-"`) override field so the next continuation token still stores the **original** `limit` from the first request; omitting `limit` on a later page defaults back to that original value.
+  - For offset-paged backends that can silently skip undecodable entries (such as Asynq), advance the continuation offset by the requested slot range (`offset + pageSize`) rather than `len(items)` and read disjoint aligned pages so short/empty pages never loop or drop neighboring items.
+
 ### Telemetry conventions
 
 Full reference: [`docs/src/content/docs/operations/telemetry.md`](docs/src/content/docs/operations/telemetry.md). Day-to-day rules when adding instrumentation:

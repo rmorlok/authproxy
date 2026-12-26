@@ -33,9 +33,9 @@ dimension. Prefer the explicit values below for least-privilege grants.
 For [paginated lists](/reference/api/#list-order-and-pagination), the
 continuation token is valid only for the same collection path, actor, and
 authorization context. Changing JWT restrictions invalidates the continuation
-token even if the new token still allows the route. The `continue` token of the
-resource event stream is an exception: it stays valid, and each request applies
-the caller's current permissions.
+token and returns `410 Gone` even if the new token still allows the route. The
+`continue` token of the resource event stream is an exception: it stays valid,
+and each request applies the caller's current permissions.
 
 ## Specialized Verbs
 

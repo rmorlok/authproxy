@@ -283,17 +283,18 @@ func TestRequestEventsRoutes(t *testing.T) {
 		})
 
 		t.Run("cursor follows JWT permissions", func(t *testing.T) {
-			// Put two private events after the allowed one. Filtering only the returned
-			// items would still reveal the existence of a third page.
+			// Put three private events after the allowed one so we can verify
+			// limit override (1 -> 2 -> default back to 1) as well as 410 Gone.
 			store, retriever, _ := app_metrics.MustNewBlankRequestEventsStore(t)
 			tu.MockRetriever.EXPECT().NewListRequestsBuilder().DoAndReturn(retriever.NewListRequestsBuilder).Times(3)
 			tu.MockRetriever.EXPECT().ListRequestsFromCursor(gomock.Any(), gomock.Any()).
-				DoAndReturn(retriever.ListRequestsFromCursor).Times(3)
+				DoAndReturn(retriever.ListRequestsFromCursor).Times(5)
 			now := time.Date(2026, 5, 25, 12, 0, 0, 0, time.UTC)
 			events := []*app_metrics.LogRecord{
 				{RequestId: apid.New(apid.PrefixRequestEvents), Namespace: "root.allowed", Type: httpf.RequestTypeProxy, Timestamp: now},
 				{RequestId: apid.New(apid.PrefixRequestEvents), Namespace: "root.private", Type: httpf.RequestTypeProxy, Timestamp: now.Add(-time.Minute)},
 				{RequestId: apid.New(apid.PrefixRequestEvents), Namespace: "root.private", Type: httpf.RequestTypeProxy, Timestamp: now.Add(-2 * time.Minute)},
+				{RequestId: apid.New(apid.PrefixRequestEvents), Namespace: "root.private", Type: httpf.RequestTypeProxy, Timestamp: now.Add(-3 * time.Minute)},
 			}
 			require.NoError(t, store.StoreRecords(t.Context(), events))
 
@@ -321,11 +322,25 @@ func TestRequestEventsRoutes(t *testing.T) {
 			require.Equal(t, events[1].RequestId.String(), second.Items[0].Metadata.ID)
 			require.NotEmpty(t, second.Metadata.Continue)
 
-			// Continuing to the final page returns the last event and omits metadata.continue.
-			third := list("continue="+url.QueryEscape(second.Metadata.Continue), broad)
-			require.Len(t, third.Items, 1)
-			require.Equal(t, events[2].RequestId.String(), third.Items[0].Metadata.ID)
-			require.Empty(t, third.Metadata.Continue)
+			// Overriding limit=2 on page 2 returns events[1] and events[2], and
+			// omitting limit on page 3 defaults back to original limit=1 (events[3]).
+			overridden := list(next+"&limit=2", broad)
+			require.Len(t, overridden.Items, 2)
+			require.Equal(t, events[1].RequestId.String(), overridden.Items[0].Metadata.ID)
+			require.Equal(t, events[2].RequestId.String(), overridden.Items[1].Metadata.ID)
+			require.NotEmpty(t, overridden.Metadata.Continue)
+
+			finalPage := list("continue="+url.QueryEscape(overridden.Metadata.Continue), broad)
+			require.Len(t, finalPage.Items, 1)
+			require.Equal(t, events[3].RequestId.String(), finalPage.Items[0].Metadata.ID)
+			require.Empty(t, finalPage.Metadata.Continue)
+
+			// Continuing from second with limit=2 also exhausts events[2..3].
+			rest := list("continue="+url.QueryEscape(second.Metadata.Continue)+"&limit=2", broad)
+			require.Len(t, rest.Items, 2)
+			require.Equal(t, events[2].RequestId.String(), rest.Items[0].Metadata.ID)
+			require.Equal(t, events[3].RequestId.String(), rest.Items[1].Metadata.ID)
+			require.Empty(t, rest.Metadata.Continue)
 
 			// Legacy cursor parameter is not a functioning alias and starts from page 1.
 			ignoredCursor := list("limit=1&cursor="+url.QueryEscape(first.Metadata.Continue), broad)
@@ -345,7 +360,7 @@ func TestRequestEventsRoutes(t *testing.T) {
 			require.Nil(t, disjoint.Metadata.Total)
 
 			// A two-letter child has the same suffix length as ".**". Its exact
-			// grant must never select the two events in the parent namespace.
+			// grant must never select the events in the parent namespace.
 			child := aschema.PermissionsSingle("root.private.ab", "request-events", "list")
 			parent := list("limit=1&namespace=root.private", child)
 			require.Empty(t, parent.Items)
@@ -355,9 +370,9 @@ func TestRequestEventsRoutes(t *testing.T) {
 			invalid := getListWithScope(t, tu.Gin, tu.AuthUtil, path+"namespace=invalid", narrow)
 			require.Equal(t, http.StatusBadRequest, invalid.Code)
 
-			// The old cursor must be rejected before exposing any items or page metadata.
+			// The stale token must return 410 Gone before exposing any items or metadata.
 			w := getListWithScope(t, tu.Gin, tu.AuthUtil, path+next, narrow)
-			require.Equal(t, http.StatusBadRequest, w.Code, w.Body.String())
+			require.Equal(t, http.StatusGone, w.Code, w.Body.String())
 			require.NotContains(t, w.Body.String(), `"items"`)
 			require.NotContains(t, w.Body.String(), `"continue"`)
 			require.NotContains(t, w.Body.String(), `"total"`)

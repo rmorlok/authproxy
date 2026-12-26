@@ -95,6 +95,10 @@ func (l *listConnectionsWrapper) Limit(lim int32) iface.ListConnectionsBuilder {
 	return l.cloneWithBuilder(l.l.Limit(lim))
 }
 
+func (l *listConnectionsWrapper) OverrideLimit(lim int32) {
+	l.executor().OverrideLimit(lim)
+}
+
 func (l *listConnectionsWrapper) ForState(s database.ConnectionState) iface.ListConnectionsBuilder {
 	return l.cloneWithBuilder(l.l.ForState(s))
 }

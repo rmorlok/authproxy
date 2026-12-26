@@ -598,6 +598,7 @@ func requestEventStatus(state app_metrics.CaptureLoadState) *sapi.RequestEventSt
 // @Success		200					{object}	OpenAPIListRequestEventsResponse
 // @Failure		400					{object}	ErrorResponse
 // @Failure		401					{object}	ErrorResponse
+// @Failure		410					{object}	ErrorResponse
 // @Failure		500					{object}	ErrorResponse
 // @Security		BearerAuth
 // @Router			/metrics/request-events [get]
@@ -619,9 +620,17 @@ func (r *RequestEventsRoutes) list(gctx *gin.Context) {
 	if req.Continue != nil {
 		ex, err = r.rl.ListRequestsFromCursor(ctx, *req.Continue)
 		if err != nil {
-			apgin.WriteError(gctx, nil, httperr.BadRequest("invalid continue token", httperr.WithInternalErr(err)))
+			apgin.WriteError(gctx, nil, continueTokenError(err))
 			val.MarkErrorReturn()
 			return
+		}
+		if req.LimitVal != nil {
+			if *req.LimitVal < 1 {
+				apgin.WriteError(gctx, nil, httperr.BadRequest("limit must be positive"))
+				val.MarkErrorReturn()
+				return
+			}
+			ex.OverrideLimit(*req.LimitVal)
 		}
 	} else {
 		if req.Namespace != nil {

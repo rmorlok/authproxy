@@ -17,15 +17,18 @@ import (
 	"github.com/rmorlok/authproxy/internal/util/pagination"
 )
 
-const agentConnectionCursorPurpose = "agent-connections:v1"
+const agentConnectionCursorPurpose = "agent-connections:v2"
 const maxAgentConnectionCursorBytes = 4096
 
 var errInvalidAgentConnectionCursor = fmt.Errorf("%w: invalid agent connection continuation", ErrInvalidArgument)
+var errStaleAgentConnectionCursor = fmt.Errorf("%w: agent connection continuation is stale; restart the list", ErrStaleContinuation)
 
-// agentConnectionCursor binds a continuation to the caller, normalized page
-// size, and authorized catalog. AfterID is the last emitted connection ID.
+// agentConnectionCursor binds a continuation to the caller, original page size,
+// authorization scope, and authorized catalog. AfterID is the last emitted
+// connection ID.
 type agentConnectionCursor struct {
 	Purpose            string  `json:"purpose"`
+	ActorID            apid.ID `json:"actorId"`
 	ScopeFingerprint   string  `json:"scopeFingerprint"`
 	CatalogFingerprint string  `json:"catalogFingerprint"`
 	Limit              int     `json:"limit"`
@@ -63,8 +66,7 @@ func (s *service) ListAgentConnections(
 		return nil, fmt.Errorf("%w: %s", ErrInvalidArgument, err)
 	}
 
-	query = query.WithDefaults()
-	limit := *query.Limit
+	requestedLimit := query.Limit
 
 	permissionFingerprint, err := ra.PermissionFingerprint()
 	if err != nil {
@@ -73,11 +75,13 @@ func (s *service) ListAgentConnections(
 
 	bindings := agentConnectionCursor{
 		Purpose:          agentConnectionCursorPurpose,
+		ActorID:          ra.MustGetActor().GetId(),
 		ScopeFingerprint: permissionFingerprint,
-		Limit:            limit,
 	}
 
 	var prior *agentConnectionCursor
+	var limit int
+	var savedLimit int
 	if query.Continue != "" {
 		prior, err = s.parseAgentConnectionCursor(ctx, query.Continue, bindings)
 		if err != nil {
@@ -85,7 +89,18 @@ func (s *service) ListAgentConnections(
 		}
 
 		bindings.AfterID = prior.AfterID
+		savedLimit = prior.Limit
+		if requestedLimit != nil {
+			limit = *requestedLimit
+		} else {
+			limit = prior.Limit
+		}
+	} else {
+		query = query.WithDefaults()
+		limit = *query.Limit
+		savedLimit = limit
 	}
+	bindings.Limit = savedLimit
 
 	// Keep only the next page and a single lookahead. Hash all permitted
 	// evidence, including summaries before the cursor and outside the window,
@@ -128,7 +143,7 @@ func (s *service) ListAgentConnections(
 	bindings.CatalogFingerprint = hex.EncodeToString(catalog.Sum(nil))
 
 	if prior != nil && prior.CatalogFingerprint != bindings.CatalogFingerprint {
-		return nil, errInvalidAgentConnectionCursor
+		return nil, errStaleAgentConnectionCursor
 	}
 
 	var continuation string
@@ -251,8 +266,9 @@ func (s *service) parseAgentConnectionCursor(
 
 	if err != nil ||
 		parsed.Purpose != bindings.Purpose ||
-		parsed.ScopeFingerprint != bindings.ScopeFingerprint ||
-		parsed.Limit != bindings.Limit ||
+		parsed.ActorID != bindings.ActorID ||
+		parsed.Limit < 1 ||
+		parsed.Limit > api.MaxAgentConnectionListLimit ||
 		parsed.AfterID.IsNil() ||
 		parsed.AfterID.ValidatePrefix(apid.PrefixConnection) != nil {
 		return nil, errInvalidAgentConnectionCursor
@@ -260,6 +276,10 @@ func (s *service) parseAgentConnectionCursor(
 
 	if digest, err := hex.DecodeString(parsed.CatalogFingerprint); err != nil || len(digest) != sha256.Size {
 		return nil, errInvalidAgentConnectionCursor
+	}
+
+	if parsed.ScopeFingerprint != bindings.ScopeFingerprint {
+		return nil, errStaleAgentConnectionCursor
 	}
 
 	return parsed, nil

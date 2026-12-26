@@ -14,6 +14,7 @@ import (
 type ListToolsExecutor interface {
 	FetchPage(context.Context) pagination.PageResult[Tool]
 	Enumerate(context.Context, pagination.EnumerateCallback[Tool]) error
+	OverrideLimit(int32)
 }
 
 // ListToolsBuilder filters a management listing. Namespace scope is required and

@@ -631,6 +631,9 @@ func IsValidConnectorGenerationOrderByField[T string | ConnectorGenerationOrderB
 type ListConnectorGenerationsExecutor interface {
 	FetchPage(context.Context) pagination.PageResult[ConnectorWithDefinition]
 	Enumerate(context.Context, pagination.EnumerateCallback[ConnectorWithDefinition]) error
+	// OverrideLimit sets the page size for this continuation request without
+	// overwriting the original limit saved in the token.
+	OverrideLimit(int32)
 }
 
 type ListConnectorGenerationsBuilder interface {
@@ -679,6 +682,10 @@ func (l *listConnectorGenerationsFilters) addError(e error) ListConnectorGenerat
 func (l *listConnectorGenerationsFilters) Limit(limit int32) ListConnectorGenerationsBuilder {
 	l.listPaging.setLimit(limit)
 	return l
+}
+
+func (l *listConnectorGenerationsFilters) OverrideLimit(limit int32) {
+	l.listPaging.overrideLimit(limit)
 }
 
 // ResumeAfter selects key order by generation row id, continuing after position.

@@ -170,27 +170,30 @@ func TestAgentConnections(t *testing.T) {
 		require.Greater(t, last.Items[0].ID, first.Items[4].ID)
 	})
 
-	t.Run("binds the cursor to caller scope, catalog, and limit", func(t *testing.T) {
+	t.Run("returns 410 for stale scope or catalog and supports limit override", func(t *testing.T) {
 		params := url.Values{"limit": {"1"}}
 		first, _ := readConnectionSummary(t, s, params, token)
 		require.Equal(t, expected[:1], first.Items)
 		require.NotEmpty(t, first.Metadata.Continue)
-		params.Set("continue", first.Metadata.Continue)
-		last, _ := readConnectionSummary(t, s, params, token)
+
+		// Omitting limit on continuation defaults back to the original limit=1.
+		last, _ := readConnectionSummary(t, s, url.Values{"continue": {first.Metadata.Continue}}, token)
 		require.Equal(t, expected[1:], last.Items)
 		require.Empty(t, last.Metadata.Continue)
 
-		// Changing the JWT restrictions or the page size invalidates a cursor.
+		// Overriding limit on continuation succeeds with the requested page size.
+		overridden, _ := readConnectionSummary(t, s, url.Values{"continue": {first.Metadata.Continue}, "limit": {"2"}}, token)
+		require.Equal(t, expected[1:], overridden.Items)
+		require.Empty(t, overridden.Metadata.Continue)
+
+		// Changing the JWT restrictions returns 410 Gone (stale continuation).
+		params.Set("continue", first.Metadata.Continue)
 		narrower := agentDescribeToken(t, s, actor, agentDescribeGrant(crm.Namespace, crm.Id, "proxy"))
 		w := agentDescribeRequest(t, s, connectionSummaryTestPath(params), narrower)
-		require.Equal(t, http.StatusBadRequest, w.Code, w.Body.String())
+		require.Equal(t, http.StatusGone, w.Code, w.Body.String())
 		require.Equal(t, "private, no-store", w.Header().Get("Cache-Control"))
-		params.Set("limit", "2")
-		w = agentDescribeRequest(t, s, connectionSummaryTestPath(params), token)
-		require.Equal(t, http.StatusBadRequest, w.Code, w.Body.String())
-		params.Set("limit", "1")
 
-		// A newly renamed permitted connection changes the catalog fingerprint.
+		// A newly renamed permitted connection changes the catalog fingerprint -> 410 Gone.
 		_, err := s.Db.UpdateConnectionName(t.Context(), crm.Id, "renamed-crm")
 		require.NoError(t, err)
 		defer func() {
@@ -198,7 +201,7 @@ func TestAgentConnections(t *testing.T) {
 			require.NoError(t, err)
 		}()
 		w = agentDescribeRequest(t, s, connectionSummaryTestPath(params), token)
-		require.Equal(t, http.StatusBadRequest, w.Code, w.Body.String())
+		require.Equal(t, http.StatusGone, w.Code, w.Body.String())
 	})
 
 	t.Run("keeps full resource list authorization and cursors distinct", func(t *testing.T) {

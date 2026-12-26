@@ -19,7 +19,7 @@ import Alert from '@mui/material/Alert';
 import TextField from '@mui/material/TextField';
 import AddIcon from '@mui/icons-material/Add';
 import {
-    API_VERSION, KEY_KIND, listKeys, KeyState, Key, KeyList,
+    API_VERSION, KEY_KIND, isStaleContinuationError, listKeys, KeyState, Key, KeyList,
     ListKeysParams, createKey, CreateKeyRequest
 } from '@authproxy/api';
 import dayjs from 'dayjs';
@@ -181,7 +181,7 @@ export default function Keys() {
         setRowCount(-1);
     };
 
-    const fetchPage = async (targetPageOneBased: number) => {
+    const fetchPage = async (targetPageOneBased: number, retriedStale = false) => {
         const targetPageZeroBased = targetPageOneBased - 1;
         setLoading(true);
         setHasNextPage(false);
@@ -191,24 +191,24 @@ export default function Keys() {
             if (cached) {
                 setRows(cached.items);
                 setLoading(false);
-                setHasNextPage(!!cached.metadata.continue);
+                setHasNextPage(!!cached.metadata?.continue);
                 return;
             }
 
             while (responsesCacheRef.current.length <= targetPageZeroBased && (
                     responsesCacheRef.current.length === 0 ||
-                    !!responsesCacheRef.current[responsesCacheRef.current.length - 1].metadata.continue
+                    !!responsesCacheRef.current[responsesCacheRef.current.length - 1].metadata?.continue
                 )
             ) {
-                if (pageRequestCacheRef.current.has(targetPageZeroBased)) {
+                const thisPage = responsesCacheRef.current.length;
+                if (pageRequestCacheRef.current.has(thisPage)) {
                     return;
                 }
-                pageRequestCacheRef.current.add(targetPageZeroBased);
+                pageRequestCacheRef.current.add(thisPage);
 
-                const thisPage = responsesCacheRef.current.length;
                 const prevResp = responsesCacheRef.current[responsesCacheRef.current.length - 1];
 
-                const params: ListKeysParams = prevResp?.metadata.continue ? {continue: prevResp.metadata.continue} : {
+                const params: ListKeysParams = prevResp?.metadata?.continue ? {continue: prevResp.metadata.continue} : {
                     state: (stateFilter as KeyState) || undefined,
                     namespace: namespaceMatcher,
                     orderBy: sort || undefined,
@@ -228,13 +228,19 @@ export default function Keys() {
             const data = responsesCacheRef.current[targetPageZeroBased];
             setRows(data?.items || []);
 
-            const hnp = !!data?.metadata.continue;
+            const hnp = !!data?.metadata?.continue;
             setHasNextPage(hnp);
 
             if(!hnp) {
                 setRowCount(responsesCacheRef.current.map((v) => v.items.length).reduceRight((acc, val)=> acc+val, 0));
             }
         } catch (e: any) {
+            // Restart from page 1 once when the server reports a stale continuation token (HTTP 410).
+            if (!retriedStale && targetPageOneBased > 1 && isStaleContinuationError(e)) {
+                resetPagination();
+                await fetchPage(1, true);
+                return;
+            }
             setError(e?.message || 'Failed to load keys');
         } finally {
             setLoading(false);

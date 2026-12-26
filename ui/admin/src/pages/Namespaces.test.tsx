@@ -26,6 +26,8 @@ vi.mock('@authproxy/api', () => ({
         DESTROYING: 'destroying',
         DESTROYED: 'destroyed',
     },
+    isStaleContinuationError: (err: unknown) =>
+        typeof err === 'object' && err !== null && (err as {response?: {status?: number}}).response?.status === 410,
     namespaceAndChildren: (path: string) => `${path}.**`,
     namespaces: {
         list: vi.fn(),

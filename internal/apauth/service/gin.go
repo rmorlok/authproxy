@@ -56,8 +56,12 @@ func applyValidatorToGinContext(c *gin.Context, rpv *ResourcePermissionValidator
 
 	// List queries save permission-derived filters in their cursors. Bind them
 	// here so every resource route, including nested lists, checks the current
-	// grants and path before a storage provider can restore those filters.
-	ctx = pagination.WithCursorScope(ctx, c.Request.URL.Path, rpv.ra.PermissionFingerprint)
+	// caller, grants, and path before a storage provider can restore those filters.
+	owner := ""
+	if actor := rpv.ra.GetActor(); actor != nil {
+		owner = actor.GetId().String()
+	}
+	ctx = pagination.WithCursorScope(ctx, c.Request.URL.Path, owner, rpv.ra.PermissionFingerprint)
 
 	c.Request = c.Request.WithContext(ctx)
 }

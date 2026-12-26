@@ -51,7 +51,7 @@ func (r *AgentToolsRoutes) Register(g gin.IRouter) {
 // search returns a page of usage descriptors authorized by each Tool's verbs.
 //
 // @Summary     Search permitted Tools
-// @Description List or search permitted Tool usage descriptors. Only ready Tools are included by default. Repeat the search options with the opaque continuation to obtain the next page.
+// @Description List or search permitted Tool usage descriptors. Only ready Tools are included by default. Repeat the search options with the opaque continuation to obtain the next page; limit may be overridden per request or omitted to reuse the original limit.
 // @Tags        agent
 // @Produce     json
 // @Param       query              query string false "Search words across Tool names, descriptions, keywords, and labels"
@@ -66,6 +66,7 @@ func (r *AgentToolsRoutes) Register(g gin.IRouter) {
 // @Failure     400 {object} ErrorResponse
 // @Failure     401 {object} ErrorResponse
 // @Failure     403 {object} ErrorResponse
+// @Failure     410 {object} ErrorResponse
 // @Failure     500 {object} ErrorResponse
 // @Security    BearerAuth
 // @Router      /agent/tools [get]
@@ -84,9 +85,12 @@ func (r *AgentToolsRoutes) search(gctx *gin.Context) {
 		query,
 	)
 	if err != nil {
-		if errors.Is(err, core.ErrInvalidArgument) {
+		switch {
+		case errors.Is(err, core.ErrStaleContinuation):
+			apgin.WriteError(gctx, nil, httperr.Gone("continue token is stale; restart the search", httperr.WithInternalErr(err)))
+		case errors.Is(err, core.ErrInvalidArgument):
 			apgin.WriteError(gctx, nil, httperr.BadRequestErr(err, httperr.WithPublicErr(err)))
-		} else {
+		default:
 			apgin.WriteError(gctx, nil, httperr.InternalServerError(httperr.WithInternalErr(err)))
 		}
 		return

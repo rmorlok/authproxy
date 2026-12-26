@@ -156,10 +156,77 @@ func schedulerEntryToJson(se *asynq.SchedulerEntry) *schemaapi.TaskScheduleJson 
 }
 
 type taskListCursor struct {
-	Page     int    `json:"page"`
+	Offset   int    `json:"offset"`
 	PageSize int    `json:"pageSize"`
 	Queue    string `json:"queue"`
 	State    string `json:"state"`
+}
+
+// maxTaskListPageSize caps task list page sizes to match workflow monitoring
+// and bound aligned sub-page reads when a continuation overrides limit.
+const maxTaskListPageSize = 100
+
+// taskPageRange is one aligned Asynq inspector page request covering Redis
+// slots [(Page-1)*PageSize, Page*PageSize).
+type taskPageRange struct {
+	Page     int
+	PageSize int
+}
+
+// taskAlignedPageRanges decomposes [offset, offset+count) into disjoint,
+// aligned Asynq inspector pages without overlapping or slicing. Because Asynq
+// silently omits undecodable tasks from returned pages, slicing an overlapping
+// page by index can drop or hide neighbors whenever an earlier slot is corrupt.
+// Aligned ranges avoid slicing: aligned requests yield 1 page, and unaligned
+// requests use power-of-two steps dividing cur (bounded by <= 2*log2(count)).
+func taskAlignedPageRanges(offset, count int) []taskPageRange {
+	var ranges []taskPageRange
+	cur := offset
+	end := offset + count
+	for cur < end {
+		rem := end - cur
+		var step int
+		if cur == 0 || cur%rem == 0 {
+			step = rem
+		} else {
+			step = cur & -cur
+			for step > rem {
+				step >>= 1
+			}
+		}
+		ranges = append(ranges, taskPageRange{
+			Page:     cur/step + 1,
+			PageSize: step,
+		})
+		cur += step
+	}
+	return ranges
+}
+
+// listTasksPage fetches one Asynq inspector page for queue and state.
+func (r *TaskMonitoringRoutes) listTasksPage(
+	queue string,
+	state string,
+	page int,
+	pageSize int,
+) ([]*asynq.TaskInfo, error) {
+	opts := []asynq.ListOption{asynq.Page(page), asynq.PageSize(pageSize)}
+	switch state {
+	case "pending":
+		return r.inspector.ListPendingTasks(queue, opts...)
+	case "active":
+		return r.inspector.ListActiveTasks(queue, opts...)
+	case "scheduled":
+		return r.inspector.ListScheduledTasks(queue, opts...)
+	case "retry":
+		return r.inspector.ListRetryTasks(queue, opts...)
+	case "archived":
+		return r.inspector.ListArchivedTasks(queue, opts...)
+	case "completed":
+		return r.inspector.ListCompletedTasks(queue, opts...)
+	default:
+		return nil, nil
+	}
 }
 
 // getTaskCountForState returns the total count of tasks for a given state from QueueInfo
@@ -286,51 +353,52 @@ func (r *TaskMonitoringRoutes) listTasksByState(gctx *gin.Context) {
 		return
 	}
 
-	page := 1
-	pageSize := 30
+	offset := 0
+	savedPageSize := 30
 	continueToken := gctx.Query("continue")
 
 	if continueToken != "" {
 		parsed, err := pagination.ParseCursor[taskListCursor](ctx, r.cursorEncryptor, continueToken)
 		if err != nil {
-			apgin.WriteError(gctx, nil, httperr.BadRequest("invalid continue token"))
+			apgin.WriteError(gctx, nil, continueTokenError(err))
 			return
 		}
-		page = parsed.Page
-		pageSize = parsed.PageSize
+		offset = parsed.Offset
+		savedPageSize = parsed.PageSize
 		queue = parsed.Queue
 		state = parsed.State
-	} else {
-		if l := gctx.Query("limit"); l != "" {
-			if v, err := strconv.Atoi(l); err == nil && v > 0 {
-				pageSize = v
-			}
+	}
+
+	pageSize := savedPageSize
+	if l := gctx.Query("limit"); l != "" {
+		v, err := strconv.Atoi(l)
+		if err != nil || v < 1 {
+			apgin.WriteError(gctx, nil, httperr.BadRequest("invalid limit parameter"))
+			return
+		}
+		pageSize = v
+		if continueToken == "" {
+			savedPageSize = pageSize
 		}
 	}
 
-	opts := []asynq.ListOption{asynq.Page(page), asynq.PageSize(pageSize)}
-
-	var tasks []*asynq.TaskInfo
-	var err error
-
-	switch state {
-	case "pending":
-		tasks, err = r.inspector.ListPendingTasks(queue, opts...)
-	case "active":
-		tasks, err = r.inspector.ListActiveTasks(queue, opts...)
-	case "scheduled":
-		tasks, err = r.inspector.ListScheduledTasks(queue, opts...)
-	case "retry":
-		tasks, err = r.inspector.ListRetryTasks(queue, opts...)
-	case "archived":
-		tasks, err = r.inspector.ListArchivedTasks(queue, opts...)
-	case "completed":
-		tasks, err = r.inspector.ListCompletedTasks(queue, opts...)
+	if pageSize > maxTaskListPageSize {
+		pageSize = maxTaskListPageSize
+	}
+	if savedPageSize > maxTaskListPageSize {
+		savedPageSize = maxTaskListPageSize
 	}
 
-	if err != nil {
-		apgin.WriteError(gctx, nil, httperr.InternalServerErrorMsg("failed to list tasks", httperr.WithInternalErr(err)))
-		return
+	// Read [offset, offset+pageSize) using disjoint aligned Asynq pages so
+	// undecodable tasks silently skipped by Asynq cannot drop neighbors.
+	var tasks []*asynq.TaskInfo
+	for _, pr := range taskAlignedPageRanges(offset, pageSize) {
+		batch, err := r.listTasksPage(queue, state, pr.Page, pr.PageSize)
+		if err != nil {
+			apgin.WriteError(gctx, nil, httperr.InternalServerErrorMsg("failed to list tasks", httperr.WithInternalErr(err)))
+			return
+		}
+		tasks = append(tasks, batch...)
 	}
 
 	items := make([]schemaapi.TaskExecutionJson, 0, len(tasks))
@@ -338,18 +406,24 @@ func (r *TaskMonitoringRoutes) listTasksByState(gctx *gin.Context) {
 		items = append(items, *taskInfoToJson(t))
 	}
 
-	// Determine if there are more pages by checking total count from queue info
+	// Advance by the requested slot range rather than len(tasks): Asynq
+	// silently omits undecodable tasks while QueueInfo still counts them, so
+	// advancing by len(tasks) could loop forever on a corrupt slot. Preserve
+	// savedPageSize in the next token so omitting limit later defaults back to
+	// the original page size.
 	var cursor string
+	nextOffset := offset + pageSize
 	qi, qiErr := r.inspector.GetQueueInfo(queue)
 	if qiErr == nil {
 		total := getTaskCountForState(qi, state)
-		if page*pageSize < total {
+		if nextOffset < total {
 			nextCursor := taskListCursor{
-				Page:     page + 1,
-				PageSize: pageSize,
+				Offset:   nextOffset,
+				PageSize: savedPageSize,
 				Queue:    queue,
 				State:    state,
 			}
+			var err error
 			cursor, err = pagination.MakeCursor(ctx, r.cursorEncryptor, &nextCursor)
 			if err != nil {
 				apgin.WriteError(gctx, nil, httperr.InternalServerError(httperr.WithInternalErr(err)))

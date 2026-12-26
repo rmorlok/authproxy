@@ -81,6 +81,9 @@ func toolListPageSize(requested int32, limit uint64) uint64 {
 type ListToolsExecutor interface {
 	FetchPage(context.Context) pagination.PageResult[Tool]
 	Enumerate(context.Context, pagination.EnumerateCallback[Tool]) error
+	// OverrideLimit sets the page size for this continuation request without
+	// overwriting the original limit saved in the token.
+	OverrideLimit(int32)
 }
 
 // ListToolsBuilder narrows a management listing of live Tool identities. Unlike
@@ -127,6 +130,7 @@ type ListToolsBuilder interface {
 type listToolsFilters struct {
 	s                 *service            `json:"-"`
 	LimitVal          uint64              `json:"limit"`
+	limitOverride     uint64              `json:"-"`
 	Offset            uint64              `json:"offset"`
 	NamespaceMatchers []string            `json:"namespaceMatchers,omitempty"`
 	NameVal           common.ResourceName `json:"name,omitempty"`
@@ -139,6 +143,21 @@ type listToolsFilters struct {
 func (l *listToolsFilters) Limit(limit int32) ListToolsBuilder {
 	l.LimitVal = toolListPageSize(limit, MaxToolListLimit)
 	return l
+}
+
+// OverrideLimit overrides the page size for this request without modifying the
+// saved LimitVal encoded in subsequent continuation tokens.
+func (l *listToolsFilters) OverrideLimit(limit int32) {
+	if limit > 0 {
+		l.limitOverride = toolListPageSize(limit, MaxToolListLimit)
+	}
+}
+
+func (l *listToolsFilters) effectiveLimit() uint64 {
+	if l.limitOverride > 0 {
+		return l.limitOverride
+	}
+	return l.LimitVal
 }
 
 func (l *listToolsFilters) ForNamespaceMatcher(matcher string) ListToolsBuilder {
@@ -210,6 +229,7 @@ func (l *listToolsFilters) FetchPage(ctx context.Context) pagination.PageResult[
 		return pagination.PageResult[Tool]{Results: []Tool{}}
 	}
 
+	limit := l.effectiveLimit()
 	var row Tool
 	q := l.s.sq.
 		Select(util.PrependStringToAll("t.", row.cols())...).
@@ -219,7 +239,7 @@ func (l *listToolsFilters) FetchPage(ctx context.Context) pagination.PageResult[
 			"t.deleted_at": nil,
 			"n.deleted_at": nil,
 		}).
-		Limit(l.LimitVal + 1).
+		Limit(limit + 1).
 		Offset(l.Offset)
 
 	// The field is validated above. ID always breaks ties so offsets stay stable.
@@ -256,9 +276,9 @@ func (l *listToolsFilters) FetchPage(ctx context.Context) pagination.PageResult[
 		return pagination.PageResult[Tool]{Error: err}
 	}
 
-	hasMore := uint64(len(items)) > l.LimitVal
+	hasMore := uint64(len(items)) > limit
 	if hasMore {
-		items = items[:l.LimitVal]
+		items = items[:limit]
 	}
 	l.Offset += uint64(len(items))
 

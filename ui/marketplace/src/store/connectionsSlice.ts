@@ -10,6 +10,7 @@ import {
     isCompleteResponse,
     isErrorResponse,
     isFormResponse,
+    isStaleContinuationError,
     isVerifyingResponse,
     ListConnectionsParams,
 } from '@authproxy/api';
@@ -114,23 +115,35 @@ const initialState: ConnectionsState = {
 export const fetchConnectionsAsync = createAsyncThunk(
     'connections/fetchConnections',
     async (state?: string) => {
-        let allItems: Connection[] = [];
         const params: ListConnectionsParams = state ? {state: state as ConnectionState, limit: 100} : {limit: 100};
-        let response = await connections.list(params);
-        if(response.status === 200 && response.data.items) {
-            allItems = allItems.concat(response.data.items);
-        }
 
-        while(response.data.metadata.continue) {
-            response = await connections.list({continue: response.data.metadata.continue});
-            if(response.status === 200) {
+        // Drain all pages, restarting once from page 1 if a continuation token goes stale (HTTP 410).
+        for (let attempt = 0; attempt < 2; attempt++) {
+            let allItems: Connection[] = [];
+            let response = await connections.list(params);
+            if (response.status === 200 && response.data.items) {
                 allItems = allItems.concat(response.data.items);
-            } else {
+            }
+
+            try {
+                while (response.data.metadata?.continue) {
+                    response = await connections.list({continue: response.data.metadata.continue});
+                    if (response.status === 200) {
+                        allItems = allItems.concat(response.data.items);
+                    } else {
+                        return allItems;
+                    }
+                }
                 return allItems;
+            } catch (err) {
+                if (attempt === 0 && isStaleContinuationError(err)) {
+                    continue;
+                }
+                throw err;
             }
         }
 
-        return allItems;
+        return [];
     }
 );
 

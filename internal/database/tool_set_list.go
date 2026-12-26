@@ -73,6 +73,9 @@ func IsValidToolSetGenerationOrderByField[T string | ToolSetGenerationOrderByFie
 type ListToolSetsExecutor interface {
 	FetchPage(context.Context) pagination.PageResult[ToolSet]
 	Enumerate(context.Context, pagination.EnumerateCallback[ToolSet]) error
+	// OverrideLimit sets the page size for this continuation request without
+	// overwriting the original limit saved in the token.
+	OverrideLimit(int32)
 }
 
 // ListToolSetsBuilder narrows a management listing of live logical ToolSets in
@@ -114,6 +117,7 @@ type ListToolSetsBuilder interface {
 type listToolSetsFilters struct {
 	s                 *service            `json:"-"`
 	LimitVal          uint64              `json:"limit"`
+	limitOverride     uint64              `json:"-"`
 	Offset            uint64              `json:"offset"`
 	NamespaceMatchers []string            `json:"namespaceMatchers,omitempty"`
 	NameVal           common.ResourceName `json:"name,omitempty"`
@@ -125,6 +129,21 @@ type listToolSetsFilters struct {
 func (l *listToolSetsFilters) Limit(limit int32) ListToolSetsBuilder {
 	l.LimitVal = toolListPageSize(limit, MaxToolSetListLimit)
 	return l
+}
+
+// OverrideLimit overrides the page size for this request without modifying the
+// saved LimitVal encoded in subsequent continuation tokens.
+func (l *listToolSetsFilters) OverrideLimit(limit int32) {
+	if limit > 0 {
+		l.limitOverride = toolListPageSize(limit, MaxToolSetListLimit)
+	}
+}
+
+func (l *listToolSetsFilters) effectiveLimit() uint64 {
+	if l.limitOverride > 0 {
+		return l.limitOverride
+	}
+	return l.LimitVal
 }
 
 func (l *listToolSetsFilters) ForNamespaceMatcher(matcher string) ListToolSetsBuilder {
@@ -185,6 +204,7 @@ func (l *listToolSetsFilters) FetchPage(ctx context.Context) pagination.PageResu
 		return pagination.PageResult[ToolSet]{Results: []ToolSet{}}
 	}
 
+	limit := l.effectiveLimit()
 	var row ToolSet
 	q := l.s.sq.
 		Select(util.PrependStringToAll("t.", row.cols())...).
@@ -194,7 +214,7 @@ func (l *listToolSetsFilters) FetchPage(ctx context.Context) pagination.PageResu
 			"t.deleted_at": nil,
 			"n.deleted_at": nil,
 		}).
-		Limit(l.LimitVal + 1).
+		Limit(limit + 1).
 		Offset(l.Offset)
 
 	// The field is validated above. ID always breaks ties so offsets stay stable.
@@ -228,9 +248,9 @@ func (l *listToolSetsFilters) FetchPage(ctx context.Context) pagination.PageResu
 		return pagination.PageResult[ToolSet]{Error: err}
 	}
 
-	hasMore := uint64(len(items)) > l.LimitVal
+	hasMore := uint64(len(items)) > limit
 	if hasMore {
-		items = items[:l.LimitVal]
+		items = items[:limit]
 	}
 	l.Offset += uint64(len(items))
 
@@ -292,6 +312,9 @@ func (s *service) ListToolSetsFromCursor(ctx context.Context, cursor string) (Li
 type ListToolSetGenerationsExecutor interface {
 	FetchPage(context.Context) pagination.PageResult[ToolSetGeneration]
 	Enumerate(context.Context, pagination.EnumerateCallback[ToolSetGeneration]) error
+	// OverrideLimit sets the page size for this continuation request without
+	// overwriting the original limit saved in the token.
+	OverrideLimit(int32)
 }
 
 // ListToolSetGenerationsBuilder selects the live generations of one live ToolSet,
@@ -318,6 +341,7 @@ type ListToolSetGenerationsBuilder interface {
 type listToolSetGenerationsFilters struct {
 	s               *service                      `json:"-"`
 	LimitVal        uint64                        `json:"limit"`
+	limitOverride   uint64                        `json:"-"`
 	Offset          uint64                        `json:"offset"`
 	ToolSetIdVal    apid.ID                       `json:"toolSetId"`
 	OrderByFieldVal ToolSetGenerationOrderByField `json:"orderByField,omitempty"`
@@ -327,6 +351,21 @@ type listToolSetGenerationsFilters struct {
 func (l *listToolSetGenerationsFilters) Limit(limit int32) ListToolSetGenerationsBuilder {
 	l.LimitVal = toolListPageSize(limit, MaxToolSetListLimit)
 	return l
+}
+
+// OverrideLimit overrides the page size for this request without modifying the
+// saved LimitVal encoded in subsequent continuation tokens.
+func (l *listToolSetGenerationsFilters) OverrideLimit(limit int32) {
+	if limit > 0 {
+		l.limitOverride = toolListPageSize(limit, MaxToolSetListLimit)
+	}
+}
+
+func (l *listToolSetGenerationsFilters) effectiveLimit() uint64 {
+	if l.limitOverride > 0 {
+		return l.limitOverride
+	}
+	return l.LimitVal
 }
 
 func (l *listToolSetGenerationsFilters) ForToolSetId(id apid.ID) ListToolSetGenerationsBuilder {
@@ -360,6 +399,7 @@ func (l *listToolSetGenerationsFilters) FetchPage(ctx context.Context) paginatio
 		return pagination.PageResult[ToolSetGeneration]{Error: err}
 	}
 
+	limit := l.effectiveLimit()
 	var row ToolSetGeneration
 	q := l.s.sq.
 		Select(row.cols()...).
@@ -368,7 +408,7 @@ func (l *listToolSetGenerationsFilters) FetchPage(ctx context.Context) paginatio
 			"tool_set_id": l.ToolSetIdVal,
 			"deleted_at":  nil,
 		}).
-		Limit(l.LimitVal + 1).
+		Limit(limit + 1).
 		Offset(l.Offset)
 
 	// The field is validated above. Generation is unique within the ToolSet, so it
@@ -404,9 +444,9 @@ func (l *listToolSetGenerationsFilters) FetchPage(ctx context.Context) paginatio
 		return pagination.PageResult[ToolSetGeneration]{Error: err}
 	}
 
-	hasMore := uint64(len(items)) > l.LimitVal
+	hasMore := uint64(len(items)) > limit
 	if hasMore {
-		items = items[:l.LimitVal]
+		items = items[:limit]
 	}
 	l.Offset += uint64(len(items))
 

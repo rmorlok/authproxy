@@ -28,9 +28,12 @@ const defaultListPageSize = 100
 // It is embedded in list filters, so its fields join the encrypted cursor payload
 // with their JSON names unchanged, and a cursor keeps the mode it was taken in.
 type listPaging[F ~string] struct {
-	// LimitVal is the page size. Zero selects defaultListPageSize when the query is
-	// built.
+	// LimitVal is the original page size saved in the continuation token. Zero
+	// selects defaultListPageSize when the query is built.
 	LimitVal uint64 `json:"limit"`
+	// limitOverride, when non-zero, overrides LimitVal for this request only
+	// without overwriting the saved original LimitVal in the next token.
+	limitOverride uint64 `json:"-"`
 	// Offset is the number of rows already returned in offset mode. Unused in key mode.
 	Offset uint64 `json:"offset"`
 	// OrderByFieldVal is the caller-chosen order column, or nil for the default order.
@@ -50,6 +53,27 @@ func (p *listPaging[F]) setLimit(limit int32) {
 		limit = 0
 	}
 	p.LimitVal = uint64(limit)
+}
+
+// overrideLimit overrides the page size for the current request without
+// changing LimitVal, so later continuations without an explicit limit fall
+// back to the original page size. Non-positive values are ignored.
+func (p *listPaging[F]) overrideLimit(limit int32) {
+	if limit > 0 {
+		p.limitOverride = uint64(limit)
+	}
+}
+
+// effectiveLimit resolves LimitVal to defaultListPageSize when unset and
+// returns limitOverride when set for this request.
+func (p *listPaging[F]) effectiveLimit() uint64 {
+	if p.LimitVal == 0 {
+		p.LimitVal = defaultListPageSize
+	}
+	if p.limitOverride > 0 {
+		return p.limitOverride
+	}
+	return p.LimitVal
 }
 
 // setOrder sets the caller-chosen order. Callers validate field against the
@@ -129,10 +153,8 @@ func (p *listPaging[F]) applyOrdered(
 	orderClauses func(field F, direction string) []string,
 	defaultOrder ...string,
 ) sq.SelectBuilder {
-	if p.LimitVal == 0 {
-		p.LimitVal = defaultListPageSize
-	}
-	q = q.Limit(p.LimitVal + 1)
+	limit := p.effectiveLimit()
+	q = q.Limit(limit + 1)
 
 	if p.Keyset {
 		if p.After != "" {
@@ -161,10 +183,11 @@ func (p *listPaging[F]) applyOrdered(
 // It is a function rather than a method because Go methods cannot take the row type
 // as a type parameter.
 func nextPage[F ~string, T any](p *listPaging[F], rows []T, key func(T) string) (page []T, hasMore bool, position string) {
-	hasMore = uint64(len(rows)) > p.LimitVal
+	limit := p.effectiveLimit()
+	hasMore = uint64(len(rows)) > limit
 	page = rows
 	if hasMore {
-		page = rows[:p.LimitVal]
+		page = rows[:limit]
 	}
 
 	if !p.Keyset {

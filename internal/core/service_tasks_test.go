@@ -106,6 +106,8 @@ func (b *staticListConnectionsBuilder) ResumeAfter(string) database.ListConnecti
 	return b
 }
 
+func (b *staticListConnectionsBuilder) OverrideLimit(int32) {}
+
 func (b *staticListConnectionsBuilder) ForState(database.ConnectionState) database.ListConnectionsBuilder {
 	return b
 }

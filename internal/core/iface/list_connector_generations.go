@@ -16,6 +16,7 @@ import (
 type ListConnectorGenerationsExecutor interface {
 	FetchPage(context.Context) pagination.PageResult[Connector]
 	Enumerate(context.Context, pagination.EnumerateCallback[Connector]) error
+	OverrideLimit(int32)
 }
 
 type ListConnectorGenerationsBuilder interface {
