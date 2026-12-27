@@ -1,0 +1,2 @@
+alter table tool_set_generations drop column openapi_import_diagnostics;
+alter table tool_set_generations drop column openapi_refresh_revision;

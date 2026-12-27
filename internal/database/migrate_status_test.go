@@ -20,8 +20,8 @@ func TestMigrationStatusAndDirectionsSQLite(t *testing.T) {
 	}}
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 
-	// The bundled migrations include generation-owned OpenAPI snapshots.
-	const latestVersion = uint(34)
+	// The bundled migrations include generation-owned OpenAPI refresh diagnostics.
+	const latestVersion = uint(35)
 	missing := MigrationStatus(ctx, cfg)
 	require.Equal(t, migration.StateMissing, missing.State)
 	require.Equal(t, latestVersion, missing.AvailableVersion)
