@@ -6961,7 +6961,7 @@ const docTemplateadmin_api = `{
         },
         "/toolsets/{id}/_refreshSource": {
             "post": {
-                "description": "Capture the configured OpenAPI source and references into an editable draft. If no draft exists, clone the newest live generation. Returns the draft after refresh. Requires toolsets:update and connections:proxy on each connection used to fetch a document.",
+                "description": "Capture the configured OpenAPI source and references into an editable draft. If no draft exists, clone the newest live generation. A source import failure keeps the last successful snapshot and records diagnostics on the draft generation. Returns the draft on success. Requires toolsets:update and connections:proxy on each connection used to fetch a document.",
                 "produces": [
                     "application/json"
                 ],
@@ -10927,6 +10927,12 @@ const docTemplateadmin_api = `{
                 "release"
             ],
             "properties": {
+                "importDiagnostics": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/toolsets.SourceDiagnostic"
+                    }
+                },
                 "release": {
                     "$ref": "#/definitions/openapi.ToolSetReleaseStatusJson"
                 }
@@ -12076,6 +12082,41 @@ const docTemplateadmin_api = `{
                 },
                 "toolSetRef": {
                     "$ref": "#/definitions/meta.ObjectReference"
+                }
+            }
+        },
+        "toolsets.SourceDiagnostic": {
+            "type": "object",
+            "properties": {
+                "code": {
+                    "description": "Code is an extensible machine-readable reason. Consumers must tolerate\nnew codes and use Message for the human-readable explanation.",
+                    "type": "string"
+                },
+                "location": {
+                    "$ref": "#/definitions/toolsets.SourceDiagnosticLocation"
+                },
+                "message": {
+                    "type": "string"
+                },
+                "severity": {
+                    "type": "string"
+                },
+                "sourceKey": {
+                    "description": "SourceKey is the exact operation/tool identity, when one is known. Parse,\nacquisition, and identity failures can occur before a key is available.",
+                    "type": "string"
+                }
+            }
+        },
+        "toolsets.SourceDiagnosticLocation": {
+            "type": "object",
+            "properties": {
+                "documentUri": {
+                    "description": "DocumentURI is an optional absolute, fragment-free document identity.\nProducers must redact private query parameters before exposing a URI;\nsyntactic validation cannot establish whether an address contains secrets.\nOmission refers to the containing report's source document/catalog.",
+                    "type": "string"
+                },
+                "jsonPointer": {
+                    "description": "JSONPointer uses RFC 6901 string syntax, not URI-fragment syntax. A\nsupplied empty string identifies the root; nil means no specific value.",
+                    "type": "string"
                 }
             }
         },

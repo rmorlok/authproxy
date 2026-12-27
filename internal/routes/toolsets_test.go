@@ -160,7 +160,8 @@ func TestRefreshToolSetSource(t *testing.T) {
 }
 
 // TestRefreshToolSetSourceErrors exercises public fetch, size, authorization,
-// and lifecycle errors without exposing private source details.
+// and lifecycle errors and verifies how a diagnostic appears and clears on
+// management reads.
 func TestRefreshToolSetSourceErrors(t *testing.T) {
 	s, connections := newToolsTestSetup(t)
 	ctx := t.Context()
@@ -169,13 +170,18 @@ func TestRefreshToolSetSourceErrors(t *testing.T) {
 	const privateQuery = "private-query-value"
 	const privateBody = "private-response-body"
 
-	// Serve an upstream status failure and a response that exceeds the source byte limit.
+	// Serve a recoverable upstream failure and a response that exceeds the source byte limit.
 	var sends atomic.Int32
+	var recovered atomic.Bool
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		sends.Add(1)
 		if req.URL.Path == "/too-large" {
 			w.Header().Set("Content-Length", fmt.Sprint(32<<20))
 			w.WriteHeader(http.StatusOK)
+			return
+		}
+		if recovered.Load() {
+			_, _ = w.Write([]byte(`{"openapi":"3.1.0","info":{"title":"Calendar","version":"1.0.0"},"paths":{}}`))
 			return
 		}
 		http.Error(w, privateBody, http.StatusNotFound)
@@ -222,6 +228,33 @@ func TestRefreshToolSetSourceErrors(t *testing.T) {
 	// The caller can tell a provider error from a document size limit.
 	fetchFailureID := create("upstream-failure", "/missing", nil)
 	require.Contains(t, publicError(refresh(fetchFailureID, update(fetchFailureID)), http.StatusBadGateway), "OpenAPI document fetch returned HTTP 404")
+
+	// Read the failure from the same draft through both management views and
+	// the generation list. Only the diagnostic is redacted, since the draft
+	// also contains its authored source URL.
+	fetchPath := "/toolsets/" + fetchFailureID
+	get := aschema.PermissionsSingleWithResourceIds(namespace, "toolsets", "get", fetchFailureID)
+	list := aschema.PermissionsSingleWithResourceIds(namespace, "toolsets", "list/generations", fetchFailureID)
+	response := s.do(t, http.MethodGet, fetchPath+"/generations/1", nil, list)
+	require.Equal(t, http.StatusOK, response.Code, response.Body.String())
+	report := decodeToolSet(t, response).Status.ImportDiagnostics
+	require.Len(t, report, 1)
+	require.Equal(t, toolsetschema.SourceDiagnosticSeverityError, report[0].Severity)
+	require.Equal(t, "source-fetch-failed", report[0].Code)
+	encoded, err := json.Marshal(report)
+	require.NoError(t, err)
+	for _, private := range []string{upstream.URL, privateQuery, privateBody} {
+		require.NotContains(t, string(encoded), private)
+	}
+	response = s.do(t, http.MethodGet, fetchPath, nil, get)
+	require.Equal(t, http.StatusOK, response.Code, response.Body.String())
+	require.Equal(t, report, decodeToolSet(t, response).Status.ImportDiagnostics)
+	response = s.do(t, http.MethodGet, fetchPath+"/generations", nil, list)
+	require.Equal(t, http.StatusOK, response.Code, response.Body.String())
+	generations := decodeToolSetList(t, response)
+	require.Len(t, generations.Items, 1)
+	require.Equal(t, report, generations.Items[0].Status.ImportDiagnostics)
+
 	oversizedID := create("oversized-source", "/too-large", nil)
 	require.Contains(t, publicError(refresh(oversizedID, update(oversizedID)), http.StatusBadRequest), "document exceeds acquisition byte limit")
 	require.EqualValues(t, 2, sends.Load())
@@ -239,6 +272,10 @@ func TestRefreshToolSetSourceErrors(t *testing.T) {
 	deniedSource := publicError(refresh(disconnectedID, update(disconnectedID)), http.StatusNotFound)
 	require.Equal(t, "source fetch connection not found or not accessible", missingSource)
 	require.Equal(t, missingSource, deniedSource)
+	// A denied acquisition leaves no diagnostic for another reader to observe.
+	response = s.do(t, http.MethodGet, "/toolsets/"+disconnectedID+"/generations/1", nil, all)
+	require.Equal(t, http.StatusOK, response.Code, response.Body.String())
+	require.Empty(t, decodeToolSet(t, response).Status.ImportDiagnostics)
 
 	// A proxy grant allows the caller to learn that the connection needs attention.
 	proxy := aschema.PermissionsSingleWithResourceIds(connection.Namespace, "connections", "proxy", connection.Id.String())
@@ -249,6 +286,16 @@ func TestRefreshToolSetSourceErrors(t *testing.T) {
 	// A request for an absent ToolSet still identifies the missing ToolSet.
 	missingToolSet := apid.New(apid.PrefixToolSet).String()
 	require.Equal(t, fmt.Sprintf("toolset '%s' not found", missingToolSet), publicError(refresh(missingToolSet, all), http.StatusNotFound))
+
+	// Once the source recovers, the same draft omits the cleared report.
+	recovered.Store(true)
+	response = refresh(fetchFailureID, update(fetchFailureID))
+	require.Equal(t, http.StatusOK, response.Code, response.Body.String())
+	require.Equal(t, uint64(1), decodeToolSet(t, response).Metadata.Generation)
+	require.NotContains(t, response.Body.String(), `"importDiagnostics"`)
+	response = s.do(t, http.MethodGet, fetchPath+"/generations/1", nil, list)
+	require.Equal(t, http.StatusOK, response.Code, response.Body.String())
+	require.NotContains(t, response.Body.String(), `"importDiagnostics"`)
 }
 
 // TestWriteToolSetSourceRefreshError checks the errors that would otherwise

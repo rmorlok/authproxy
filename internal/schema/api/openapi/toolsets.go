@@ -3,6 +3,7 @@ package openapi
 import (
 	schemaapi "github.com/rmorlok/authproxy/internal/schema/api"
 	"github.com/rmorlok/authproxy/internal/schema/resources/meta"
+	"github.com/rmorlok/authproxy/internal/schema/resources/toolsets"
 )
 
 // ToolSetConnectionSelectorJson documents the logical connection selector
@@ -33,7 +34,8 @@ type ToolSetReleaseStatusJson struct {
 
 // ToolSetStatusJson documents server-owned ToolSet generation status.
 type ToolSetStatusJson struct {
-	Release ToolSetReleaseStatusJson `json:"release" binding:"required"`
+	Release           ToolSetReleaseStatusJson    `json:"release" binding:"required"`
+	ImportDiagnostics []toolsets.SourceDiagnostic `json:"importDiagnostics,omitempty"`
 }
 
 // ToolSetJson documents the management ToolSet resource.

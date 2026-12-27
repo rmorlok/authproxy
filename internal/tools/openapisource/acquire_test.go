@@ -380,8 +380,22 @@ func TestAcquireContext(t *testing.T) {
 	require.ErrorIs(t, err, context.Canceled)
 	require.Nil(t, result)
 
+	// A deadline during transport preparation leaves authorization unfinished.
+	// The caller must receive the deadline without a source fetch diagnosis.
+	synctest.Test(t, func(t *testing.T) {
+		limits := acquisitionLimits()
+		limits.Timeout = time.Second
+		result, err := Acquire(t.Context(), document, nil, limits, func(ctx context.Context, _ []toolsets.OpenAPIReferenceFetch) (FetchDocument, error) {
+			<-ctx.Done()
+			return nil, ctx.Err()
+		})
+		require.ErrorIs(t, err, context.DeadlineExceeded)
+		require.NotErrorIs(t, err, ErrFetchTimeout)
+		require.Nil(t, result)
+	})
+
 	// Advance simulated time while a response read waits for the same
-	// acquisition context. Expiry must release the body and report no result.
+	// acquisition context. Expiry is a fetch timeout and releases the body.
 	synctest.Test(t, func(t *testing.T) {
 		limits := acquisitionLimits()
 		limits.Timeout = time.Second
@@ -393,6 +407,7 @@ func TestAcquireContext(t *testing.T) {
 			})}
 			return &http.Response{StatusCode: http.StatusOK, Body: body}, nil
 		}))
+		require.ErrorIs(t, err, ErrFetchTimeout)
 		require.ErrorIs(t, err, context.DeadlineExceeded)
 		require.Nil(t, result)
 		require.NotNil(t, body)

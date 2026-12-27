@@ -18,6 +18,10 @@ import (
 // that exceeds the acquisition limits. Its details are safe to show callers.
 var ErrAcquisitionInput = errors.New("invalid OpenAPI source")
 
+// ErrFetchTimeout identifies a deadline reached after the source fetch plan
+// was prepared. It wraps DeadlineExceeded for refresh callers.
+var ErrFetchTimeout = fmt.Errorf("OpenAPI source fetch timed out: %w", context.DeadlineExceeded)
+
 // FetchError describes a failed document fetch without exposing the URL,
 // response body, or transport error.
 type FetchError string
@@ -175,7 +179,7 @@ func Acquire(
 		result.References[entry.URL] = content
 		remaining -= int64(len(content))
 	}
-	if err := ctx.Err(); err != nil {
+	if err := sourceFetchContextError(ctx); err != nil {
 		return nil, err
 	}
 
@@ -257,6 +261,16 @@ func isRootURI(
 		(references.BaseURI != nil && *references.BaseURI == uri)
 }
 
+// sourceFetchContextError distinguishes a deadline reached after authorization
+// from errors validating the declaration or preparing transports.
+func sourceFetchContextError(ctx context.Context) error {
+	err := ctx.Err()
+	if errors.Is(err, context.DeadlineExceeded) {
+		return ErrFetchTimeout
+	}
+	return err
+}
+
 // readDocument reads one bounded, complete HTTP representation. It surfaces
 // cancellation and safe failure details without returning transport errors,
 // response bodies, or addresses as error text.
@@ -267,7 +281,7 @@ func readDocument(
 	limit int64,
 	location string,
 ) ([]byte, error) {
-	if err := ctx.Err(); err != nil {
+	if err := sourceFetchContextError(ctx); err != nil {
 		return nil, err
 	}
 	if limit == 0 {
@@ -278,7 +292,7 @@ func readDocument(
 	if response != nil && response.Body != nil {
 		defer response.Body.Close()
 	}
-	if contextErr := ctx.Err(); contextErr != nil {
+	if contextErr := sourceFetchContextError(ctx); contextErr != nil {
 		return nil, contextErr
 	}
 	if err != nil || response == nil {
@@ -297,7 +311,7 @@ func readDocument(
 
 	// Read one extra byte to distinguish an exact fit from a truncated source.
 	content, err := io.ReadAll(io.LimitReader(response.Body, limit+1))
-	if contextErr := ctx.Err(); contextErr != nil {
+	if contextErr := sourceFetchContextError(ctx); contextErr != nil {
 		return nil, contextErr
 	}
 	if err != nil {

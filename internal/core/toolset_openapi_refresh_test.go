@@ -121,21 +121,34 @@ func TestRefreshToolSetSourceDraftLifecycle(t *testing.T) {
 	require.NotEqual(t, first.Digest, last.Digest)
 	require.Equal(t, first.GenerationRevision+1, last.GenerationRevision)
 
-	// Invalid provider content leaves the previous snapshot and revision intact.
+	// Invalid provider content produces a safe diagnostic and retains the
+	// previous snapshot and its revision.
 	body = `{"openapi": "3.1.0", "private-upstream-body":`
 	_, err = s.RefreshToolSetSource(ctx, ra, id)
 	require.Error(t, err)
 	require.NotContains(t, err.Error(), "private-")
+	failed, err := s.GetToolSetGeneration(ctx, id, generation)
+	require.NoError(t, err)
+	findings := failed.GetResource().Status.ImportDiagnostics
+	require.Len(t, findings, 1)
+	require.Equal(t, "invalid-document", findings[0].Code)
+	require.Equal(t, toolsetschema.SourceDiagnosticSeverityError, findings[0].Severity)
+	require.NotContains(t, findings[0].Message, "private-")
 	retained, err := db.GetToolSetOpenAPISnapshot(ctx, id, generation)
 	require.NoError(t, err)
 	require.Equal(t, last, retained)
 	require.Equal(t, 4, sends)
 
-	// The action enforces the configured document cap before attaching anything.
+	// A later failure replaces the report with the document size finding.
 	body = `{"openapi":"3.1.0","info":{"title":"Calendar","version":"3"},"paths":{}}`
 	reportedLength = openAPISourceDocumentBytes + 1
 	_, err = s.RefreshToolSetSource(ctx, ra, id)
 	require.ErrorContains(t, err, "acquisition byte limit")
+	failed, err = s.GetToolSetGeneration(ctx, id, generation)
+	require.NoError(t, err)
+	findings = failed.GetResource().Status.ImportDiagnostics
+	require.Len(t, findings, 1)
+	require.Equal(t, "invalid-source", findings[0].Code)
 	retained, err = db.GetToolSetOpenAPISnapshot(ctx, id, generation)
 	require.NoError(t, err)
 	require.Equal(t, last, retained)
@@ -157,6 +170,64 @@ func TestRefreshToolSetSourceDraftLifecycle(t *testing.T) {
 	_, err = s.UpdateToolSetGeneration(ctx, id, generation, releasePatch(toolsetschema.ToolSetReleaseStatePrimary, nil))
 	require.ErrorIs(t, err, ErrInvalidArgument)
 	require.Equal(t, 6, sends)
+}
+
+// TestRefreshToolSetSourceFencesOutcomes checks that an unchanged success wins
+// over a stale report, while cancellation and private errors leave it intact.
+func TestRefreshToolSetSourceFencesOutcomes(t *testing.T) {
+	s, db := newOpenAPISourceRefreshTestService(t)
+	const sourceURL = "https://documents.example.test/openapi.json"
+	const document = `{"openapi":"3.1.0","info":{"title":"Calendar","version":"1"},"paths":{}}`
+	var duringFetch func()
+	s.httpf = httpf.CreateFactory(nil, nil, openAPISourceTestTransport(func(_ httpf.RequestInfo, _ *http.Request) (*http.Response, error) {
+		body := document
+		if duringFetch != nil {
+			duringFetch()
+			body = `{"openapi":`
+		}
+		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body))}, nil
+	}), nil)
+
+	// Establish a valid snapshot and capture the generation's two revisions.
+	created, err := s.CreateToolSet(t.Context(), openAPISourceRefreshResource(&toolsetschema.OpenAPIDocument{URL: util.ToPtr(sourceURL)}))
+	require.NoError(t, err)
+	id, generation := created.GetId(), created.GetGeneration()
+	ra := openAPISourceRefreshOperator(id)
+	ctx := ra.ContextWith(t.Context())
+	_, err = s.RefreshToolSetSource(ctx, ra, id)
+	require.NoError(t, err)
+	before, err := db.GetToolSetGeneration(ctx, id, generation)
+	require.NoError(t, err)
+
+	// Complete an identical refresh during the first fetch. The later failure
+	// captured the now-stale refresh revision and cannot replace the outcome.
+	duringFetch = func() {
+		duringFetch = nil
+		_, err := s.RefreshToolSetSource(ctx, ra, id)
+		require.NoError(t, err)
+	}
+	_, err = s.RefreshToolSetSource(ctx, ra, id)
+	require.ErrorIs(t, err, ErrToolSetConflict)
+	winner, err := db.GetToolSetGeneration(ctx, id, generation)
+	require.NoError(t, err)
+	require.Equal(t, before.Revision, winner.Revision)
+	require.Equal(t, before.OpenAPIRefreshRevision+1, winner.OpenAPIRefreshRevision)
+	require.Empty(t, winner.ImportDiagnostics)
+
+	// Cancel during an authorized fetch, then simulate a private preparation
+	// failure. Neither attempt may advance the revision or add diagnostics.
+	canceled, cancel := context.WithCancel(ctx)
+	defer cancel()
+	duringFetch = cancel
+	_, err = s.RefreshToolSetSource(canceled, ra, id)
+	require.ErrorIs(t, err, context.Canceled)
+	s.httpf = nil
+	_, err = s.RefreshToolSetSource(ctx, ra, id)
+	require.ErrorContains(t, err, "prepare direct OpenAPI source client")
+	after, err := db.GetToolSetGeneration(ctx, id, generation)
+	require.NoError(t, err)
+	require.Equal(t, winner.OpenAPIRefreshRevision, after.OpenAPIRefreshRevision)
+	require.Empty(t, after.ImportDiagnostics)
 }
 
 // TestRefreshToolSetSourceClonesNewestPublished seeds published definitions
@@ -201,6 +272,66 @@ func TestRefreshToolSetSourceClonesNewestPublished(t *testing.T) {
 	require.Equal(t, published.Revision, primary.Revision)
 	_, err = db.GetToolSetOpenAPISnapshot(ctx, id, published.Generation)
 	require.ErrorIs(t, err, database.ErrNotFound)
+}
+
+// TestRefreshToolSetSourceFailedClone reports a failed refresh in a new draft
+// and preserves the definition and snapshot on the published generation.
+func TestRefreshToolSetSourceFailedClone(t *testing.T) {
+	s, db := newOpenAPISourceRefreshTestService(t)
+	const sourceURL = "https://documents.example.test/openapi.json?key=private-query"
+	upstreamStatus := http.StatusOK
+	s.httpf = httpf.CreateFactory(nil, nil, openAPISourceTestTransport(func(_ httpf.RequestInfo, _ *http.Request) (*http.Response, error) {
+		body := `{"openapi":"3.1.0","info":{"title":"Calendar","version":"1"},"paths":{}}`
+		if upstreamStatus != http.StatusOK {
+			body = "private-provider-error"
+		}
+		return &http.Response{StatusCode: upstreamStatus, Body: io.NopCloser(strings.NewReader(body))}, nil
+	}), nil)
+
+	// Capture and publish a valid source through storage so no editable draft
+	// exists when the provider's response changes.
+	created, err := s.CreateToolSet(t.Context(), openAPISourceRefreshResource(&toolsetschema.OpenAPIDocument{URL: util.ToPtr(sourceURL)}))
+	require.NoError(t, err)
+	id, generation := created.GetId(), created.GetGeneration()
+	ra := openAPISourceRefreshOperator(id)
+	ctx := ra.ContextWith(t.Context())
+	_, err = s.RefreshToolSetSource(ctx, ra, id)
+	require.NoError(t, err)
+	snapshot, err := db.GetToolSetOpenAPISnapshot(ctx, id, generation)
+	require.NoError(t, err)
+	published, err := db.PublishToolSetGeneration(ctx, id, generation, snapshot.GenerationRevision)
+	require.NoError(t, err)
+
+	// The failed action clones the released definition and records only a
+	// redacted diagnostic in the new generation's status.
+	upstreamStatus = http.StatusBadGateway
+	_, err = s.RefreshToolSetSource(ctx, ra, id)
+	require.ErrorContains(t, err, "502")
+	draft, err := s.GetToolSetGeneration(ctx, id, generation+1)
+	require.NoError(t, err)
+	require.Equal(t, toolsetschema.ToolSetReleaseStateDraft, draft.GetState())
+	resource := draft.GetResource()
+	require.Equal(t, sourceURL, *resource.Spec.Definition.Source.OpenAPI.Document.URL)
+	require.Len(t, resource.Status.ImportDiagnostics, 1)
+	diagnostic := resource.Status.ImportDiagnostics[0]
+	require.Equal(t, "source-fetch-failed", diagnostic.Code)
+	require.Equal(t, toolsetschema.SourceDiagnosticSeverityError, diagnostic.Severity)
+	require.NotContains(t, diagnostic.Message, "private-")
+	resource.Status.ImportDiagnostics[0].Message = "mutated response"
+	require.Equal(t, diagnostic, draft.GetResource().Status.ImportDiagnostics[0])
+	_, err = db.GetToolSetOpenAPISnapshot(ctx, id, draft.GetGeneration())
+	require.ErrorIs(t, err, database.ErrNotFound)
+
+	// The primary still serves its original data, with no failed report.
+	primary, err := db.GetToolSetGenerationByState(ctx, id, toolsetschema.ToolSetReleaseStatePrimary)
+	require.NoError(t, err)
+	require.Equal(t, published.Generation, primary.Generation)
+	require.Equal(t, published.Revision, primary.Revision)
+	require.Equal(t, published.OpenAPIRefreshRevision, primary.OpenAPIRefreshRevision)
+	require.Empty(t, primary.ImportDiagnostics)
+	retained, err := db.GetToolSetOpenAPISnapshot(ctx, id, generation)
+	require.NoError(t, err)
+	require.Equal(t, snapshot, retained)
 }
 
 // TestRefreshToolSetSourceAuthorizesBeforeReadingDefinition ensures a scoped
