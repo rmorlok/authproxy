@@ -565,6 +565,35 @@ envelope.
 Invocation uses [`tools.invocation` limits](/reference/configuration/#tool-invocation-limits),
 and responses use `Cache-Control: private, no-store`.
 
+## OpenAPI ToolSet refresh diagnostics
+
+Send `POST /api/v1/toolsets/{id}/_refreshSource` with no body to refresh the
+OpenAPI source. The action returns the draft on success. When the source
+import fails, the action returns an error, keeps the last successful snapshot,
+and records a diagnostic on the draft. If there is no draft, AuthProxy clones
+the newest generation's definition to hold the report.
+
+Read `status.importDiagnostics` with
+`GET /api/v1/toolsets/{id}/generations/{generation}`. You can also find the
+draft and its report with `GET /api/v1/toolsets/{id}/generations`. The logical
+ToolSet GET returns the primary when one exists, so use the generation routes
+to inspect the draft in that case.
+
+```json
+{
+  "importDiagnostics": [
+    {
+      "severity": "error",
+      "code": "source-fetch-failed",
+      "message": "OpenAPI document fetch returned HTTP 404"
+    }
+  ]
+}
+```
+
+A successful refresh or definition edit clears the report. Authorization and
+fetch-connection setup errors occur before import and leave the report unchanged.
+
 ## ToolSet binding installation status
 
 `GET /api/v1/connections/{id}/toolsets` returns the bindings visible to the caller.

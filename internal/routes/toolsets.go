@@ -369,7 +369,7 @@ func (r *ToolSetsRoutes) update(gctx *gin.Context) {
 // with its refreshed snapshot. Core authorizes each credentialed source fetch.
 //
 // @Summary		Refresh a ToolSet's OpenAPI source
-// @Description	Capture the configured OpenAPI source and references into an editable draft. If no draft exists, clone the newest live generation. Returns the draft after refresh. Requires toolsets:update and connections:proxy on each connection used to fetch a document.
+// @Description	Capture the configured OpenAPI source and references into an editable draft. If no draft exists, clone the newest live generation. A source import failure keeps the last successful snapshot and records diagnostics on the draft generation. Returns the draft on success. Requires toolsets:update and connections:proxy on each connection used to fetch a document.
 // @Tags			toolsets
 // @Produce		json
 // @Param			id	path	string	true	"ToolSet ID"

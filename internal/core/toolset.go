@@ -43,8 +43,8 @@ func (t *ToolSet) GetState() toolsetschema.ToolSetReleaseState { return t.genera
 func (t *ToolSet) GetResource() *toolsetschema.ToolSet {
 	createdAt := t.logical.CreatedAt
 
-	// Either a logical metadata/selector write or a draft edit counts as a change
-	// to the projected resource.
+	// Logical metadata and selector writes, draft edits, and visible report
+	// changes count as updates to the projected resource.
 	updatedAt := t.logical.UpdatedAt
 	if t.generation.UpdatedAt.After(updatedAt) {
 		updatedAt = t.generation.UpdatedAt
@@ -72,9 +72,10 @@ func (t *ToolSet) GetResource() *toolsetschema.ToolSet {
 			Release:            toolsetschema.ToolSetReleaseSpec{DesiredState: desired},
 			Definition:         *t.definition.Clone(),
 		},
-		Status: &toolsetschema.ToolSetStatus{
-			Release: toolsetschema.ToolSetReleaseStatus{State: t.generation.State},
-		},
+		Status: (&toolsetschema.ToolSetStatus{
+			Release:           toolsetschema.ToolSetReleaseStatus{State: t.generation.State},
+			ImportDiagnostics: t.generation.ImportDiagnostics,
+		}).Clone(),
 	}
 }
 

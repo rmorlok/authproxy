@@ -28,11 +28,11 @@ const (
 	openAPISourceMaxValues       = 250_000 // Per document.
 )
 
-// RefreshToolSetSource prepares a private OpenAPI snapshot outside the write
-// transaction. Commit checks the generation and revision captured before I/O.
-// A failure leaves the last successful draft snapshot available. Without a
-// draft, a successful write clones the latest definition and attaches its
-// snapshot together. The result is the addressed editable generation.
+// RefreshToolSetSource prepares an OpenAPI import outside the write transaction.
+// The commit compares the draft definition and refresh revisions, then stores
+// a snapshot or a redacted failure report. If a draft is needed, it clones the
+// latest live definition in the same transaction. A recorded failure retains
+// the last successful snapshot and returns the original source error.
 func (s *service) RefreshToolSetSource(
 	ctx context.Context,
 	requestAuth *authcore.RequestAuth,
@@ -67,6 +67,64 @@ func (s *service) RefreshToolSetSource(
 		return nil, err
 	}
 
+	snapshot, diagnosticCode, sourceErr := s.prepareOpenAPIRefresh(ctx, requestAuth, view)
+	if sourceErr != nil && diagnosticCode == "" {
+		return nil, sourceErr
+	}
+	// The fetch deadline can expire before the overall refresh deadline. Record
+	// its report only while the request still has time to commit.
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+
+	write := database.ToolSetReleaseWrite{
+		DraftOpenAPISnapshot: snapshot,
+		DraftOpenAPIRefresh:  &database.ToolSetOpenAPIRefresh{},
+	}
+	if sourceErr != nil {
+		// Only preparation paths with redacted errors supply a diagnostic code.
+		write.DraftOpenAPIRefresh.Diagnostics = []toolsetschema.SourceDiagnostic{{
+			Severity: toolsetschema.SourceDiagnosticSeverityError,
+			Code:     diagnosticCode,
+			Message:  sourceErr.Error(),
+		}}
+	}
+
+	if view.GetState() == toolsetschema.ToolSetReleaseStateDraft {
+		write.DraftGeneration = view.GetGeneration()
+		write.DraftRevision = view.generation.Revision
+		write.DraftOpenAPIRefresh.ExpectedRevision = view.generation.OpenAPIRefreshRevision
+	} else {
+		write.CloneLatestDraft = &database.ToolSetGenerationVersion{
+			Generation: view.GetGeneration(),
+			Revision:   view.generation.Revision,
+		}
+	}
+
+	result, err := s.db.WriteToolSetRelease(ctx, id, write)
+	if err != nil {
+		return nil, mapToolSetDatabaseError(err)
+	}
+	if sourceErr != nil {
+		return nil, sourceErr
+	}
+
+	return &ToolSet{
+		logical:    *result.ToolSet,
+		generation: *result.Generation,
+		definition: view.definition,
+	}, nil
+}
+
+// prepareOpenAPIRefresh captures and validates the source for an authorized
+// ToolSet. A nonempty diagnostic code marks redacted source errors. The caller
+// checks the request context before persisting them. Authorization and private
+// dependency failures return an empty code.
+func (s *service) prepareOpenAPIRefresh(
+	ctx context.Context,
+	requestAuth *authcore.RequestAuth,
+	view *ToolSet,
+) (snapshot *database.ToolSetOpenAPISnapshotContent, diagnosticCode string, err error) {
 	acquired, err := s.acquireOpenAPIToolSetSource(
 		ctx,
 		requestAuth,
@@ -79,18 +137,17 @@ func (s *service) RefreshToolSetSource(
 		},
 	)
 	if err != nil {
-		// Only acquisition errors whose details are safe belong in public
-		// diagnostics. Preparation can return private dependency failures.
-		if errors.Is(err, openapisource.ErrAcquisitionInput) {
-			return nil, invalidOpenAPIRefreshSource(err)
-		}
-
 		var fetchErr openapisource.FetchError
-		if errors.As(err, &fetchErr) {
-			return nil, iface.ToolSetSourceFetchError(fetchErr)
+		switch {
+		case errors.Is(err, openapisource.ErrAcquisitionInput):
+			return nil, "invalid-source", invalidOpenAPIRefreshSource(err)
+		case errors.Is(err, openapisource.ErrFetchTimeout):
+			return nil, "source-fetch-timeout", err
+		case errors.As(err, &fetchErr):
+			return nil, "source-fetch-failed", iface.ToolSetSourceFetchError(fetchErr)
+		default:
+			return nil, "", err
 		}
-
-		return nil, err
 	}
 
 	normalized, err := openapisource.Normalize(
@@ -104,7 +161,7 @@ func (s *service) RefreshToolSetSource(
 		},
 	)
 	if err != nil {
-		return nil, invalidOpenAPIRefreshSource(err)
+		return nil, "invalid-document", invalidOpenAPIRefreshSource(err)
 	}
 
 	// Check captured identities and the effective document bases offline.
@@ -121,7 +178,7 @@ func (s *service) RefreshToolSetSource(
 			},
 		},
 	); err != nil {
-		return nil, invalidOpenAPIRefreshSource(err)
+		return nil, "invalid-references", invalidOpenAPIRefreshSource(err)
 	}
 
 	encrypted, digest, err := s.encryptOpenAPISourceSnapshot(
@@ -131,39 +188,16 @@ func (s *service) RefreshToolSetSource(
 		openAPISourceSnapshotBytes,
 	)
 	if errors.Is(err, openapisource.ErrSnapshotLimit) {
-		return nil, invalidOpenAPIRefreshSource(err)
+		return nil, "snapshot-too-large", invalidOpenAPIRefreshSource(err)
 	}
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 
-	write := database.ToolSetReleaseWrite{
-		DraftOpenAPISnapshot: &database.ToolSetOpenAPISnapshotContent{
-			EncryptedSnapshot: encrypted,
-			Digest:            digest,
-		},
-	}
-
-	if view.GetState() == toolsetschema.ToolSetReleaseStateDraft {
-		write.DraftGeneration = view.GetGeneration()
-		write.DraftRevision = view.generation.Revision
-	} else {
-		write.CloneLatestDraft = &database.ToolSetGenerationVersion{
-			Generation: view.GetGeneration(),
-			Revision:   view.generation.Revision,
-		}
-	}
-
-	result, err := s.db.WriteToolSetRelease(ctx, id, write)
-	if err != nil {
-		return nil, mapToolSetDatabaseError(err)
-	}
-
-	return &ToolSet{
-		logical:    *result.ToolSet,
-		generation: *result.Generation,
-		definition: view.definition,
-	}, nil
+	return &database.ToolSetOpenAPISnapshotContent{
+		EncryptedSnapshot: encrypted,
+		Digest:            digest,
+	}, "", nil
 }
 
 // invalidOpenAPIRefreshSource exposes the already redacted errors from

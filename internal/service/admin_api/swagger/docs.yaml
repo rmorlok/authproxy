@@ -2482,6 +2482,10 @@ definitions:
     type: object
   openapi.ToolSetStatusJson:
     properties:
+      importDiagnostics:
+        items:
+          $ref: '#/definitions/toolsets.SourceDiagnostic'
+        type: array
       release:
         $ref: '#/definitions/openapi.ToolSetReleaseStatusJson'
     required:
@@ -3301,6 +3305,40 @@ definitions:
         type: string
       toolSetRef:
         $ref: '#/definitions/meta.ObjectReference'
+    type: object
+  toolsets.SourceDiagnostic:
+    properties:
+      code:
+        description: |-
+          Code is an extensible machine-readable reason. Consumers must tolerate
+          new codes and use Message for the human-readable explanation.
+        type: string
+      location:
+        $ref: '#/definitions/toolsets.SourceDiagnosticLocation'
+      message:
+        type: string
+      severity:
+        type: string
+      sourceKey:
+        description: |-
+          SourceKey is the exact operation/tool identity, when one is known. Parse,
+          acquisition, and identity failures can occur before a key is available.
+        type: string
+    type: object
+  toolsets.SourceDiagnosticLocation:
+    properties:
+      documentUri:
+        description: |-
+          DocumentURI is an optional absolute, fragment-free document identity.
+          Producers must redact private query parameters before exposing a URI;
+          syntactic validation cannot establish whether an address contains secrets.
+          Omission refers to the containing report's source document/catalog.
+        type: string
+      jsonPointer:
+        description: |-
+          JSONPointer uses RFC 6901 string syntax, not URI-fragment syntax. A
+          supplied empty string identifies the root; nil means no specific value.
+        type: string
     type: object
   v1alpha1.ActionMeta:
     properties:
@@ -8074,9 +8112,10 @@ paths:
   /toolsets/{id}/_refreshSource:
     post:
       description: Capture the configured OpenAPI source and references into an editable
-        draft. If no draft exists, clone the newest live generation. Returns the draft
-        after refresh. Requires toolsets:update and connections:proxy on each connection
-        used to fetch a document.
+        draft. If no draft exists, clone the newest live generation. A source import
+        failure keeps the last successful snapshot and records diagnostics on the
+        draft generation. Returns the draft on success. Requires toolsets:update and
+        connections:proxy on each connection used to fetch a document.
       parameters:
       - description: ToolSet ID
         in: path
