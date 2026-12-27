@@ -73,7 +73,9 @@ func (t *ToolSet) GetResource() *toolsetschema.ToolSet {
 			Definition:         *t.definition.Clone(),
 		},
 		Status: (&toolsetschema.ToolSetStatus{
-			Release:           toolsetschema.ToolSetReleaseStatus{State: t.generation.State},
+			Release: toolsetschema.ToolSetReleaseStatus{
+				State: t.generation.State,
+			},
 			ImportDiagnostics: t.generation.ImportDiagnostics,
 		}).Clone(),
 	}

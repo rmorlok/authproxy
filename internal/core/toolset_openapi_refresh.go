@@ -67,10 +67,15 @@ func (s *service) RefreshToolSetSource(
 		return nil, err
 	}
 
-	snapshot, diagnosticCode, sourceErr := s.prepareOpenAPIRefresh(ctx, requestAuth, view)
+	snapshot, diagnosticCode, sourceErr := s.prepareOpenAPIRefresh(
+		ctx,
+		requestAuth,
+		view,
+	)
 	if sourceErr != nil && diagnosticCode == "" {
 		return nil, sourceErr
 	}
+	
 	// The fetch deadline can expire before the overall refresh deadline. Record
 	// its report only while the request still has time to commit.
 	if err := ctx.Err(); err != nil {
