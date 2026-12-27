@@ -35,7 +35,7 @@ func TestGetConnectorGeneration(t *testing.T) {
 	c, err := s.GetConnectorGeneration(context.Background(), id, generation)
 	require.NoError(t, err)
 	require.Equal(t, "test", c.GetLabels()["type"])
-	require.Equal(t, database.ConnectorStateDestroying, c.GetConnectorState())
+	require.Equal(t, database.ConnectorStateDestroying, c.GetState())
 	require.Equal(t, database.ConnectorGenerationStateActive, c.GetGenerationState())
 	require.Equal(t, resource.Status, c.GetResource().Status)
 }

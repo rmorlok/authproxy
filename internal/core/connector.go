@@ -103,8 +103,8 @@ func (c *Connector) GetGeneration() uint64 {
 	return c.ConnectorWithDefinition.Generation
 }
 
-// GetConnectorState returns the logical connector lifecycle observed at load time.
-func (c *Connector) GetConnectorState() database.ConnectorState {
+// GetState returns the logical connector lifecycle observed at load time.
+func (c *Connector) GetState() database.ConnectorState {
 	return c.ConnectorWithDefinition.State
 }
 

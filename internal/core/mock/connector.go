@@ -20,7 +20,7 @@ type Connector struct {
 	Namespace       string
 	Name            common.ResourceName
 	Generation      uint64
-	ConnectorState  database.ConnectorState
+	State           database.ConnectorState
 	GenerationState database.ConnectorGenerationState
 	Type            string
 	Hash            string
@@ -60,13 +60,13 @@ func singleGenerationConnectorState(state database.ConnectorGenerationState) dat
 	}
 }
 
-// GetConnectorState uses an explicit lifecycle for fixtures with multiple
+// GetState uses an explicit lifecycle for fixtures with multiple
 // generations or destruction in progress.
-func (m *Connector) GetConnectorState() database.ConnectorState {
-	if m.ConnectorState == "" {
+func (m *Connector) GetState() database.ConnectorState {
+	if m.State == "" {
 		return singleGenerationConnectorState(m.GenerationState)
 	}
-	return m.ConnectorState
+	return m.State
 }
 
 // GetGenerationState returns the release state of the mocked generation.
@@ -126,7 +126,7 @@ func (m *Connector) GetResource() *cschema.Connector {
 			Definition: definition,
 		},
 		Status: &cschema.ConnectorStatus{
-			State:   cschema.ConnectorState(m.GetConnectorState()),
+			State:   cschema.ConnectorState(m.GetState()),
 			Release: cschema.ConnectorReleaseStatus{State: observed},
 		},
 	}

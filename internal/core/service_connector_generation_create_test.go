@@ -75,7 +75,7 @@ func TestCreateConnector(t *testing.T) {
 		// The first unpublished generation makes its logical connector a draft.
 		require.Equal(t, fixedId, result.GetId())
 		require.Equal(t, uint64(1), result.GetGeneration())
-		require.Equal(t, database.ConnectorStateDraft, result.GetConnectorState())
+		require.Equal(t, database.ConnectorStateDraft, result.GetState())
 		require.Equal(t, database.ConnectorGenerationStateDraft, result.GetGenerationState())
 		require.Equal(t, "test", result.GetLabels()["env"])
 	})
@@ -244,7 +244,7 @@ func TestCreateDraftConnectorGeneration(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, id, result.GetId())
 		require.Equal(t, uint64(2), result.GetGeneration())
-		require.Equal(t, database.ConnectorStateActive, result.GetConnectorState())
+		require.Equal(t, database.ConnectorStateActive, result.GetState())
 		require.Equal(t, database.ConnectorGenerationStateDraft, result.GetGenerationState())
 	})
 

@@ -182,14 +182,14 @@ func TestConnector_SetGenerationState(t *testing.T) {
 	db.EXPECT().SetConnectorGenerationState(ctx, id, uint64(2), archived).Return(writeErr)
 	require.ErrorIs(t, c.SetGenerationState(ctx, archived), writeErr)
 	require.Equal(t, database.ConnectorGenerationStatePrimary, c.GetGenerationState())
-	require.Equal(t, database.ConnectorStateActive, c.GetConnectorState())
+	require.Equal(t, database.ConnectorStateActive, c.GetState())
 
 	// A failed read after commit must not expose an invented lifecycle.
 	db.EXPECT().SetConnectorGenerationState(ctx, id, uint64(2), archived).Return(nil)
 	db.EXPECT().GetConnectorGeneration(ctx, id, uint64(2)).Return(nil, database.ErrNotFound)
 	require.ErrorIs(t, c.SetGenerationState(ctx, archived), ErrNotFound)
 	require.Equal(t, database.ConnectorGenerationStatePrimary, c.GetGenerationState())
-	require.Equal(t, database.ConnectorStateActive, c.GetConnectorState())
+	require.Equal(t, database.ConnectorStateActive, c.GetState())
 
 	// A retry reads the complete joined result without decrypting an unchanged definition.
 	stored := c.ConnectorWithDefinition

@@ -17,8 +17,8 @@ type Connector interface {
 	GetNamespace() string
 	GetName() common.ResourceName
 	GetGeneration() uint64
-	// GetConnectorState reports the lifecycle shared by every generation.
-	GetConnectorState() database.ConnectorState
+	// GetState reports the lifecycle shared by every generation.
+	GetState() database.ConnectorState
 	// GetGenerationState reports the selected definition's release state.
 	GetGenerationState() database.ConnectorGenerationState
 	GetHash() string
