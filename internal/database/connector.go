@@ -34,8 +34,11 @@ const (
 // IsValidConnectorState reports whether state is a logical connector lifecycle state.
 func IsValidConnectorState[T string | ConnectorState](state T) bool {
 	switch ConnectorState(state) {
-	case ConnectorStateDraft, ConnectorStateActive, ConnectorStateArchived,
-		ConnectorStateDestroying, ConnectorStateDestroyed:
+	case ConnectorStateDraft,
+		ConnectorStateActive,
+		ConnectorStateArchived,
+		ConnectorStateDestroying,
+		ConnectorStateDestroyed:
 		return true
 	default:
 		return false
