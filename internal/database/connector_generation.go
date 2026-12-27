@@ -444,7 +444,12 @@ func (s *service) connectorStateFromGenerations(id apid.ID) sq.Sqlizer {
 // SetConnectorGenerationState forces the release state of one live generation.
 // Recompute availability and record one State change on the logical connector
 // after all release changes, including any superseded draft or primary.
-func (s *service) SetConnectorGenerationState(ctx context.Context, id apid.ID, generation uint64, state ConnectorGenerationState) error {
+func (s *service) SetConnectorGenerationState(
+	ctx context.Context,
+	id apid.ID,
+	generation uint64,
+	state ConnectorGenerationState,
+) error {
 	if id == apid.Nil {
 		return errors.New("connector generation id is required")
 	}
@@ -458,8 +463,14 @@ func (s *service) SetConnectorGenerationState(ctx context.Context, id apid.ID, g
 		var locked apid.ID
 		err := s.sq.Update(ConnectorsTable).
 			Set("updated_at", sq.Expr("updated_at")).
-			Where(sq.Eq{"id": id, "deleted_at": nil}).
-			Suffix("RETURNING id").RunWith(tx).QueryRowContext(ctx).Scan(&locked)
+			Where(sq.Eq{
+				"id":         id,
+				"deleted_at": nil,
+			}).
+			Suffix("RETURNING id").
+			RunWith(tx).
+			QueryRowContext(ctx).
+			Scan(&locked)
 		if errors.Is(err, sql.ErrNoRows) {
 			return ErrNotFound
 		}
@@ -470,10 +481,17 @@ func (s *service) SetConnectorGenerationState(ctx context.Context, id apid.ID, g
 		// The parent lock serializes every generation write. Check the target
 		// before retiring any other draft or primary on the same connector.
 		sqb := s.sq.RunWith(tx)
-		target := sq.Eq{"connector_id": id, "generation": generation, "deleted_at": nil}
+		target := sq.Eq{
+			"connector_id": id,
+			"generation":   generation,
+			"deleted_at":   nil,
+		}
 		var current ConnectorGenerationState
-		err = sqb.Select("state").From(ConnectorGenerationsTable).Where(target).
-			QueryRowContext(ctx).Scan(&current)
+		err = sqb.Select("state").
+			From(ConnectorGenerationsTable).
+			Where(target).
+			QueryRowContext(ctx).
+			Scan(&current)
 		if errors.Is(err, sql.ErrNoRows) {
 			return ErrNotFound
 		}
@@ -485,21 +503,28 @@ func (s *service) SetConnectorGenerationState(ctx context.Context, id apid.ID, g
 		changed := current != state
 		if changed {
 			if _, err := sqb.Update(ConnectorGenerationsTable).
-				Set("state", state).Set("updated_at", now).
+				Set("state", state).
+				Set("updated_at", now).
 				Where(target).ExecContext(ctx); err != nil {
 				return fmt.Errorf("failed to set connector generation state: %w", err)
 			}
 		}
 
 		// Forcing an existing draft can still retire a second draft.
-		if state == ConnectorGenerationStatePrimary || state == ConnectorGenerationStateDraft {
+		if state == ConnectorGenerationStatePrimary ||
+			state == ConnectorGenerationStateDraft {
 			retireTo := ConnectorGenerationStateActive
 			if state == ConnectorGenerationStateDraft {
 				retireTo = ConnectorGenerationStateArchived
 			}
 			result, err := sqb.Update(ConnectorGenerationsTable).
-				Set("state", retireTo).Set("updated_at", now).
-				Where(sq.Eq{"connector_id": id, "state": state, "deleted_at": nil}).
+				Set("state", retireTo).
+				Set("updated_at", now).
+				Where(sq.Eq{
+					"connector_id": id,
+					"state":        state,
+					"deleted_at":   nil,
+				}).
 				Where(sq.NotEq{"generation": generation}).
 				ExecContext(ctx)
 			if err != nil {
@@ -519,8 +544,15 @@ func (s *service) SetConnectorGenerationState(ctx context.Context, id apid.ID, g
 			s.sq.Update(ConnectorsTable).
 				Set("state", s.connectorStateFromGenerations(id)).
 				Set("updated_at", now).
-				Where(sq.Eq{"id": id, "deleted_at": nil}),
-			resourceChangeTarget{Kind: ResourceChangeKindConnector, ResourceId: id, Aspects: ResourceChangeAspectState},
+				Where(sq.Eq{
+					"id":         id,
+					"deleted_at": nil,
+				}),
+			resourceChangeTarget{
+				Kind:       ResourceChangeKindConnector,
+				ResourceId: id,
+				Aspects:    ResourceChangeAspectState,
+			},
 		)
 		return err
 	})
@@ -543,7 +575,10 @@ func (s *service) DeleteConnector(ctx context.Context, id apid.ID) error {
 				Set("state", ConnectorStateDestroyed).
 				Set("updated_at", now).
 				Set("deleted_at", now).
-				Where(sq.Eq{"id": id, "deleted_at": nil}),
+				Where(sq.Eq{
+					"id":         id,
+					"deleted_at": nil,
+				}),
 			resourceChangeTarget{
 				Kind:       ResourceChangeKindConnector,
 				ResourceId: id,
@@ -571,7 +606,11 @@ func (s *service) DeleteConnector(ctx context.Context, id apid.ID) error {
 	})
 }
 
-func (s *service) GetConnectorGenerationForState(ctx context.Context, id apid.ID, state ConnectorGenerationState) (*ConnectorWithDefinition, error) {
+func (s *service) GetConnectorGenerationForState(
+	ctx context.Context,
+	id apid.ID,
+	state ConnectorGenerationState,
+) (*ConnectorWithDefinition, error) {
 	var result ConnectorWithDefinition
 	err := s.selectConnectorGenerations().
 		Where(sq.Eq{
