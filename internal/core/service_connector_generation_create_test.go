@@ -19,7 +19,15 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func connectorResourceForMock(id apid.ID, generation uint64, state database.ConnectorGenerationState, labels map[string]string, definition cschema.ConnectorDefinition) *cschema.Connector {
+// connectorResourceForMock builds a generation whose release determines the
+// mock connector's lifecycle unless the fixture supplies an explicit status.
+func connectorResourceForMock(
+	id apid.ID,
+	generation uint64,
+	generationState database.ConnectorGenerationState,
+	labels map[string]string,
+	definition cschema.ConnectorDefinition,
+) *cschema.Connector {
 	return &cschema.Connector{
 		TypeMeta: meta.NewTypeMeta(cschema.ConnectorKind),
 		Metadata: meta.ObjectMeta{
@@ -29,10 +37,26 @@ func connectorResourceForMock(id apid.ID, generation uint64, state database.Conn
 			Labels:     labels,
 		},
 		Spec: cschema.ConnectorSpec{
-			Release:    cschema.ConnectorReleaseSpec{DesiredState: cschema.ConnectorReleaseState(state)},
+			Release:    cschema.ConnectorReleaseSpec{DesiredState: cschema.ConnectorReleaseState(generationState)},
 			Definition: definition,
 		},
 	}
+}
+
+// activeConnectorDraftForMock represents a draft alongside an existing primary.
+// The primary keeps the connector active even when reading the draft directly.
+func activeConnectorDraftForMock(
+	id apid.ID,
+	generation uint64,
+	labels map[string]string,
+	definition cschema.ConnectorDefinition,
+) *cschema.Connector {
+	draft := connectorResourceForMock(id, generation, database.ConnectorGenerationStateDraft, labels, definition)
+	draft.Status = &cschema.ConnectorStatus{
+		State:   cschema.ConnectorStateActive,
+		Release: cschema.ConnectorReleaseStatus{State: cschema.ConnectorReleaseStateDraft},
+	}
+	return draft
 }
 
 func TestCreateConnector(t *testing.T) {
@@ -227,18 +251,10 @@ func TestCreateDraftConnectorGeneration(t *testing.T) {
 
 		// The newly created draft shares the lifecycle of its existing primary.
 		newLabels := map[string]string{"env": "staging"}
-		draft := connectorResourceForMock(id, 2, database.ConnectorGenerationStateDraft, newLabels, cschema.ConnectorDefinition{
-			DisplayName: "Updated Def",
-		})
-		draft.Status = &cschema.ConnectorStatus{
-			State:   cschema.ConnectorStateActive,
-			Release: cschema.ConnectorReleaseStatus{State: cschema.ConnectorReleaseStateDraft},
-		}
-		mock.MockConnectorRetrival(ctx, db, e, draft)
-
 		definition := &cschema.ConnectorDefinition{
 			DisplayName: "Updated Def",
 		}
+		mock.MockConnectorRetrival(ctx, db, e, activeConnectorDraftForMock(id, 2, newLabels, *definition))
 
 		result, err := s.CreateDraftConnectorGeneration(ctx, id, definition, newLabels, nil)
 		require.NoError(t, err)
@@ -294,15 +310,15 @@ func TestCreateDraftConnectorGeneration(t *testing.T) {
 			UpsertConnectorGeneration(gomock.Any(), gomock.Any()).
 			Return(nil)
 
-		// Re-fetch
-		mock.MockConnectorRetrival(ctx, db, e, connectorResourceForMock(id, 4, database.ConnectorGenerationStateDraft, map[string]string{"type": "original"}, cschema.ConnectorDefinition{
-			DisplayName: "Latest Connector",
-		}))
+		// Cloning the primary adds a draft without changing the connector lifecycle.
+		mock.MockConnectorRetrival(ctx, db, e, activeConnectorDraftForMock(id, 4, map[string]string{"type": "original"}, *latestDef))
 
 		result, err := s.CreateDraftConnectorGeneration(ctx, id, nil, nil, nil)
 		require.NoError(t, err)
 		require.Equal(t, id, result.GetId())
 		require.Equal(t, uint64(4), result.GetGeneration())
+		require.Equal(t, database.ConnectorStateActive, result.GetState())
+		require.Equal(t, database.ConnectorGenerationStateDraft, result.GetGenerationState())
 		require.Equal(t, "Latest Connector", result.GetDefinition().DisplayName)
 		require.Equal(t, "original", result.GetLabels()["type"])
 	})

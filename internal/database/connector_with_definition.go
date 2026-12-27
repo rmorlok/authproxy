@@ -22,7 +22,7 @@ import (
  */
 
 // ConnectorWithDefinition combines a logical connector with one of its
-// generations. ConnectorState is server-owned and shared across generations.
+// generations. State is the server-owned lifecycle shared by all generations.
 // GenerationState describes the release of the selected definition.
 type ConnectorWithDefinition struct {
 	Id                     apid.ID

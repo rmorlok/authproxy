@@ -185,20 +185,18 @@ func TestUpdateDraftConnectorGeneration(t *testing.T) {
 			UpsertConnectorGeneration(gomock.Any(), gomock.Any()).
 			Return(nil)
 
-		// Re-fetch
+		// Editing the draft preserves the lifecycle of the published connector.
 		newLabels := map[string]string{"env": "new"}
-		mock.MockConnectorRetrival(ctx, db, e, connectorResourceForMock(id, 2, database.ConnectorGenerationStateDraft, newLabels, cschema.ConnectorDefinition{
-			DisplayName: "Updated",
-		}))
-
 		definition := &cschema.ConnectorDefinition{
 			DisplayName: "Updated",
 		}
+		mock.MockConnectorRetrival(ctx, db, e, activeConnectorDraftForMock(id, 2, newLabels, *definition))
 
 		result, err := s.UpdateDraftConnectorGeneration(ctx, id, 2, definition, newLabels, nil)
 		require.NoError(t, err)
 		require.Equal(t, id, result.GetId())
 		require.Equal(t, uint64(2), result.GetGeneration())
+		require.Equal(t, database.ConnectorStateActive, result.GetState())
 		require.Equal(t, database.ConnectorGenerationStateDraft, result.GetGenerationState())
 		require.Equal(t, "new", result.GetLabels()["env"])
 	})
@@ -357,10 +355,12 @@ func TestGetOrCreateDraftConnectorGeneration(t *testing.T) {
 			DecryptString(gomock.Any(), encryptedDef).
 			Return(string(defJson), nil)
 
+		// Reading the existing draft returns the shared active lifecycle.
 		result, err := s.GetOrCreateDraftConnectorGeneration(ctx, id)
 		require.NoError(t, err)
 		require.Equal(t, id, result.GetId())
 		require.Equal(t, uint64(2), result.GetGeneration())
+		require.Equal(t, database.ConnectorStateActive, result.GetState())
 		require.Equal(t, database.ConnectorGenerationStateDraft, result.GetGenerationState())
 	})
 
@@ -410,15 +410,14 @@ func TestGetOrCreateDraftConnectorGeneration(t *testing.T) {
 			UpsertConnectorGeneration(gomock.Any(), gomock.Any()).
 			Return(nil)
 
-		// Re-fetch
-		mock.MockConnectorRetrival(ctx, db, e, connectorResourceForMock(id, 4, database.ConnectorGenerationStateDraft, map[string]string{"env": "prod"}, cschema.ConnectorDefinition{
-			DisplayName: "Latest Generation",
-		}))
+		// Generation 3 remains primary when a new draft is created.
+		mock.MockConnectorRetrival(ctx, db, e, activeConnectorDraftForMock(id, 4, map[string]string{"env": "prod"}, *latestDef))
 
 		result, err := s.GetOrCreateDraftConnectorGeneration(ctx, id)
 		require.NoError(t, err)
 		require.Equal(t, id, result.GetId())
 		require.Equal(t, uint64(4), result.GetGeneration())
+		require.Equal(t, database.ConnectorStateActive, result.GetState())
 		require.Equal(t, database.ConnectorGenerationStateDraft, result.GetGenerationState())
 		require.Equal(t, "prod", result.GetLabels()["env"])
 	})

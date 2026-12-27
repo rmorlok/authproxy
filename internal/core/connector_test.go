@@ -201,6 +201,10 @@ func TestConnector_SetGenerationState(t *testing.T) {
 	db.EXPECT().GetConnectorGeneration(ctx, id, uint64(2)).Return(&stored, nil)
 	require.NoError(t, c.SetGenerationState(ctx, archived))
 	require.Equal(t, stored, c.ConnectorWithDefinition)
+
+	// The refreshed accessors and API fields must agree even when the states differ.
+	require.Equal(t, database.ConnectorStateDraft, c.GetState())
+	require.Equal(t, database.ConnectorGenerationStateArchived, c.GetGenerationState())
 	resource := c.GetResource()
 	require.Equal(t, cschema.ConnectorReleaseStateArchived, resource.Status.Release.State)
 	require.Equal(t, cschema.ConnectorStateDraft, resource.Status.State)
