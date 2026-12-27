@@ -54,7 +54,7 @@ func TestConnectorDestroyLifecycle(t *testing.T) {
 	} {
 		cv, err := db.GetConnectorGeneration(ctx, id, uint64(gen+1))
 		require.NoError(t, err)
-		require.Equal(t, ConnectorStateDestroying, cv.ConnectorState)
+		require.Equal(t, ConnectorStateDestroying, cv.State)
 		require.Equal(t, state, cv.GenerationState)
 		require.False(t, cv.EncryptedDefinition.IsZero())
 		require.True(t, prepared.Truncate(time.Microsecond).Equal(cv.UpdatedAt))
@@ -108,7 +108,7 @@ func TestConnectorDestroyLifecycle(t *testing.T) {
 	require.ErrorIs(t, db.CreateConnection(ctx, conn), ErrNotFound)
 	survivor, err := db.GetConnectorGeneration(ctx, other, 1)
 	require.NoError(t, err)
-	require.Equal(t, ConnectorStateDraft, survivor.ConnectorState)
+	require.Equal(t, ConnectorStateDraft, survivor.State)
 	require.Equal(t, ConnectorGenerationStateDraft, survivor.GenerationState)
 
 	// A legacy delete may leave a connection or an unarchived generation.
@@ -145,7 +145,7 @@ func TestConnectorDestroyWithoutPrimary(t *testing.T) {
 			}
 			stored, err := db.GetConnectorGeneration(ctx, id, 1)
 			require.NoError(t, err)
-			require.Equal(t, state, stored.ConnectorState)
+			require.Equal(t, state, stored.State)
 
 			// Admission remains open until preparation, even without a primary.
 			pinned := &Connection{
@@ -163,7 +163,7 @@ func TestConnectorDestroyWithoutPrimary(t *testing.T) {
 			require.NoError(t, db.SetConnectorGenerationState(ctx, id, 1, ConnectorGenerationStateArchived))
 			stored, err = db.GetConnectorGeneration(ctx, id, 1)
 			require.NoError(t, err)
-			require.Equal(t, ConnectorStateDestroying, stored.ConnectorState)
+			require.Equal(t, ConnectorStateDestroying, stored.State)
 			require.ErrorIs(t, db.FinalizeConnectorDestroy(ctx, id), ErrConnectorNotRetired)
 			require.NoError(t, db.DeleteConnection(ctx, pinned.Id))
 			require.NoError(t, db.FinalizeConnectorDestroy(ctx, id))
@@ -250,7 +250,7 @@ func TestConnectorDestroyRollback(t *testing.T) {
 	setOutbox(true)
 	stored, err := db.GetConnectorGeneration(ctx, id, 1)
 	require.NoError(t, err)
-	require.Equal(t, ConnectorStateActive, stored.ConnectorState)
+	require.Equal(t, ConnectorStateActive, stored.State)
 	require.Equal(t, ConnectorGenerationStatePrimary, stored.GenerationState)
 	require.ErrorIs(t, db.FinalizeConnectorDestroy(ctx, id), ErrProtected)
 
@@ -265,7 +265,7 @@ func TestConnectorDestroyRollback(t *testing.T) {
 	setOutbox(true)
 	stored, err = db.GetConnectorGeneration(ctx, id, 1)
 	require.NoError(t, err)
-	require.Equal(t, ConnectorStateDestroying, stored.ConnectorState)
+	require.Equal(t, ConnectorStateDestroying, stored.State)
 	require.Equal(t, ConnectorGenerationStateArchived, stored.GenerationState)
 	require.NoError(t, db.FinalizeConnectorDestroy(ctx, id))
 }
