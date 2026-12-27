@@ -188,6 +188,13 @@ Resource metrics are computed from periodic app-metrics resource samples.
 | `resources.namespaces` | `count` | `state`, `namespace` |
 | `resources.rate_limits` | `count` | `mode`, `namespace` |
 
+Grouping `resources.connectors` by `state` counts each connector once by its
+[lifecycle](/reference/api/#connector-lifecycle-and-release-state) (`status.state`).
+Grouping `resources.connector_generations` by `state` counts each generation by
+its release state (`status.release.state`). A connector with a primary and a
+newer draft contributes one `active` connector, one `primary` generation and
+one `draft` generation.
+
 Resource metrics are gauges. Each bucket reports the counts from the most
 recent snapshot taken before the bucket ends, so a value carries forward
 into buckets that have no snapshot of their own. This covers steps shorter

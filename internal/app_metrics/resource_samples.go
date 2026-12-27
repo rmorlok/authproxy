@@ -65,23 +65,23 @@ type ActorResourceSample struct {
 	ResourceDeletedAt *time.Time
 }
 
-// ConnectorResourceSample is a point-in-time snapshot of a connector collapsed
-// across generations.
+// ConnectorResourceSample records one logical connector's lifecycle. The
+// generation number identifies the definition selected by the connector list.
 type ConnectorResourceSample struct {
 	SampledAt           time.Time
 	ResourceType        string
 	ResourceID          apid.ID
 	Namespace           string
 	Labels              database.Labels
-	State               database.ConnectorGenerationState
+	State               database.ConnectorState
 	ConnectorGeneration uint64
 	ResourceCreatedAt   time.Time
 	ResourceUpdatedAt   time.Time
 	ResourceDeletedAt   *time.Time
 }
 
-// ConnectorGenerationResourceSample is a point-in-time snapshot of a connector
-// generation.
+// ConnectorGenerationResourceSample records the release state of one generation
+// identified by its connector ID and generation number.
 type ConnectorGenerationResourceSample struct {
 	SampledAt           time.Time
 	ResourceType        string

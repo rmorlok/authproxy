@@ -11,6 +11,7 @@ import (
 	"github.com/rmorlok/authproxy/internal/apctx"
 	"github.com/rmorlok/authproxy/internal/apid"
 	"github.com/rmorlok/authproxy/internal/database"
+	"github.com/rmorlok/authproxy/internal/encfield"
 	"github.com/rmorlok/authproxy/internal/schema/common"
 	sconfig "github.com/rmorlok/authproxy/internal/schema/config"
 	rlschema "github.com/rmorlok/authproxy/internal/schema/resources/rate_limit"
@@ -19,8 +20,10 @@ import (
 	clock "k8s.io/utils/clock/testing"
 )
 
+// TestResourceSnapshotTask_CreatesSamplesAndIsIdempotent checks that re-running a
+// snapshot preserves one sample for each resource and each connector generation.
 func TestResourceSnapshotTask_CreatesSamplesAndIsIdempotent(t *testing.T) {
-	ctx, mainDB, rawDB, store, retriever, handler := newResourceSnapshotTestHarness(t)
+	ctx, mainDB, _, store, retriever, handler := newResourceSnapshotTestHarness(t)
 	now := time.Date(2026, time.May, 29, 12, 7, 0, 0, time.UTC)
 	sampledAt := time.Date(2026, time.May, 29, 12, 0, 0, 0, time.UTC)
 	ctx = apctx.NewBuilder(ctx).WithClock(clock.NewFakeClock(now)).Build()
@@ -45,8 +48,10 @@ func TestResourceSnapshotTask_CreatesSamplesAndIsIdempotent(t *testing.T) {
 		Labels:              database.Labels{"connector": "crm"},
 	}))
 
+	// A draft alongside a primary leaves the connector active.
 	connectorResourceID := apid.New(apid.PrefixConnector)
-	insertConnectorGeneration(t, rawDB, connectorResourceID, "root.metrics", 1, database.ConnectorGenerationStatePrimary)
+	insertConnectorGeneration(t, ctx, mainDB, connectorResourceID, 1, database.ConnectorGenerationStatePrimary)
+	insertConnectorGeneration(t, ctx, mainDB, connectorResourceID, 2, database.ConnectorGenerationStateDraft)
 
 	rateLimitID := apid.New(apid.PrefixRateLimit)
 	require.NoError(t, mainDB.CreateRateLimit(ctx, &database.RateLimit{
@@ -56,6 +61,7 @@ func TestResourceSnapshotTask_CreatesSamplesAndIsIdempotent(t *testing.T) {
 		Labels:     database.Labels{"scope": "proxy"},
 	}))
 
+	// Run both entry points in the same interval to exercise sample replacement.
 	require.NoError(t, handler.runResourceSnapshotTask(ctx, asynq.NewTask(taskTypeResourceSnapshot, nil)))
 	require.NoError(t, handler.SnapshotResources(ctx, now))
 
@@ -78,19 +84,25 @@ func TestResourceSnapshotTask_CreatesSamplesAndIsIdempotent(t *testing.T) {
 	require.Equal(t, "user-123", actorSamples[0].ExternalID)
 	require.Equal(t, "platform", actorSamples[0].Labels["team"])
 
+	// One connector sample records the lifecycle and points to the primary.
 	connectorSamples := listConnectorSamples(t, retriever, ctx, sampledAt)
 	require.Len(t, connectorSamples, 1)
 	require.Equal(t, connectorResourceID, connectorSamples[0].ResourceID)
 	require.Equal(t, sampledAt, connectorSamples[0].SampledAt)
 	require.Equal(t, "root.metrics", connectorSamples[0].Namespace)
-	require.Equal(t, database.ConnectorGenerationStatePrimary, connectorSamples[0].State)
+	require.Equal(t, database.ConnectorStateActive, connectorSamples[0].State)
 	require.Equal(t, uint64(1), connectorSamples[0].ConnectorGeneration)
 
+	// Both generations keep their own release state, regardless of retrieval order.
 	connectorGenerationSamples := listConnectorGenerationSamples(t, retriever, ctx, sampledAt)
-	require.Len(t, connectorGenerationSamples, 1)
-	require.Equal(t, connectorResourceID, connectorGenerationSamples[0].ResourceID)
-	require.Equal(t, uint64(1), connectorGenerationSamples[0].ConnectorGeneration)
-	require.Equal(t, database.ConnectorGenerationStatePrimary, connectorGenerationSamples[0].State)
+	require.Len(t, connectorGenerationSamples, 2)
+	releases := make(map[uint64]database.ConnectorGenerationState)
+	for _, sample := range connectorGenerationSamples {
+		require.Equal(t, connectorResourceID, sample.ResourceID)
+		releases[sample.ConnectorGeneration] = sample.State
+	}
+	require.Equal(t, database.ConnectorGenerationStatePrimary, releases[1])
+	require.Equal(t, database.ConnectorGenerationStateDraft, releases[2])
 
 	namespaceSamples := listNamespaceSamples(t, retriever, ctx, sampledAt)
 	require.Contains(t, namespaceSampleIDs(namespaceSamples), "root.metrics")
@@ -106,7 +118,7 @@ func TestResourceSnapshotTask_CreatesSamplesAndIsIdempotent(t *testing.T) {
 }
 
 func TestResourceSnapshotTask_DeletedResourcesDoNotAppearInLaterSlices(t *testing.T) {
-	ctx, mainDB, rawDB, _, retriever, handler := newResourceSnapshotTestHarness(t)
+	ctx, mainDB, _, _, retriever, handler := newResourceSnapshotTestHarness(t)
 	firstClock := clock.NewFakeClock(time.Date(2026, time.May, 29, 12, 7, 0, 0, time.UTC))
 	ctx = apctx.NewBuilder(ctx).WithClock(firstClock).Build()
 	firstSampledAt := time.Date(2026, time.May, 29, 12, 0, 0, 0, time.UTC)
@@ -129,7 +141,7 @@ func TestResourceSnapshotTask_DeletedResourcesDoNotAppearInLaterSlices(t *testin
 	}))
 
 	connectorResourceID := apid.New(apid.PrefixConnector)
-	insertConnectorGeneration(t, rawDB, connectorResourceID, "root.metrics", 1, database.ConnectorGenerationStatePrimary)
+	insertConnectorGeneration(t, ctx, mainDB, connectorResourceID, 1, database.ConnectorGenerationStatePrimary)
 
 	require.NoError(t, mainDB.EnsureNamespaceByPath(ctx, "root.metrics.deleted"))
 
@@ -274,7 +286,7 @@ func TestResourceSnapshotTask_ReadsEachRowOnceByKey(t *testing.T) {
 		// Each connector has one generation, so it yields one connector sample and one
 		// generation sample.
 		connectorID := apid.New(apid.PrefixConnector)
-		insertConnectorGeneration(t, rawDB, connectorID, "root.metrics", 1, database.ConnectorGenerationStatePrimary)
+		insertConnectorGeneration(t, createdCtx, mainDB, connectorID, 1, database.ConnectorGenerationStatePrimary)
 		connectors[connectorID] = true
 	}
 
@@ -347,28 +359,28 @@ func newResourceSnapshotTestHarness(t testing.TB) (
 	return context.Background(), mainDB, rawDB, resourceStore, resourceRetriever, handler
 }
 
+// insertConnectorGeneration uses the normal write path so snapshot fixtures
+// derive their lifecycle from all generations just as production connectors do.
 func insertConnectorGeneration(
 	t testing.TB,
-	rawDB *sql.DB,
+	ctx context.Context,
+	db database.DB,
 	id apid.ID,
-	namespace string,
 	generation uint64,
 	state database.ConnectorGenerationState,
 ) {
 	t.Helper()
-	definitionID := apid.New(apid.PrefixConnectorGeneration)
-	_, err := rawDB.Exec(fmt.Sprintf(`
-INSERT INTO connectors
-(id, namespace, name, labels, created_at, updated_at)
-VALUES
-('%s', '%s', '%s', '{"type":"test"}', '2026-05-29 12:00:00', '2026-05-29 12:00:00');
-
-INSERT INTO connector_generations
-(id, connector_id, generation, state, encrypted_definition, created_at, updated_at)
-VALUES
-('%s', '%s', %d, '%s', '{"id":"dek_test","d":"encrypted-def"}', '2026-05-29 12:00:00', '2026-05-29 12:00:00')
-`, id, namespace, id, definitionID, id, generation, state))
-	require.NoError(t, err)
+	require.NoError(t, db.UpsertConnectorGeneration(ctx, &database.ConnectorWithDefinition{
+		Id:              id,
+		Namespace:       "root.metrics",
+		Generation:      generation,
+		GenerationState: state,
+		Labels:          database.Labels{"type": "test"},
+		EncryptedDefinition: encfield.EncryptedField{
+			ID:   apid.New(apid.PrefixDataEncryptionKey),
+			Data: "encrypted-def",
+		},
+	}))
 }
 
 func validSnapshotRateLimitDef() rlschema.RateLimitSpec {

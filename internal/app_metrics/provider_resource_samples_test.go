@@ -164,13 +164,14 @@ func TestResourceSamples_AdditionalSamples_IdempotentAndQueryable(t *testing.T) 
 	createdAt := sampledAt.Add(-time.Hour)
 	updatedAt := sampledAt.Add(-time.Minute)
 
+	// Publishing a later generation replaces the draft connector sample in this interval.
 	require.NoError(t, resourceStore.StoreConnectorResourceSamples(ctx, []*ConnectorResourceSample{
 		{
 			SampledAt:           sampledAt,
 			ResourceID:          connectorID,
 			Namespace:           "root.acme",
 			Labels:              database.Labels{"env": "prod", "kind": "connector"},
-			State:               database.ConnectorGenerationStateDraft,
+			State:               database.ConnectorStateDraft,
 			ConnectorGeneration: 1,
 			ResourceCreatedAt:   createdAt,
 			ResourceUpdatedAt:   updatedAt,
@@ -182,7 +183,7 @@ func TestResourceSamples_AdditionalSamples_IdempotentAndQueryable(t *testing.T) 
 			ResourceID:          connectorID,
 			Namespace:           "root.acme",
 			Labels:              database.Labels{"env": "prod", "kind": "connector"},
-			State:               database.ConnectorGenerationStatePrimary,
+			State:               database.ConnectorStateActive,
 			ConnectorGeneration: 2,
 			ResourceCreatedAt:   createdAt,
 			ResourceUpdatedAt:   sampledAt,
@@ -196,9 +197,10 @@ func TestResourceSamples_AdditionalSamples_IdempotentAndQueryable(t *testing.T) 
 	require.NoError(t, err)
 	require.Len(t, connectorSamples, 1)
 	require.Equal(t, ResourceTypeConnector, connectorSamples[0].ResourceType)
-	require.Equal(t, database.ConnectorGenerationStatePrimary, connectorSamples[0].State)
+	require.Equal(t, database.ConnectorStateActive, connectorSamples[0].State)
 	require.Equal(t, uint64(2), connectorSamples[0].ConnectorGeneration)
 
+	// The primary release remains independently queryable by generation.
 	require.NoError(t, resourceStore.StoreConnectorGenerationResourceSamples(ctx, []*ConnectorGenerationResourceSample{
 		{
 			SampledAt:           sampledAt,

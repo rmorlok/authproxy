@@ -196,6 +196,8 @@ func (h *ResourceSnapshotTaskHandler) snapshotConnections(ctx context.Context, s
 	return total, nil
 }
 
+// snapshotConnectors records the shared lifecycle once per live connector,
+// alongside the generation selected for display at sample time.
 func (h *ResourceSnapshotTaskHandler) snapshotConnectors(ctx context.Context, sampledAt time.Time) (int, error) {
 	total := 0
 	err := h.db.ListConnectorsBuilder().
@@ -203,15 +205,13 @@ func (h *ResourceSnapshotTaskHandler) snapshotConnectors(ctx context.Context, sa
 		Enumerate(ctx, func(page pagination.PageResult[database.ConnectorWithDefinition]) (pagination.KeepGoing, error) {
 			samples := make([]*ConnectorResourceSample, 0, len(page.Results))
 			for _, connector := range page.Results {
-				connector := connector
 				samples = append(samples, &ConnectorResourceSample{
-					SampledAt:    sampledAt,
-					ResourceType: ResourceTypeConnector,
-					ResourceID:   connector.Id,
-					Namespace:    connector.Namespace,
-					Labels:       connector.Labels,
-					// Preserve the release state tracked by historical samples.
-					State:               connector.GenerationState,
+					SampledAt:           sampledAt,
+					ResourceType:        ResourceTypeConnector,
+					ResourceID:          connector.Id,
+					Namespace:           connector.Namespace,
+					Labels:              connector.Labels,
+					State:               connector.ConnectorState,
 					ConnectorGeneration: connector.Generation,
 					ResourceCreatedAt:   connector.CreatedAt,
 					ResourceUpdatedAt:   connector.UpdatedAt,
@@ -230,6 +230,7 @@ func (h *ResourceSnapshotTaskHandler) snapshotConnectors(ctx context.Context, sa
 	return total, nil
 }
 
+// snapshotConnectorGenerations records each live generation's own release state.
 func (h *ResourceSnapshotTaskHandler) snapshotConnectorGenerations(ctx context.Context, sampledAt time.Time) (int, error) {
 	total := 0
 	err := h.db.ListConnectorGenerationsBuilder().
@@ -237,7 +238,6 @@ func (h *ResourceSnapshotTaskHandler) snapshotConnectorGenerations(ctx context.C
 		Enumerate(ctx, func(page pagination.PageResult[database.ConnectorWithDefinition]) (pagination.KeepGoing, error) {
 			samples := make([]*ConnectorGenerationResourceSample, 0, len(page.Results))
 			for _, connectorGeneration := range page.Results {
-				connectorGeneration := connectorGeneration
 				samples = append(samples, &ConnectorGenerationResourceSample{
 					SampledAt:           sampledAt,
 					ResourceType:        ResourceTypeConnectorGeneration,
