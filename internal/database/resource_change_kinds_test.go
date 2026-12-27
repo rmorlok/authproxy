@@ -259,6 +259,21 @@ func TestEveryResourceKindRecordsChanges(t *testing.T) {
 		require.NoError(t, f.s.UpsertConnectorGeneration(f.ctx, generation2))
 		require.Equal(t, []ResourceChangeRecord{at(aSpec), at(aSpec | aState)}, drain())
 
+		// Demoting the last primary changes availability once, even on retry.
+		require.NoError(t, f.s.SetConnectorGenerationState(f.ctx, id, 2, ConnectorGenerationStateActive))
+		require.NoError(t, f.s.SetConnectorGenerationState(f.ctx, id, 2, ConnectorGenerationStateActive))
+		require.Equal(t, []ResourceChangeRecord{at(aState)}, drain())
+
+		// Creating a new draft reopens the archived connector for editing.
+		// Publish it with an upsert and confirm both changes are reported.
+		next := testConnectorWithDefinition(id, "root.team", "", 3)
+		require.NoError(t, f.s.UpsertConnectorGeneration(f.ctx, next))
+		require.Equal(t, ConnectorStateDraft, next.ConnectorState)
+		next.GenerationState = ConnectorGenerationStatePrimary
+		require.NoError(t, f.s.UpsertConnectorGeneration(f.ctx, next))
+		require.Equal(t, ConnectorStateActive, next.ConnectorState)
+		require.Equal(t, []ResourceChangeRecord{at(aSpec | aState), at(aSpec | aState)}, drain())
+
 		// Deleting records the deletion.
 		require.NoError(t, f.s.DeleteConnector(f.ctx, id))
 		require.Equal(t, []ResourceChangeRecord{at(aDeleted)}, drain())

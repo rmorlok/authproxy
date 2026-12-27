@@ -94,7 +94,8 @@ type ConnectorReleaseStatusJson struct {
 
 // ConnectorStatusJson distinguishes the shared lifecycle from each generation's release.
 type ConnectorStatusJson struct {
-	State   string                     `json:"state" binding:"required" enums:"active,destroying,destroyed"`
+	// A primary generation makes the connector active until destruction starts.
+	State   string                     `json:"state" binding:"required" enums:"draft,active,archived,destroying,destroyed"`
 	Release ConnectorReleaseStatusJson `json:"release" binding:"required"`
 }
 

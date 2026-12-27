@@ -11,6 +11,7 @@ import {
   ConnectionState,
   Connector,
   ConnectorReleaseState,
+  ConnectorState,
   Notification,
   NotificationLevel,
   NotificationState,
@@ -58,7 +59,7 @@ export const connectorFixture = (options: ConnectorFixtureOptions = {}): Connect
         } : {}),
       },
     },
-    status: { release: { state: ConnectorReleaseState.ACTIVE } },
+    status: { state: ConnectorState.ACTIVE, release: { state: ConnectorReleaseState.PRIMARY } },
   };
 };
 

@@ -72,10 +72,10 @@ func TestCreateConnector(t *testing.T) {
 
 		result, err := s.CreateConnector(ctx, resource)
 		require.NoError(t, err)
-		// An unpublished draft belongs to an active logical connector.
+		// The first unpublished generation makes its logical connector a draft.
 		require.Equal(t, fixedId, result.GetId())
 		require.Equal(t, uint64(1), result.GetGeneration())
-		require.Equal(t, database.ConnectorStateActive, result.GetConnectorState())
+		require.Equal(t, database.ConnectorStateDraft, result.GetConnectorState())
 		require.Equal(t, database.ConnectorGenerationStateDraft, result.GetGenerationState())
 		require.Equal(t, "test", result.GetLabels()["env"])
 	})
@@ -225,11 +225,16 @@ func TestCreateDraftConnectorGeneration(t *testing.T) {
 			UpsertConnectorGeneration(gomock.Any(), gomock.Any()).
 			Return(nil)
 
-		// Re-fetch
+		// The newly created draft shares the lifecycle of its existing primary.
 		newLabels := map[string]string{"env": "staging"}
-		mock.MockConnectorRetrival(ctx, db, e, connectorResourceForMock(id, 2, database.ConnectorGenerationStateDraft, newLabels, cschema.ConnectorDefinition{
+		draft := connectorResourceForMock(id, 2, database.ConnectorGenerationStateDraft, newLabels, cschema.ConnectorDefinition{
 			DisplayName: "Updated Def",
-		}))
+		})
+		draft.Status = &cschema.ConnectorStatus{
+			State:   cschema.ConnectorStateActive,
+			Release: cschema.ConnectorReleaseStatus{State: cschema.ConnectorReleaseStateDraft},
+		}
+		mock.MockConnectorRetrival(ctx, db, e, draft)
 
 		definition := &cschema.ConnectorDefinition{
 			DisplayName: "Updated Def",
@@ -239,6 +244,7 @@ func TestCreateDraftConnectorGeneration(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, id, result.GetId())
 		require.Equal(t, uint64(2), result.GetGeneration())
+		require.Equal(t, database.ConnectorStateActive, result.GetConnectorState())
 		require.Equal(t, database.ConnectorGenerationStateDraft, result.GetGenerationState())
 	})
 

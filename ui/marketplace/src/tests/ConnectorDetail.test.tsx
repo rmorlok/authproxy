@@ -8,6 +8,7 @@ import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, describe, expect, test, vi } from 'vitest';
 import {
   Connector,
+  ConnectorState,
   API_VERSION,
   CONNECTOR_KIND,
   connections,
@@ -131,6 +132,19 @@ describe('ConnectorDetail', () => {
         {returnToUrl: `${window.location.origin}/connections`},
       );
     });
+  });
+
+  test('does not offer setup from a saved link once destruction starts', () => {
+    // The primary may still be visible while the connector is being retired.
+    const retiring = {...connector, status: {...connector.status, state: ConnectorState.DESTROYING}};
+    renderConnectorDetail({
+      connectors: { items: [retiring], status: 'succeeded', error: null },
+      connections: baseConnectionsState,
+    });
+
+    // A direct link must honor the same availability rule as the catalog.
+    expect(screen.getByText('Connector not found.')).toBeInTheDocument();
+    expect(screen.queryByRole('button', {name: 'Connect'})).not.toBeInTheDocument();
   });
 
   test('renders a not found state when the connector is unavailable', () => {

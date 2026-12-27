@@ -47,7 +47,6 @@ func MockConnectorRetrival(ctx context.Context, dbMock *mockDb.MockDB, e *mockE.
 	row := database.ConnectorWithDefinition{
 		Id:              c.GetId(),
 		Generation:      c.Metadata.Generation,
-		ConnectorState:  database.ConnectorStateActive,
 		GenerationState: database.ConnectorGenerationStatePrimary,
 		Labels:          c.Metadata.Labels,
 		Annotations:     c.Metadata.Annotations,
@@ -56,13 +55,15 @@ func MockConnectorRetrival(ctx context.Context, dbMock *mockDb.MockDB, e *mockE.
 		row.GenerationState = database.ConnectorGenerationState(c.Spec.Release.DesiredState)
 	}
 	// An observed generation may have been retired since publication.
-	if c.Status != nil {
-		if c.Status.State != "" {
-			row.ConnectorState = database.ConnectorState(c.Status.State)
-		}
-		if c.Status.Release.State != "" {
-			row.GenerationState = database.ConnectorGenerationState(c.Status.Release.State)
-		}
+	if c.Status != nil && c.Status.Release.State != "" {
+		row.GenerationState = database.ConnectorGenerationState(c.Status.Release.State)
+	}
+	// A fixture without explicit status describes a single generation. Supply
+	// status.state when other generations also determine availability.
+	if c.Status != nil && c.Status.State != "" {
+		row.ConnectorState = database.ConnectorState(c.Status.State)
+	} else {
+		row.ConnectorState = singleGenerationConnectorState(row.GenerationState)
 	}
 	mockConnectorDefinitionRetrieval(ctx, dbMock, e, row, &c.Spec.Definition)
 }

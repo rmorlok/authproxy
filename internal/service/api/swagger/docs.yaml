@@ -843,8 +843,12 @@ definitions:
       release:
         $ref: '#/definitions/openapi.ConnectorReleaseStatusJson'
       state:
+        description: A primary generation makes the connector active until destruction
+          starts.
         enum:
+        - draft
         - active
+        - archived
         - destroying
         - destroyed
         type: string
@@ -5665,22 +5669,15 @@ paths:
         in: query
         name: limit
         type: integer
-      - description: Filter by generation release state
-        enum:
-        - draft
-        - primary
-        - active
-        - archived
-        in: query
-        name: state
-        type: string
       - description: Filter by connector lifecycle state
         enum:
+        - draft
         - active
+        - archived
         - destroying
         - destroyed
         in: query
-        name: connectorState
+        name: state
         type: string
       - description: Filter by namespace
         in: query
@@ -5998,14 +5995,6 @@ paths:
         - archived
         in: query
         name: state
-        type: string
-      - description: Filter by connector lifecycle state
-        enum:
-        - active
-        - destroying
-        - destroyed
-        in: query
-        name: connectorState
         type: string
       - description: Filter by namespace
         in: query

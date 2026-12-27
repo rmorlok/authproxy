@@ -240,14 +240,13 @@ func (s *service) CreateConnectorGeneration(
 	}
 
 	if desiredState == cschema.ConnectorReleaseStatePrimary {
+		// SetGenerationState refreshes both the release and connector lifecycle.
 		if err := created.SetGenerationState(
 			ctx,
 			database.ConnectorGenerationStatePrimary,
 		); err != nil {
 			return nil, err
 		}
-
-		return s.getConnectorGeneration(ctx, id, created.GetGeneration())
 	}
 
 	return created, nil

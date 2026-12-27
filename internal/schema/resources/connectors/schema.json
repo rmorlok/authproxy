@@ -453,7 +453,7 @@
     },
     "ConnectorState": {
       "type": "string",
-      "enum": ["active", "destroying", "destroyed"]
+      "enum": ["draft", "active", "archived", "destroying", "destroyed"]
     },
     "ConnectorStatus": {
       "type": "object",
@@ -462,6 +462,16 @@
         "state": { "$ref": "#/$defs/ConnectorState" },
         "release": { "$ref": "#/$defs/ConnectorReleaseStatus" }
       },
+      "allOf": [
+        {
+          "if": { "properties": { "state": { "const": "draft" } } },
+          "then": { "properties": { "release": { "properties": { "state": { "not": { "const": "primary" } } } } } }
+        },
+        {
+          "if": { "properties": { "state": { "const": "archived" } } },
+          "then": { "properties": { "release": { "properties": { "state": { "enum": ["active", "archived"] } } } } }
+        }
+      ],
       "required": ["state", "release"],
       "additionalProperties": false
     },

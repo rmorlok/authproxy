@@ -42,16 +42,14 @@ describe('v1alpha1 action serialization', () => {
     putMock.mockReset();
   });
 
-  it('sends independent lifecycle and generation state filters on both connector lists', () => {
-    // The same logical connector may still have an active generation during cleanup.
-    const filters = {connectorState: ConnectorState.DESTROYING, state: ConnectorReleaseState.ACTIVE};
-    listConnectors(filters);
-    listConnectorGenerations('cxr_test', filters);
+  it('filters connectors by lifecycle and generations by release using one state parameter', () => {
+    // Discover an available connector, then select its primary generation.
+    listConnectors({state: ConnectorState.ACTIVE});
+    listConnectorGenerations('cxr_test', {state: ConnectorReleaseState.PRIMARY});
 
-    // Preserve the existing state parameter alongside the new lifecycle filter.
-    const params = {connectorState: 'destroying', state: 'active'};
-    expect(getMock).toHaveBeenCalledWith('/api/v1/connectors', {params});
-    expect(getMock).toHaveBeenCalledWith('/api/v1/connectors/cxr_test/generations', {params});
+    // Each endpoint interprets the same query parameter in its own domain.
+    expect(getMock).toHaveBeenCalledWith('/api/v1/connectors', {params: {state: 'active'}});
+    expect(getMock).toHaveBeenCalledWith('/api/v1/connectors/cxr_test/generations', {params: {state: 'primary'}});
   });
 
   it('uses generation paths for connector generation operations', () => {

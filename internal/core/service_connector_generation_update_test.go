@@ -66,7 +66,7 @@ func TestUpdateConnectorValidationErrors(t *testing.T) {
 					id := apid.New(apid.PrefixConnector)
 					existing := database.ConnectorWithDefinition{
 						Id: id, Generation: 1, Namespace: "root", Name: "connector",
-						ConnectorState:      database.ConnectorStateActive,
+						ConnectorState:      database.ConnectorStateDraft,
 						GenerationState:     database.ConnectorGenerationStateDraft,
 						EncryptedDefinition: encfield.EncryptedField{ID: "dek_test", Data: "definition"},
 					}
@@ -217,7 +217,7 @@ func TestUpdateDraftConnectorGeneration(t *testing.T) {
 				Id:              id,
 				Generation:      1,
 				Namespace:       "root",
-				ConnectorState:  database.ConnectorStateActive,
+				ConnectorState:  database.ConnectorStateDraft,
 				GenerationState: database.ConnectorGenerationStateDraft,
 				Labels:          existingLabels,
 			}, nil)
@@ -309,7 +309,7 @@ func TestUpdateDraftConnectorGeneration(t *testing.T) {
 				Id:              id,
 				Generation:      1,
 				Namespace:       "root",
-				ConnectorState:  database.ConnectorStateActive,
+				ConnectorState:  database.ConnectorStateDraft,
 				GenerationState: database.ConnectorGenerationStateDraft,
 			}, nil)
 

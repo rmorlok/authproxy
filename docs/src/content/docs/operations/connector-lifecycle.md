@@ -25,12 +25,15 @@ and removed. This is the operational cleanup action for compromised
 credentials, connector configuration problems, or a deliberate reset before
 users reconnect. It does not change any connector generation's release state.
 
-Use **archive** when a logical connector is being retired. Archive first
-prepares its generations so no new connections can be created, then disconnects
-existing connections, then archives every generation after the disconnect work
-reaches a terminal state.
+Use **archive** to retire a connector. The workflow archives drafts and
+demotes the primary generation to `active`. The connector becomes
+[`archived`](/reference/api/#connector-lifecycle-and-release-state) and leaves
+the Marketplace. New connection requests without a generation can no longer
+resolve a primary. Requests that pin a generation still follow the usual
+rules for that generation.
 
-The archive preparation step moves draft generations to `archived` and moves the current primary generation to `active`. Moving the primary generation out of `primary` prevents new connections while existing connections are being cleaned up. After cleanup, the finalize step moves every remaining generation for that connector to `archived`.
+The workflow then disconnects existing connections. Once disconnection
+reaches a terminal state, it archives every remaining generation.
 
 ## Request shape
 

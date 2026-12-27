@@ -196,8 +196,8 @@ func TestConnectorNameExactListPaginationAndNamespaceRestrictions(t *testing.T) 
 	require.Equal(t, "other", unchanged.Labels["apxy/cxr/-/name"])
 }
 
-// TestConnectorGenerationLifecyclePreservesName verifies that publishing and
-// archiving a definition leave its logical connector active and named.
+// TestConnectorGenerationLifecyclePreservesName verifies availability across
+// draft, publication, retirement and republishing without changing identity.
 func TestConnectorGenerationLifecyclePreservesName(t *testing.T) {
 	_, db := MustApplyBlankTestDbConfig(t, nil)
 	ctx := context.Background()
@@ -207,21 +207,39 @@ func TestConnectorGenerationLifecyclePreservesName(t *testing.T) {
 	draft := testConnectorWithDefinition(id, "root", "lifecycle", 1)
 	draft.ConnectorState = ConnectorStateDestroying
 	require.NoError(t, db.UpsertConnectorGeneration(ctx, draft))
-	require.Equal(t, ConnectorStateActive, draft.ConnectorState)
+	require.Equal(t, ConnectorStateDraft, draft.ConnectorState)
 
-	// Publishing and archiving only affect release state.
+	// Adding a draft alongside a primary leaves the connector available.
 	require.NoError(t, db.SetConnectorGenerationState(ctx, id, 1, ConnectorGenerationStatePrimary))
-	require.NoError(t, db.SetConnectorGenerationState(ctx, id, 1, ConnectorGenerationStateArchived))
+	second := testConnectorWithDefinition(id, "root", "", 2)
+	require.NoError(t, db.UpsertConnectorGeneration(ctx, second))
+	require.Equal(t, ConnectorStateActive, second.ConnectorState)
 
-	projected, err := db.GetConnectorGeneration(ctx, id, 1)
-	require.NoError(t, err)
-	require.Equal(t, scommon.ResourceName("lifecycle"), projected.Name)
-	require.Equal(t, ConnectorStateActive, projected.ConnectorState)
-	require.Equal(t, ConnectorGenerationStateArchived, projected.GenerationState)
+	// Retiring the primary reveals the draft. Retiring that draft leaves
+	// an active generation for pinned connections but no available connector.
+	checkLifecycle := func(want ConnectorState) {
+		t.Helper()
+		for _, generation := range []uint64{1, 2} {
+			projected, err := db.GetConnectorGeneration(ctx, id, generation)
+			require.NoError(t, err)
+			require.Equal(t, scommon.ResourceName("lifecycle"), projected.Name)
+			require.Equal(t, want, projected.ConnectorState)
+		}
+	}
+	require.NoError(t, db.SetConnectorGenerationState(ctx, id, 1, ConnectorGenerationStateActive))
+	checkLifecycle(ConnectorStateDraft)
+	require.NoError(t, db.SetConnectorGenerationState(ctx, id, 2, ConnectorGenerationStateArchived))
+	checkLifecycle(ConnectorStateArchived)
+
+	// Republishing an old generation restores availability for every view.
+	require.NoError(t, db.SetConnectorGenerationState(ctx, id, 1, ConnectorGenerationStatePrimary))
+	checkLifecycle(ConnectorStateActive)
+	require.NoError(t, db.SetConnectorGenerationState(ctx, id, 1, ConnectorGenerationStateArchived))
+	checkLifecycle(ConnectorStateArchived)
 
 	// The terminal state is visible only to callers that include tombstones.
 	require.NoError(t, db.DeleteConnector(ctx, id))
-	deleted := db.ListConnectorsBuilder().IncludeDeleted().ForConnectorState(ConnectorStateDestroyed).FetchPage(ctx)
+	deleted := db.ListConnectorsBuilder().IncludeDeleted().ForState(ConnectorStateDestroyed).FetchPage(ctx)
 	require.NoError(t, deleted.Error)
 	require.Len(t, deleted.Results, 1)
 	require.Equal(t, ConnectorStateDestroyed, deleted.Results[0].ConnectorState)

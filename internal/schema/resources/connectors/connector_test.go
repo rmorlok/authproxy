@@ -13,8 +13,8 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// testConnectorResource returns an active connector with one draft generation
-// selected for an API response.
+// testConnectorResource selects the draft of an active connector whose
+// primary is a different generation.
 func testConnectorResource() Connector {
 	refreshInBackground := true
 	refreshDuration := common.HumanDuration{Duration: 5 * time.Minute}
@@ -137,45 +137,65 @@ func TestConnectorValidationModesAndCreateDefaults(t *testing.T) {
 	require.Equal(t, ConnectorReleaseStateDraft, normalized.Spec.Release.DesiredState)
 	require.Empty(t, create.Metadata.ID, "defaulting must not mutate the request")
 
-	// A newly created connector is active even while its first generation is a draft.
+	// A newly created connector starts in draft with its first generation.
 	normalized.Status = &ConnectorStatus{
-		State:   ConnectorStateActive,
+		State:   ConnectorStateDraft,
 		Release: ConnectorReleaseStatus{State: ConnectorReleaseStateDraft},
 	}
 	require.NoError(t, normalized.ValidateFor(meta.ValidationModeResponse, nil))
 
-	// Publishing changes the generation's release intent and observed state.
+	// Publication activates the connector and requires matching release intent.
+	normalized.Status.State = ConnectorStateActive
 	normalized.Status.Release.State = ConnectorReleaseStatePrimary
 	require.ErrorContains(t, normalized.ValidateFor(meta.ValidationModeResponse, nil), "must be draft")
 
 	normalized.Spec.Release.DesiredState = ConnectorReleaseStatePrimary
 	require.NoError(t, normalized.ValidateFor(meta.ValidationModeResponse, nil))
+	// Retiring the only primary archives the connector.
+	normalized.Status.State = ConnectorStateArchived
 	normalized.Status.Release.State = ConnectorReleaseStateArchived
 	require.NoError(t, normalized.ValidateFor(meta.ValidationModeResponse, nil))
 }
 
-// TestConnectorLifecycleState keeps connector lifecycle independent of the
-// generation's release and ensures callers cannot set either through status.
+// TestConnectorLifecycleState checks that a single generation is consistent
+// with its connector's lifecycle and callers cannot set either through status.
 func TestConnectorLifecycleState(t *testing.T) {
 	// An archived generation can belong to a connector at any lifecycle stage.
 	resource := testConnectorResource()
 	resource.Spec.Release.DesiredState = ConnectorReleaseStatePrimary
 	resource.Status.Release.State = ConnectorReleaseStateArchived
 	for _, mode := range []meta.ValidationMode{meta.ValidationModeResponse, meta.ValidationModePersistence} {
-		for _, state := range []ConnectorState{ConnectorStateActive, ConnectorStateDestroying, ConnectorStateDestroyed} {
+		for _, state := range []ConnectorState{ConnectorStateDraft, ConnectorStateActive, ConnectorStateArchived, ConnectorStateDestroying, ConnectorStateDestroyed} {
 			resource.Status.State = state
 			require.NoError(t, resource.ValidateFor(mode, nil))
 		}
 
 		// A missing lifecycle state and release-only values are both invalid.
-		for _, invalid := range []ConnectorState{"", "primary", "archived"} {
+		for _, invalid := range []ConnectorState{"", "primary", "unknown"} {
 			resource.Status.State = invalid
 			require.ErrorContains(t, resource.ValidateFor(mode, nil), "status.state")
 		}
 	}
 
+	// A primary generation rules out both draft and archived lifecycles.
+	resource.Status.Release.State = ConnectorReleaseStatePrimary
+	for _, state := range []ConnectorState{ConnectorStateDraft, ConnectorStateArchived} {
+		resource.Status.State = state
+		require.ErrorContains(t, resource.ValidateFor(meta.ValidationModeResponse, nil), "status.state")
+	}
+
+	// A draft can coexist with a primary, or put an unpublished connector
+	// back into draft. An archived connector cannot still have a draft.
+	resource.Spec.Release.DesiredState = ConnectorReleaseStateDraft
+	resource.Status.Release.State = ConnectorReleaseStateDraft
+	resource.Status.State = ConnectorStateActive
+	require.NoError(t, resource.ValidateFor(meta.ValidationModeResponse, nil))
+	resource.Status.State = ConnectorStateArchived
+	require.ErrorContains(t, resource.ValidateFor(meta.ValidationModeResponse, nil), "status.state")
+
 	// Reject lifecycle values in the release field, and reject supplied
 	// status on both creation and patch requests.
+	resource.Spec.Release.DesiredState = ConnectorReleaseStatePrimary
 	resource.Status.State = ConnectorStateDestroying
 	resource.Status.Release.State = "destroying"
 	require.ErrorContains(t, resource.ValidateFor(meta.ValidationModeResponse, nil), "status.release.state")

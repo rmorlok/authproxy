@@ -131,21 +131,27 @@ func TestArchiveConnectorStartsWorkflow(t *testing.T) {
 	require.Equal(t, 5*time.Minute, input.Timeout)
 }
 
+// TestArchiveConnectorGenerationActivitiesTransitionStates verifies connector
+// availability while the archive workflow retires each definition.
 func TestArchiveConnectorGenerationActivitiesTransitionStates(t *testing.T) {
 	ctx := context.Background()
 	_, db := database.MustApplyBlankTestDbConfig(t, nil)
 	svc := &service{db: db, logger: test_utils.NewTestLogger()}
 	connectorID := apid.New(apid.PrefixConnector)
 
+	// Begin with an old active generation, a current primary and a draft.
 	upsertConnectorGeneration(t, db, connectorID, 1, database.ConnectorGenerationStatePrimary)
 	upsertConnectorGeneration(t, db, connectorID, 2, database.ConnectorGenerationStatePrimary)
 	upsertConnectorGeneration(t, db, connectorID, 3, database.ConnectorGenerationStateDraft)
 
+	// Retiring the primary and draft archives the connector while older
+	// generations stay active for their existing connections.
 	require.NoError(t, svc.prepareArchiveConnectorGenerationsV1(ctx, connectorID))
 	requireConnectorGenerationState(t, db, connectorID, 1, database.ConnectorGenerationStateActive)
 	requireConnectorGenerationState(t, db, connectorID, 2, database.ConnectorGenerationStateActive)
 	requireConnectorGenerationState(t, db, connectorID, 3, database.ConnectorGenerationStateArchived)
 
+	// Repeating preparation and completing archival leaves the parent archived.
 	require.NoError(t, svc.prepareArchiveConnectorGenerationsV1(ctx, connectorID))
 	require.NoError(t, svc.finalizeArchiveConnectorGenerationsV1(ctx, connectorID))
 	requireConnectorGenerationState(t, db, connectorID, 1, database.ConnectorGenerationStateArchived)
@@ -183,8 +189,7 @@ func upsertConnectorGeneration(
 	}))
 }
 
-// requireConnectorGenerationState checks that the legacy archive workflow
-// changes only the generation release, preserving the logical connector.
+// requireConnectorGenerationState checks one release on the archived connector.
 func requireConnectorGenerationState(
 	t *testing.T,
 	db database.DB,
@@ -195,6 +200,6 @@ func requireConnectorGenerationState(
 	t.Helper()
 	connectorGeneration, err := db.GetConnectorGeneration(context.Background(), connectorID, generation)
 	require.NoError(t, err)
-	require.Equal(t, database.ConnectorStateActive, connectorGeneration.ConnectorState)
+	require.Equal(t, database.ConnectorStateArchived, connectorGeneration.ConnectorState)
 	require.Equal(t, expected, connectorGeneration.GenerationState)
 }

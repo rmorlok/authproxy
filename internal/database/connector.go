@@ -18,12 +18,15 @@ import (
 
 const ConnectorsTable = "connectors"
 
-// ConnectorState is the lifecycle of the logical connector across all of its
-// generations. A connector can be active even when it has only a draft.
+// ConnectorState describes availability across all live generations. A primary
+// makes the connector active, otherwise a draft takes precedence over archived.
+// Destruction takes precedence over every generation's release state.
 type ConnectorState string
 
 const (
+	ConnectorStateDraft      ConnectorState = "draft"
 	ConnectorStateActive     ConnectorState = "active"
+	ConnectorStateArchived   ConnectorState = "archived"
 	ConnectorStateDestroying ConnectorState = "destroying"
 	ConnectorStateDestroyed  ConnectorState = "destroyed"
 )
@@ -31,7 +34,8 @@ const (
 // IsValidConnectorState reports whether state is a logical connector lifecycle state.
 func IsValidConnectorState[T string | ConnectorState](state T) bool {
 	switch ConnectorState(state) {
-	case ConnectorStateActive, ConnectorStateDestroying, ConnectorStateDestroyed:
+	case ConnectorStateDraft, ConnectorStateActive, ConnectorStateArchived,
+		ConnectorStateDestroying, ConnectorStateDestroyed:
 		return true
 	default:
 		return false
@@ -128,8 +132,8 @@ func (c *Connector) Validate() error {
 // cv's logical fields (state, name, labels, annotations and timestamps) from the stored
 // row. It returns the aspects of the connector change the caller must record:
 // created and labels for a new connector, or spec for an existing one, since a
-// new definition is being written, plus labels and annotations when the update
-// changed them. The caller records the change once it knows the rest of the
+// new definition is being written, plus state, labels and annotations when the
+// update changed them. The caller records the change once it knows the rest of the
 // write, such as whether a generation was promoted. Connections carry the
 // connector's labels forward, so a labels change is how they learn of it.
 func (s *service) ensureConnectorForDefinition(
@@ -152,12 +156,23 @@ func (s *service) ensureConnectorForDefinition(
 		return 0, err
 	}
 
+	// Upserts only write drafts or primaries and cannot retire a primary.
+	// Fold the incoming generation into the locked connector's lifecycle in
+	// the same write that stores its metadata.
+	next := ConnectorStateDraft
+	if cv.GenerationState == ConnectorGenerationStatePrimary {
+		next = ConnectorStateActive
+	}
 	if err == nil {
 		if existing.Namespace != cv.Namespace {
 			return 0, errors.New("cannot modify connector namespace through a connector generation")
 		}
 		if cv.Name != "" && cv.Name != existing.Name {
 			return 0, errors.New("cannot modify connector name through a connector generation")
+		}
+		switch existing.State {
+		case ConnectorStateActive, ConnectorStateDestroying, ConnectorStateDestroyed:
+			next = existing.State
 		}
 
 		labels := existing.Labels
@@ -172,6 +187,7 @@ func (s *service) ensureConnectorForDefinition(
 		now := apctx.GetClock(ctx).Now()
 		_, err = sqb.
 			Update(ConnectorsTable).
+			Set("state", next).
 			Set("labels", labels).
 			Set("annotations", annotations).
 			Set("updated_at", now).
@@ -181,6 +197,9 @@ func (s *service) ensureConnectorForDefinition(
 			return 0, err
 		}
 		aspects := ResourceChangeAspectSpec
+		if existing.State != next {
+			aspects |= ResourceChangeAspectState
+		}
 		if !labelsEqual(existing.Labels, labels) {
 			aspects |= ResourceChangeAspectLabels
 		}
@@ -188,7 +207,7 @@ func (s *service) ensureConnectorForDefinition(
 			aspects |= ResourceChangeAspectAnnotations
 		}
 		cv.Name = existing.Name
-		cv.ConnectorState = existing.State
+		cv.ConnectorState = next
 		cv.Labels = labels
 		cv.Annotations = annotations
 		cv.CreatedAt = existing.CreatedAt
@@ -217,7 +236,7 @@ func (s *service) ensureConnectorForDefinition(
 	now := apctx.GetClock(ctx).Now()
 	connector := Connector{
 		Id:          cv.Id,
-		State:       ConnectorStateActive,
+		State:       next,
 		Namespace:   cv.Namespace,
 		Name:        name,
 		Labels:      labels,

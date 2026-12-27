@@ -242,11 +242,29 @@ func TestConnectorStatusSchemas(t *testing.T) {
 	require.NoError(t, err)
 	var connector map[string]any
 	require.NoError(t, json.Unmarshal(data, &connector))
-	status := map[string]any{"state": "destroying", "release": map[string]any{"state": "active"}}
+	release := map[string]any{"state": "active"}
+	status := map[string]any{"state": "destroying", "release": release}
 	connector["status"] = status
 	require.NoError(t, schema.Validate(connector))
 
+	// Historical generations can still be active without a primary.
+	// A primary rules out both draft and archived connectors.
+	for _, state := range []string{"draft", "archived"} {
+		status["state"] = state
+		release["state"] = "active"
+		require.NoError(t, schema.Validate(connector))
+		release["state"] = "primary"
+		require.Error(t, schema.Validate(connector))
+	}
+	// A connector with a draft cannot be archived, but can have a primary.
+	release["state"] = "draft"
+	status["state"] = "archived"
+	require.Error(t, schema.Validate(connector))
+	status["state"] = "active"
+	require.NoError(t, schema.Validate(connector))
+
 	// Omitting the lifecycle or substituting a generation state must fail.
+	release["state"] = "active"
 	status["state"] = "primary"
 	require.Error(t, schema.Validate(connector))
 	delete(status, "state")

@@ -90,13 +90,14 @@ The [current archive workflow](https://github.com/rmorlok/authproxy/blob/d374ca0
 leaves archived connectors readable. The new workflow owns the entire
 lifecycle for both direct requests and namespace cleanup.
 
-1. **Prepare generations.** Lock the logical connector, transition its
-   `state` from `active` to `destroying`, archive drafts and demote the
-   primary to active. Record one State change in this transaction. The
-   connector lifecycle appears in `status.state`. Each generation retains
-   its own `status.release.state` while disconnection proceeds. Require
-   an active connector under the same lock in connection creation (including pinned generations),
-   generation creation, promotion, restore and force-state. This prevents
+1. **Prepare generations.** Lock the logical connector and transition its
+   [lifecycle state](/reference/api/#connector-lifecycle-and-release-state)
+   from `draft`, `active` or `archived` to `destroying`. Archive drafts and
+   demote the primary to `active` if present. Keep the connector in
+   `destroying` through these release changes and record one State change
+   in this transaction. Under the same lock, reject connection creation
+   (including pinned generations), generation creation, promotion, restore
+   and force-state for `destroying` or `destroyed` connectors. This prevents
    later writes from reopening a connector after preparation releases its
    lock. Keep existing definitions available to disconnect workflows.
 2. **Disconnect and wait.** Start or observe

@@ -3303,24 +3303,14 @@ const docTemplateadmin_api = `{
                     {
                         "enum": [
                             "draft",
-                            "primary",
                             "active",
-                            "archived"
-                        ],
-                        "type": "string",
-                        "description": "Filter by generation release state",
-                        "name": "state",
-                        "in": "query"
-                    },
-                    {
-                        "enum": [
-                            "active",
+                            "archived",
                             "destroying",
                             "destroyed"
                         ],
                         "type": "string",
                         "description": "Filter by connector lifecycle state",
-                        "name": "connectorState",
+                        "name": "state",
                         "in": "query"
                     },
                     {
@@ -3802,17 +3792,6 @@ const docTemplateadmin_api = `{
                         "type": "string",
                         "description": "Filter by generation release state",
                         "name": "state",
-                        "in": "query"
-                    },
-                    {
-                        "enum": [
-                            "active",
-                            "destroying",
-                            "destroyed"
-                        ],
-                        "type": "string",
-                        "description": "Filter by connector lifecycle state",
-                        "name": "connectorState",
                         "in": "query"
                     },
                     {
@@ -8644,9 +8623,12 @@ const docTemplateadmin_api = `{
                     "$ref": "#/definitions/openapi.ConnectorReleaseStatusJson"
                 },
                 "state": {
+                    "description": "A primary generation makes the connector active until destruction starts.",
                     "type": "string",
                     "enum": [
+                        "draft",
                         "active",
+                        "archived",
                         "destroying",
                         "destroyed"
                     ]

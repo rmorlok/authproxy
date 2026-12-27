@@ -319,12 +319,13 @@ the name to recognize a resource, but pass the ID to commands and URLs that
 address it directly.
 
 ```bash
-ap list connectors --name salesforce --connector-state active --state primary
+ap list connectors --name salesforce --state active
 ap list connections --name production-crm --order "created_at DESC"
 ```
 
-For connectors, `--connector-state` filters the whole connector's lifecycle
-and `--state` filters the selected generation's release state.
+For connectors, `--state active` selects connectors with a primary generation
+available in the Marketplace. To filter individual generations by release
+state, use the [connector generations API](/reference/api/#connector-lifecycle-and-release-state).
 
 `--name` is an exact, case-sensitive filter. If the caller can list several
 namespaces, the same name can produce more than one result; compare namespace

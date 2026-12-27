@@ -123,11 +123,15 @@ states:
 | `draft` | Editable work that is not offered for new connections. |
 | `primary` | The published generation selected for new connections. |
 | `active` | A previously primary generation still used by existing connections. |
-| `archived` | A retired generation that is no longer available for new connections. |
+| `archived` | A retired generation kept for historical reference. |
 
 Publishing a new primary generation moves the previous primary to `active`.
 Existing connections remain bound to their recorded generation until they are
 migrated; publishing does not silently reinterpret stored credentials.
+
+The [connector lifecycle](/reference/api/#connector-lifecycle-and-release-state)
+tracks Marketplace availability across generations. An `active` connector
+has a `primary` generation, even if it also has a draft.
 
 For connector-authored setup behavior, see [Connector setup
 flow](/integration/connector-setup-flow/) and [Connector

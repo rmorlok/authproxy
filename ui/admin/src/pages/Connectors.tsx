@@ -11,7 +11,7 @@ import InputLabel from '@mui/material/InputLabel';
 import Select from '@mui/material/Select';
 import MenuItem from '@mui/material/MenuItem';
 import {
-    isStaleContinuationError, listConnectors, ConnectorReleaseState, Connector, ConnectorList, ListConnectorsParams
+    isStaleContinuationError, listConnectors, ConnectorState, Connector, ConnectorList, ListConnectorsParams
 } from '@authproxy/api';
 import dayjs from 'dayjs';
 import {useQueryState, parseAsInteger, parseAsStringLiteral, parseAsString} from 'nuqs'
@@ -21,15 +21,17 @@ import {selectCurrentNamespaceMatcher} from "../store/namespacesSlice";
 import {toSnakeCase} from '../util';
 import {ResourceLabelChips} from '../components/ResourceMetadataFields';
 
-function renderState(state: ConnectorReleaseState) {
-    const colors: Record<ConnectorReleaseState, "default" | "success" | "error" | "info" | "warning" | "primary" | "secondary"> = {
-        [ConnectorReleaseState.DRAFT]: 'secondary',
-        [ConnectorReleaseState.PRIMARY]: 'primary',
-        [ConnectorReleaseState.ACTIVE]: 'info',
-        [ConnectorReleaseState.ARCHIVED]: 'default',
+/** Render the lifecycle shared by all generations, including during destruction. */
+function renderState(state?: ConnectorState) {
+    const colors: Record<ConnectorState, "default" | "success" | "warning" | "secondary"> = {
+        [ConnectorState.DRAFT]: 'secondary',
+        [ConnectorState.ACTIVE]: 'success',
+        [ConnectorState.ARCHIVED]: 'default',
+        [ConnectorState.DESTROYING]: 'warning',
+        [ConnectorState.DESTROYED]: 'default',
     };
 
-    return <Chip label={state} color={colors[state]} size="small" />;
+    return <Chip label={state ?? 'Unknown'} color={state ? colors[state] : 'default'} size="small" />;
 }
 
 export const columns: GridColDef<Connector>[] = [
@@ -69,10 +71,10 @@ export const columns: GridColDef<Connector>[] = [
         field: 'state',
         headerName: 'State',
         flex: 0.3,
-        minWidth: 60,
+        minWidth: 120,
         sortable: true,
-        valueGetter: (_, row) => row.status.release.state,
-        renderCell: (params) => renderState(params.value as ConnectorReleaseState),
+        valueGetter: (_, row) => row.status.state,
+        renderCell: (params) => renderState(params.value),
     },
     {
         field: 'labels',
@@ -127,10 +129,10 @@ export default function Connectors() {
     const defaultPageSize = 20;
     const stateOptions = useMemo(() => [
         { label: 'All', value: '' },
-        { label: 'Draft', value: ConnectorReleaseState.DRAFT },
-        { label: 'Primary', value: ConnectorReleaseState.PRIMARY },
-        { label: 'Active', value: ConnectorReleaseState.ACTIVE },
-        { label: 'Archived', value: ConnectorReleaseState.ARCHIVED },
+        { label: 'Draft', value: ConnectorState.DRAFT },
+        { label: 'Active', value: ConnectorState.ACTIVE },
+        { label: 'Archived', value: ConnectorState.ARCHIVED },
+        { label: 'Destroying', value: ConnectorState.DESTROYING },
     ], []);
     const navigate = useNavigate();
     const stateVals = useMemo(() => stateOptions.map(opt => opt.value), [stateOptions]);
@@ -219,7 +221,7 @@ export default function Connectors() {
                 const prevResp = responsesCacheRef.current[responsesCacheRef.current.length - 1];
 
                 const params: ListConnectorsParams = prevResp?.metadata?.continue ? {continue: prevResp.metadata.continue} : {
-                    state: (stateFilter as ConnectorReleaseState) || undefined,
+                    state: (stateFilter as ConnectorState) || undefined,
                     namespace: namespaceMatcher,
                     orderBy: sort || undefined,
                     limit: pageSize,

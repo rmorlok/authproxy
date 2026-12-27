@@ -14,9 +14,11 @@ import {
 
 export const CONNECTOR_KIND = 'Connector' as const;
 
-/** Server-observed lifecycle shared by every generation of a connector. */
+/** Lifecycle shared by all generations. Active connectors have a primary generation. */
 export enum ConnectorState {
+  DRAFT = 'draft',
   ACTIVE = 'active',
+  ARCHIVED = 'archived',
   DESTROYING = 'destroying',
   DESTROYED = 'destroyed',
 }
@@ -118,9 +120,8 @@ export type ConnectorForceStateRequest = ActionRequest<
 
 export interface ListConnectorsParams {
   name?: string;
-  connectorState?: ConnectorState;
-  /** Release state of the generation selected for the connector list. */
-  state?: ConnectorReleaseState;
+  /** Logical connector lifecycle. Use ACTIVE to list marketplace offerings. */
+  state?: ConnectorState;
   namespace?: string;
   labelSelector?: string;
   continue?: string;
@@ -129,7 +130,6 @@ export interface ListConnectorsParams {
 }
 
 export interface ListConnectorGenerationsParams {
-  connectorState?: ConnectorState;
   /** Release state of each matching generation. */
   state?: ConnectorReleaseState;
   namespace?: string;

@@ -12,17 +12,16 @@ import (
 	"github.com/spf13/cobra"
 )
 
-// cmdListConnectors lists connectors by lifecycle and selected generation.
+// cmdListConnectors lists connectors by their logical lifecycle.
 func cmdListConnectors() *cobra.Command {
 	var (
 		resolver *config.Resolver
 		out      Output[cschema.Connector]
 
-		name           string
-		state          string
-		connectorState string
-		typ            string
-		order          string
+		name  string
+		state string
+		typ   string
+		order string
 	)
 
 	cmd := &cobra.Command{
@@ -55,7 +54,7 @@ func cmdListConnectors() *cobra.Command {
 				SetResult(&response).
 				SetError(&apiErr)
 
-			setConnectorListQuery(req, name, state, connectorState, typ, order, "")
+			setConnectorListQuery(req, name, state, typ, order, "")
 
 			resp, err = req.Get(connectionsUrl)
 
@@ -74,7 +73,7 @@ func cmdListConnectors() *cobra.Command {
 				req = signer.SignRestyRequest(client.R()).
 					SetResult(&response).
 					SetError(&apiErr)
-				setConnectorListQuery(req, name, state, connectorState, typ, order, cursor)
+				setConnectorListQuery(req, name, state, typ, order, cursor)
 				resp, err = req.Get(connectionsUrl)
 				if err != nil {
 					return err
@@ -92,16 +91,15 @@ func cmdListConnectors() *cobra.Command {
 	out = OutputMultiple[cschema.Connector](cmd)
 
 	cmd.Flags().StringVar(&name, "name", "", "Only show connectors with this exact name")
-	cmd.Flags().StringVar(&state, "state", "", "Filter by generation release state (draft, primary, active, archived)")
-	cmd.Flags().StringVar(&connectorState, "connector-state", "", "Filter by connector lifecycle (active, destroying, destroyed)")
+	cmd.Flags().StringVar(&state, "state", "", "Filter by connector lifecycle (draft, active, archived, destroying, destroyed)")
 	cmd.Flags().StringVar(&typ, "type", "", "Only show connectors of the specified type")
 	cmd.Flags().StringVar(&order, "order", "", "Order records by the specified field. Should be of the form \"field DESC|ASC\".")
 
 	return cmd
 }
 
-// setConnectorListQuery preserves the generation filter when the caller also selects a lifecycle.
-func setConnectorListQuery(req *resty.Request, name, state, connectorState, typ, order, continueToken string) {
+// setConnectorListQuery adds connector filters, sorting and an optional continuation token.
+func setConnectorListQuery(req *resty.Request, name, state, typ, order, continueToken string) {
 	if name != "" {
 		req.SetQueryParam("name", name)
 	}
@@ -110,9 +108,6 @@ func setConnectorListQuery(req *resty.Request, name, state, connectorState, typ,
 	}
 	if state != "" {
 		req.SetQueryParam("state", state)
-	}
-	if connectorState != "" {
-		req.SetQueryParam("connectorState", connectorState)
 	}
 	if order != "" {
 		req.SetQueryParam("orderBy", order)

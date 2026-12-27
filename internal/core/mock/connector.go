@@ -47,10 +47,24 @@ func (m *Connector) GetGeneration() uint64 {
 	return m.Generation
 }
 
-// GetConnectorState defaults a fixture without an explicit lifecycle to active.
+// singleGenerationConnectorState infers lifecycle for fixtures representing a
+// single release. A generation left active after demotion has no primary.
+func singleGenerationConnectorState(state database.ConnectorGenerationState) database.ConnectorState {
+	switch state {
+	case database.ConnectorGenerationStateDraft:
+		return database.ConnectorStateDraft
+	case database.ConnectorGenerationStateActive, database.ConnectorGenerationStateArchived:
+		return database.ConnectorStateArchived
+	default:
+		return database.ConnectorStateActive
+	}
+}
+
+// GetConnectorState uses an explicit lifecycle for fixtures with multiple
+// generations or destruction in progress.
 func (m *Connector) GetConnectorState() database.ConnectorState {
 	if m.ConnectorState == "" {
-		return database.ConnectorStateActive
+		return singleGenerationConnectorState(m.GenerationState)
 	}
 	return m.ConnectorState
 }

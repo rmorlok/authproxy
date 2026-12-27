@@ -342,47 +342,42 @@ func TestConnectors(t *testing.T) {
 	t.Run("connector and generation state filters", func(t *testing.T) {
 		// Both listings show active connectors with primary generations.
 		tu := setup(t, nil)
-		for _, list := range []struct {
-			path, verb string
-			count      int
+		const generations = "/connectors/cxr_test0000000000001/generations"
+		for _, tc := range []struct {
+			path, verb, state string
+			code, count       int
 		}{
-			{"/connectors", "list", 2},
-			{"/connectors/cxr_test0000000000001/generations", "list/generations", 1},
+			{"/connectors", "list", "active", http.StatusOK, 2},
+			{"/connectors", "list", "destroying", http.StatusOK, 0},
+			{"/connectors", "list", "primary", http.StatusBadRequest, 0},
+			{generations, "list/generations", "primary", http.StatusOK, 1},
+			{generations, "list/generations", "active", http.StatusOK, 0},
+			{generations, "list/generations", "destroying", http.StatusBadRequest, 0},
 		} {
-			for _, tc := range []struct {
-				query       string
-				code, count int
-			}{
-				{"connectorState=active&state=primary", http.StatusOK, list.count},
-				{"connectorState=destroying&state=primary", http.StatusOK, 0},
-				{"connectorState=active&state=active", http.StatusOK, 0},
-				{"connectorState=primary", http.StatusBadRequest, 0},
-			} {
-				t.Run(list.verb+"/"+tc.query, func(t *testing.T) {
-					// Query each endpoint under its own list permission.
-					w := httptest.NewRecorder()
-					req, err := tu.AuthUtil.NewSignedRequestForActorExternalId(
-						http.MethodGet, list.path+"?"+tc.query, nil, "root", "some-actor",
-						aschema.PermissionsSingle("root.**", "connectors", list.verb),
-					)
-					require.NoError(t, err)
-					tu.Gin.ServeHTTP(w, req)
-					require.Equal(t, tc.code, w.Code, w.Body.String())
-					if tc.code != http.StatusOK {
-						return
-					}
+			t.Run(tc.verb+"/"+tc.state, func(t *testing.T) {
+				// Each list applies its own meaning and allowed values for state.
+				w := httptest.NewRecorder()
+				req, err := tu.AuthUtil.NewSignedRequestForActorExternalId(
+					http.MethodGet, tc.path+"?state="+tc.state, nil, "root", "some-actor",
+					aschema.PermissionsSingle("root.**", "connectors", tc.verb),
+				)
+				require.NoError(t, err)
+				tu.Gin.ServeHTTP(w, req)
+				require.Equal(t, tc.code, w.Code, w.Body.String())
+				if tc.code != http.StatusOK {
+					return
+				}
 
-					// The two state filters and the two response fields are independent.
-					var resp schemaapi.ListConnectorsResponseJson
-					require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
-					require.Len(t, resp.Items, tc.count)
-					for _, item := range resp.Items {
-						require.NotNil(t, item.Status)
-						require.Equal(t, cschema.ConnectorStateActive, item.Status.State)
-						require.Equal(t, cschema.ConnectorReleaseStatePrimary, item.Status.Release.State)
-					}
-				})
-			}
+				// Both lists still return both observed states.
+				var resp schemaapi.ListConnectorsResponseJson
+				require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
+				require.Len(t, resp.Items, tc.count)
+				for _, item := range resp.Items {
+					require.NotNil(t, item.Status)
+					require.Equal(t, cschema.ConnectorStateActive, item.Status.State)
+					require.Equal(t, cschema.ConnectorReleaseStatePrimary, item.Status.Release.State)
+				}
+			})
 		}
 	})
 
@@ -1239,8 +1234,8 @@ func TestConnectors(t *testing.T) {
 			require.Equal(t, uint64(1), resp.Metadata.Generation)
 			require.Equal(t, "root", resp.Metadata.Namespace)
 			require.NotNil(t, resp.Status)
-			// A draft-only connector starts its lifecycle as active.
-			require.Equal(t, cschema.ConnectorStateActive, resp.Status.State)
+			// Unpublished connectors start in draft in both dimensions.
+			require.Equal(t, cschema.ConnectorStateDraft, resp.Status.State)
 			require.Equal(t, cschema.ConnectorReleaseStateDraft, resp.Status.Release.State)
 			require.Equal(t, cschema.ConnectorReleaseStateDraft, resp.Spec.Release.DesiredState)
 			require.Equal(t, "New Connector", resp.Spec.Definition.DisplayName)
@@ -1784,6 +1779,7 @@ func TestConnectors(t *testing.T) {
 		})
 
 		t.Run("valid state change", func(t *testing.T) {
+			// Retire the only primary and check the lifecycle in the write response.
 			tu := setup(t, nil)
 			w := httptest.NewRecorder()
 			req, err := tu.AuthUtil.NewSignedRequestForActorExternalId(
@@ -1802,12 +1798,13 @@ func TestConnectors(t *testing.T) {
 			err = json.Unmarshal(w.Body.Bytes(), &resp)
 			require.NoError(t, err)
 			require.NotNil(t, resp.Status)
+			require.Equal(t, cschema.ConnectorStateArchived, resp.Status.State)
 			require.Equal(t, cschema.ConnectorReleaseStateArchived, resp.Status.Release.State)
 		})
 
 		t.Run("already in desired state", func(t *testing.T) {
 			tu := setup(t, nil)
-			// The connector starts in primary state
+			// The connector stays active when its primary is selected again.
 			w := httptest.NewRecorder()
 			req, err := tu.AuthUtil.NewSignedRequestForActorExternalId(
 				http.MethodPut,
@@ -1825,6 +1822,7 @@ func TestConnectors(t *testing.T) {
 			err = json.Unmarshal(w.Body.Bytes(), &resp)
 			require.NoError(t, err)
 			require.NotNil(t, resp.Status)
+			require.Equal(t, cschema.ConnectorStateActive, resp.Status.State)
 			require.Equal(t, cschema.ConnectorReleaseStatePrimary, resp.Status.Release.State)
 		})
 	})

@@ -87,7 +87,9 @@ const (
 	AuthTypeNoAuth = connectors.AuthTypeNoAuth
 	ConnectorKind  = connectors.ConnectorKind
 
+	ConnectorStateDraft      = connectors.ConnectorStateDraft
 	ConnectorStateActive     = connectors.ConnectorStateActive
+	ConnectorStateArchived   = connectors.ConnectorStateArchived
 	ConnectorStateDestroying = connectors.ConnectorStateDestroying
 	ConnectorStateDestroyed  = connectors.ConnectorStateDestroyed
 

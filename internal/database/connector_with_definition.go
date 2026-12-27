@@ -196,10 +196,9 @@ type ListConnectorsBuilder interface {
 	ForNamespaceMatcher(string) ListConnectorsBuilder
 	ForNamespaceMatchers([]string) ListConnectorsBuilder
 	ForName(name scommon.ResourceName) ListConnectorsBuilder
-	ForConnectorState(ConnectorState) ListConnectorsBuilder
-	// ForState and ForStates filter the selected generation's release state.
-	ForState(ConnectorGenerationState) ListConnectorsBuilder
-	ForStates([]ConnectorGenerationState) ListConnectorsBuilder
+	// ForState and ForStates filter the logical connector's lifecycle.
+	ForState(ConnectorState) ListConnectorsBuilder
+	ForStates([]ConnectorState) ListConnectorsBuilder
 	OrderBy(ConnectorOrderByField, pagination.OrderBy) ListConnectorsBuilder
 	IncludeDeleted() ListConnectorsBuilder
 	ForLabelSelector(selector string) ListConnectorsBuilder
@@ -209,16 +208,15 @@ type ListConnectorsBuilder interface {
 // paging. It is serialized into encrypted cursors, so field JSON names are part of the
 // cursor format.
 type listConnectorsFilters struct {
-	s                 *service                   `json:"-"`
-	ConnectorStateVal *ConnectorState            `json:"connectorState,omitempty"`
-	StatesVal         []ConnectorGenerationState `json:"states,omitempty"`
-	NamespaceMatchers []string                   `json:"namespaceMatchers,omitempty"`
-	TypeVal           []string                   `json:"types,omitempty"`
-	IdsVal            []apid.ID                  `json:"ids,omitempty"`
-	NameVal           *scommon.ResourceName      `json:"name,omitempty"`
-	IncludeDeletedVal bool                       `json:"includeDeleted,omitempty"`
-	LabelSelectorVal  *string                    `json:"labelSelector,omitempty"`
-	Errors            *multierror.Error          `json:"-"`
+	s                 *service              `json:"-"`
+	StatesVal         []ConnectorState      `json:"states,omitempty"`
+	NamespaceMatchers []string              `json:"namespaceMatchers,omitempty"`
+	TypeVal           []string              `json:"types,omitempty"`
+	IdsVal            []apid.ID             `json:"ids,omitempty"`
+	NameVal           *scommon.ResourceName `json:"name,omitempty"`
+	IncludeDeletedVal bool                  `json:"includeDeleted,omitempty"`
+	LabelSelectorVal  *string               `json:"labelSelector,omitempty"`
+	Errors            *multierror.Error     `json:"-"`
 
 	// listPaging owns the page size, order and position. See listPaging.
 	listPaging[ConnectorOrderByField]
@@ -244,19 +242,13 @@ func (l *listConnectorsFilters) ResumeAfter(position string) ListConnectorsBuild
 	return l
 }
 
-// ForConnectorState filters by logical lifecycle without changing which
-// generation represents each connector.
-func (l *listConnectorsFilters) ForConnectorState(state ConnectorState) ListConnectorsBuilder {
-	l.ConnectorStateVal = &state
-	return l
+// ForState filters the logical lifecycle without changing which generation is displayed.
+func (l *listConnectorsFilters) ForState(state ConnectorState) ListConnectorsBuilder {
+	return l.ForStates([]ConnectorState{state})
 }
 
-func (l *listConnectorsFilters) ForState(state ConnectorGenerationState) ListConnectorsBuilder {
-	l.StatesVal = []ConnectorGenerationState{state}
-	return l
-}
-
-func (l *listConnectorsFilters) ForStates(states []ConnectorGenerationState) ListConnectorsBuilder {
+// ForStates matches any listed lifecycle state, or all connectors for an empty slice.
+func (l *listConnectorsFilters) ForStates(states []ConnectorState) ListConnectorsBuilder {
 	l.StatesVal = states
 	return l
 }
@@ -335,7 +327,7 @@ func (l *listConnectorsFilters) FromCursor(ctx context.Context, cursor string) (
 func (l *listConnectorsFilters) orderClauses(field ConnectorOrderByField, direction string) []string {
 	orderCol := string(field)
 	switch field {
-	case ConnectorOrderByGeneration, ConnectorOrderByState:
+	case ConnectorOrderByGeneration:
 		orderCol = "dv." + orderCol
 	case ConnectorOrderByType:
 		orderCol = "json_extract(c.labels, '$.type')"
@@ -364,28 +356,26 @@ func (l *listConnectorsFilters) fetchPage(ctx context.Context) pagination.PageRe
 		return pagination.PageResult[ConnectorWithDefinition]{Error: err}
 	}
 
-	// Choose the displayed generation by release state independently of
-	// the connector lifecycle. Apply both filters after ranking.
-	rankedRowsCTE := fmt.Sprintf(`
-        SELECT
-            *,
-            ROW_NUMBER() OVER (
-                PARTITION BY connector_id
-                ORDER BY
-                    CASE state
-                        WHEN 'primary' THEN 1
-                        WHEN 'draft' THEN 2
-                        WHEN 'active' THEN 3
-                        WHEN 'archived' THEN 4
-                        ELSE 5
-                    END,
-                    generation DESC
-            ) AS row_num
-        FROM %s
-    `, ConnectorGenerationsTable)
+	// A connector's lifecycle controls whether it appears. Its generations'
+	// release states independently determine which definition to display.
+	rankedRows := l.s.sq.Select("*", `ROW_NUMBER() OVER (
+		PARTITION BY connector_id
+		ORDER BY CASE state
+			WHEN 'primary' THEN 1
+			WHEN 'draft' THEN 2
+			WHEN 'active' THEN 3
+			WHEN 'archived' THEN 4
+			ELSE 5
+		END, generation DESC
+	) AS row_num`).From(ConnectorGenerationsTable)
+	if !l.IncludeDeletedVal {
+		// Exclude deleted generations before ranking so a historical primary
+		// cannot hide the current draft or last active release.
+		rankedRows = rankedRows.Where(sq.Eq{"deleted_at": nil})
+	}
 
 	q := l.s.sq.Select(connectorWithDefinitionSelectCols()...).
-		With("ranked_rows", sq.Expr(rankedRowsCTE)).
+		With("ranked_rows", rankedRows).
 		From(ConnectorsTable+" c").
 		Join("ranked_rows dv ON dv.connector_id = c.id").
 		Where("dv.row_num = ?", 1)
@@ -406,12 +396,8 @@ func (l *listConnectorsFilters) fetchPage(ctx context.Context) pagination.PageRe
 		q = q.Where(sq.Eq{"c.name": *l.NameVal})
 	}
 
-	if l.ConnectorStateVal != nil {
-		q = q.Where(sq.Eq{"c.state": *l.ConnectorStateVal})
-	}
-
 	if len(l.StatesVal) > 0 {
-		q = q.Where(sq.Eq{"dv.state": l.StatesVal})
+		q = q.Where(sq.Eq{"c.state": l.StatesVal})
 	}
 
 	if len(l.NamespaceMatchers) > 0 {

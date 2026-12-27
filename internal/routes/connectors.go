@@ -34,21 +34,27 @@ type OpenAPIListConnectorGenerationsResponseJson = schemaapiopenapi.ListConnecto
 type OpenAPIConnectorLifecycleActionJson = schemaapiopenapi.ConnectorLifecycleActionJson
 type OpenAPIConnectorForceStateActionJson = schemaapiopenapi.ConnectorForceStateActionJson
 
-// ListConnectorsRequestQueryParams separates the connector lifecycle from the
-// release state of the generation displayed by either listing.
+// ListConnectorsRequestQueryParams filters the lifecycle shared by all generations.
 type ListConnectorsRequestQueryParams struct {
-	Continue        *string                            `form:"continue"`
-	LimitVal        *int32                             `form:"limit"`
-	GenerationState *database.ConnectorGenerationState `form:"state"`
-	ConnectorState  *database.ConnectorState           `form:"connectorState"`
-	NamespaceVal    *string                            `form:"namespace"`
-	NameVal         *string                            `form:"name"`
-	LabelSelector   *string                            `form:"labelSelector"`
-	OrderByVal      *string                            `form:"orderBy"`
+	Continue      *string                  `form:"continue"`
+	LimitVal      *int32                   `form:"limit"`
+	StateVal      *database.ConnectorState `form:"state"`
+	NamespaceVal  *string                  `form:"namespace"`
+	NameVal       *string                  `form:"name"`
+	LabelSelector *string                  `form:"labelSelector"`
+	OrderByVal    *string                  `form:"orderBy"`
 }
 
-// ListConnectorGenerationsRequestQueryParams uses the same filters on exact generations.
-type ListConnectorGenerationsRequestQueryParams = ListConnectorsRequestQueryParams
+// ListConnectorGenerationsRequestQueryParams filters the release of individual generations.
+type ListConnectorGenerationsRequestQueryParams struct {
+	Continue      *string                            `form:"continue"`
+	LimitVal      *int32                             `form:"limit"`
+	StateVal      *database.ConnectorGenerationState `form:"state"`
+	NamespaceVal  *string                            `form:"namespace"`
+	NameVal       *string                            `form:"name"`
+	LabelSelector *string                            `form:"labelSelector"`
+	OrderByVal    *string                            `form:"orderBy"`
+}
 
 // connectorGenerationID is the composite identifier parsed from generation-level
 // connector routes.
@@ -155,8 +161,7 @@ func (r *ConnectorsRoutes) get(gctx *gin.Context) {
 // @Produce		json
 // @Param			continue		query		string	false	"Opaque continuation token from the preceding page"
 // @Param			limit			query		integer	false	"Maximum number of results to return"
-// @Param			state			query		string	false	"Filter by generation release state" Enums(draft, primary, active, archived)
-// @Param			connectorState	query		string	false	"Filter by connector lifecycle state" Enums(active, destroying, destroyed)
+// @Param			state			query		string	false	"Filter by connector lifecycle state" Enums(draft, active, archived, destroying, destroyed)
 // @Param			namespace		query		string	false	"Filter by namespace"
 // @Param			name			query		string	false	"Filter by exact resource name"
 // @Param			labelSelector	query		string	false	"Filter by label selector"
@@ -204,16 +209,13 @@ func (r *ConnectorsRoutes) list(gctx *gin.Context) {
 			b = b.Limit(*req.LimitVal)
 		}
 
-		if req.GenerationState != nil {
-			b = b.ForState(*req.GenerationState)
-		}
-		if req.ConnectorState != nil {
-			if !database.IsValidConnectorState(*req.ConnectorState) {
-				apgin.WriteError(gctx, nil, httperr.BadRequest("invalid connectorState"))
+		if req.StateVal != nil {
+			if !database.IsValidConnectorState(*req.StateVal) {
+				apgin.WriteError(gctx, nil, httperr.BadRequestf("invalid connector state '%s'", *req.StateVal))
 				val.MarkErrorReturn()
 				return
 			}
-			b = b.ForConnectorState(*req.ConnectorState)
+			b = b.ForState(*req.StateVal)
 		}
 
 		b = b.ForNamespaceMatchers(val.GetEffectiveNamespaceMatchers(req.NamespaceVal))
@@ -338,7 +340,6 @@ func (r *ConnectorsRoutes) getGeneration(gctx *gin.Context) {
 // @Param			continue		query		string	false	"Opaque continuation token from the preceding page"
 // @Param			limit			query		integer	false	"Maximum number of results to return"
 // @Param			state			query		string	false	"Filter by generation release state" Enums(draft, primary, active, archived)
-// @Param			connectorState	query		string	false	"Filter by connector lifecycle state" Enums(active, destroying, destroyed)
 // @Param			namespace		query		string	false	"Filter by namespace"
 // @Param			name			query		string	false	"Filter by exact resource name"
 // @Param			labelSelector	query		string	false	"Filter by label selector"
@@ -411,16 +412,13 @@ func (r *ConnectorsRoutes) listGenerations(gctx *gin.Context) {
 			b = b.Limit(*req.LimitVal)
 		}
 
-		if req.GenerationState != nil {
-			b = b.ForState(*req.GenerationState)
-		}
-		if req.ConnectorState != nil {
-			if !database.IsValidConnectorState(*req.ConnectorState) {
-				apgin.WriteError(gctx, nil, httperr.BadRequest("invalid connectorState"))
+		if req.StateVal != nil {
+			if !database.IsValidConnectorGenerationState(*req.StateVal) {
+				apgin.WriteError(gctx, nil, httperr.BadRequestf("invalid connector generation state '%s'", *req.StateVal))
 				val.MarkErrorReturn()
 				return
 			}
-			b = b.ForConnectorState(*req.ConnectorState)
+			b = b.ForState(*req.StateVal)
 		}
 
 		// Apply namespace restrictions at query level
