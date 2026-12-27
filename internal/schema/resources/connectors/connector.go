@@ -203,8 +203,11 @@ func (c *Connector) ValidateFor(
 	}
 	if c.Status != nil {
 		switch c.Status.State {
-		case ConnectorStateDraft, ConnectorStateActive, ConnectorStateArchived,
-			ConnectorStateDestroying, ConnectorStateDestroyed:
+		case ConnectorStateDraft,
+			ConnectorStateActive,
+			ConnectorStateArchived,
+			ConnectorStateDestroying,
+			ConnectorStateDestroyed:
 		default:
 			result = multierror.Append(result, vc.NewErrorForField("status.state", "is not a recognized connector lifecycle state"))
 		}
@@ -234,7 +237,8 @@ func (c *Connector) ValidateFor(
 				result = multierror.Append(result, vc.NewErrorForField("status.state", "a draft connector cannot have a primary generation"))
 			}
 		case ConnectorStateArchived:
-			if observed == ConnectorReleaseStateDraft || observed == ConnectorReleaseStatePrimary {
+			if observed == ConnectorReleaseStateDraft ||
+				observed == ConnectorReleaseStatePrimary {
 				result = multierror.Append(result, vc.NewErrorForField("status.state", "an archived connector cannot have a draft or primary generation"))
 			}
 		}
