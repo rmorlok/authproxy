@@ -34,7 +34,7 @@ func installToolJavascriptConnector(
 	require.NoError(t, err)
 	require.NoError(t, s.Db.UpsertConnectorGeneration(ctx, &database.ConnectorWithDefinition{
 		Id: connection.ConnectorId, Namespace: connection.Namespace,
-		Generation: generation, State: state, EncryptedDefinition: encrypted,
+		Generation: generation, GenerationState: state, EncryptedDefinition: encrypted,
 	}))
 }
 

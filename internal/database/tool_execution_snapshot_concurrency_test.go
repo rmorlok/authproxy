@@ -54,7 +54,7 @@ func TestToolExecutionSnapshotConcurrentConnectionMigration(t *testing.T) {
 	s.db.SetMaxOpenConns(2)
 
 	second := testConnectorWithDefinition(f.connector.Id, f.connector.Namespace, f.connector.Name, 2)
-	second.State = ConnectorGenerationStatePrimary
+	second.GenerationState = ConnectorGenerationStatePrimary
 	require.NoError(t, f.db.UpsertConnectorGeneration(f.ctx, second))
 	require.NotNil(t, f.connection.EncryptedConfiguration)
 	configurations := map[uint64]encfield.EncryptedField{

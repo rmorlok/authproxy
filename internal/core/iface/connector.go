@@ -17,7 +17,10 @@ type Connector interface {
 	GetNamespace() string
 	GetName() common.ResourceName
 	GetGeneration() uint64
-	GetState() database.ConnectorGenerationState
+	// GetState reports the lifecycle shared by every generation.
+	GetState() database.ConnectorState
+	// GetGenerationState reports the selected definition's release state.
+	GetGenerationState() database.ConnectorGenerationState
 	GetHash() string
 	GetCreatedAt() time.Time
 	GetUpdatedAt() time.Time
@@ -25,5 +28,6 @@ type Connector interface {
 	GetAnnotations() map[string]string
 	GetDefinition() *cschema.ConnectorDefinition
 	GetResource() *cschema.Connector
-	SetState(ctx context.Context, state database.ConnectorGenerationState) error
+	// SetGenerationState controls publication or retirement of the selected definition.
+	SetGenerationState(ctx context.Context, state database.ConnectorGenerationState) error
 }

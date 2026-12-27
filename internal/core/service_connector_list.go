@@ -77,14 +77,16 @@ func (l *listConnectorWrapper) ForId(id apid.ID) iface.ListConnectorsBuilder {
 	}
 }
 
-func (l *listConnectorWrapper) ForState(s database.ConnectorGenerationState) iface.ListConnectorsBuilder {
+// ForState restricts results by the logical connector's lifecycle.
+func (l *listConnectorWrapper) ForState(state database.ConnectorState) iface.ListConnectorsBuilder {
 	return &listConnectorWrapper{
-		l: l.l.ForState(s),
+		l: l.l.ForState(state),
 		s: l.s,
 	}
 }
 
-func (l *listConnectorWrapper) ForStates(states []database.ConnectorGenerationState) iface.ListConnectorsBuilder {
+// ForStates restricts results to connectors in any listed lifecycle state.
+func (l *listConnectorWrapper) ForStates(states []database.ConnectorState) iface.ListConnectorsBuilder {
 	return &listConnectorWrapper{
 		l: l.l.ForStates(states),
 		s: l.s,

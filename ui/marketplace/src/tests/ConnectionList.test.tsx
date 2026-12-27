@@ -10,7 +10,7 @@ import authReducer from '../store/sessionSlice';
 import connectorsReducer from '../store/connectorsSlice';
 import connectionsReducer from '../store/connectionsSlice';
 import toastsReducer from '../store/toastsSlice';
-import {API_VERSION, Connection, Connector, CONNECTOR_KIND, connections, objectReference} from '@authproxy/api';
+import {API_VERSION, Connection, Connector, ConnectorReleaseState, ConnectorState, CONNECTOR_KIND, connections, objectReference} from '@authproxy/api';
 import {beforeEach, describe, expect, test, vi} from 'vitest';
 import {completeSetupResponseFixture, connectionFixture, connectorFixture} from '../testing/resources';
 
@@ -186,10 +186,12 @@ describe('ConnectionList', () => {
         );
     });
 
-    test('renders list of connections when present', () => {
+    test('renders existing connections even after the connector loses its primary', () => {
+        // These connections can keep using a generation that is no longer offered for new setups.
+        const archived = {...connector, status: {state: ConnectorState.ARCHIVED, release: {state: ConnectorReleaseState.ACTIVE}}};
         const items = [makeConnection('c-1'), makeConnection('c-2')];
         const store = createStore({
-            connectors: {items: [connector], status: 'succeeded', error: null},
+            connectors: {items: [archived], status: 'succeeded', error: null},
             connections: {
                 ...baseConnectionsState,
                 items,

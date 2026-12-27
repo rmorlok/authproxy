@@ -22,6 +22,7 @@ func TestResourceOutputRetainsV1Alpha1Envelope(t *testing.T) {
 	}
 	connector.Spec.Definition.DisplayName = "Test connector"
 	connector.Status = &connectorschema.ConnectorStatus{
+		State:   connectorschema.ConnectorStateDestroying,
 		Release: connectorschema.ConnectorReleaseStatus{State: connectorschema.ConnectorReleaseStateActive},
 	}
 
@@ -47,5 +48,9 @@ func TestResourceOutputRetainsV1Alpha1Envelope(t *testing.T) {
 	require.Equal(t, "root.testing", metadata["namespace"])
 	require.Equal(t, float64(3), metadata["generation"])
 	require.Contains(t, resources[0], "spec")
-	require.Contains(t, resources[0], "status")
+	// Keep the lifecycle visible even while the selected generation is active.
+	require.Equal(t, map[string]any{
+		"state":   "destroying",
+		"release": map[string]any{"state": "active"},
+	}, resources[0]["status"])
 }

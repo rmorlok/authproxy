@@ -76,7 +76,7 @@ func migrationTestDBConnectorGeneration(
 		Id:                  connectorID,
 		Namespace:           "root",
 		Generation:          generation,
-		State:               state,
+		GenerationState:     state,
 		EncryptedDefinition: encrypted,
 	}
 }

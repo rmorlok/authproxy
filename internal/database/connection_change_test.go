@@ -48,7 +48,7 @@ func newConnectionChangeFixture(t *testing.T) *connectionChangeFixture {
 		Id:                  f.connectorId,
 		Generation:          1,
 		Namespace:           "root.team",
-		State:               ConnectorGenerationStateDraft,
+		GenerationState:     ConnectorGenerationStateDraft,
 		Labels:              Labels{"type": "calendar"},
 		EncryptedDefinition: encfield.EncryptedField{ID: apid.MustParse("dek_test000000000001"), Data: "d"},
 	}))

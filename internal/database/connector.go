@@ -18,6 +18,33 @@ import (
 
 const ConnectorsTable = "connectors"
 
+// ConnectorState describes availability across all live generations. A primary
+// makes the connector active, otherwise a draft takes precedence over archived.
+// Destruction takes precedence over every generation's release state.
+type ConnectorState string
+
+const (
+	ConnectorStateDraft      ConnectorState = "draft"
+	ConnectorStateActive     ConnectorState = "active"
+	ConnectorStateArchived   ConnectorState = "archived"
+	ConnectorStateDestroying ConnectorState = "destroying"
+	ConnectorStateDestroyed  ConnectorState = "destroyed"
+)
+
+// IsValidConnectorState reports whether state is a logical connector lifecycle state.
+func IsValidConnectorState[T string | ConnectorState](state T) bool {
+	switch ConnectorState(state) {
+	case ConnectorStateDraft,
+		ConnectorStateActive,
+		ConnectorStateArchived,
+		ConnectorStateDestroying,
+		ConnectorStateDestroyed:
+		return true
+	default:
+		return false
+	}
+}
+
 // Connector is the database representation of a logical connector. Definition
 // generations are stored separately in connector_generations.
 type Connector struct {
@@ -29,8 +56,10 @@ type Connector struct {
 	CreatedAt   time.Time
 	UpdatedAt   time.Time
 	DeletedAt   *time.Time
+	State       ConnectorState
 }
 
+// cols lists logical connector columns in the order shared by fields and values.
 func (c *Connector) cols() []string {
 	return []string{
 		"id",
@@ -41,9 +70,11 @@ func (c *Connector) cols() []string {
 		"created_at",
 		"updated_at",
 		"deleted_at",
+		"state",
 	}
 }
 
+// fields returns scan destinations for the columns selected by cols.
 func (c *Connector) fields() []any {
 	return []any{
 		&c.Id,
@@ -54,9 +85,11 @@ func (c *Connector) fields() []any {
 		&c.CreatedAt,
 		&c.UpdatedAt,
 		&c.DeletedAt,
+		&c.State,
 	}
 }
 
+// values returns the insert values for the columns listed by cols.
 func (c *Connector) values() []any {
 	return []any{
 		c.Id,
@@ -67,9 +100,11 @@ func (c *Connector) values() []any {
 		c.CreatedAt,
 		c.UpdatedAt,
 		c.DeletedAt,
+		c.State,
 	}
 }
 
+// Validate checks identity, metadata and lifecycle before a connector is stored.
 func (c *Connector) Validate() error {
 	if c.Id.IsNil() {
 		return errors.New("connector id is required")
@@ -79,6 +114,9 @@ func (c *Connector) Validate() error {
 	}
 	if err := namespace.ValidatePath(c.Namespace); err != nil {
 		return fmt.Errorf("invalid connector namespace: %w", err)
+	}
+	if !IsValidConnectorState(c.State) {
+		return errors.New("invalid connector state")
 	}
 	if err := c.Name.Validate(); err != nil {
 		return fmt.Errorf("invalid connector name: %w", err)
@@ -94,11 +132,11 @@ func (c *Connector) Validate() error {
 
 // ensureConnectorForDefinition creates the logical connector row for cv, or
 // updates an existing one's labels and annotations from cv, inside tx. It fills
-// cv's logical fields (name, labels, annotations and timestamps) from the stored
+// cv's logical fields (state, name, labels, annotations and timestamps) from the stored
 // row. It returns the aspects of the connector change the caller must record:
 // created and labels for a new connector, or spec for an existing one, since a
-// new definition is being written, plus labels and annotations when the update
-// changed them. The caller records the change once it knows the rest of the
+// new definition is being written, plus state, labels and annotations when the
+// update changed them. The caller records the change once it knows the rest of the
 // write, such as whether a generation was promoted. Connections carry the
 // connector's labels forward, so a labels change is how they learn of it.
 func (s *service) ensureConnectorForDefinition(
@@ -121,12 +159,23 @@ func (s *service) ensureConnectorForDefinition(
 		return 0, err
 	}
 
+	// Upserts only write drafts or primaries and cannot retire a primary.
+	// Fold the incoming generation into the locked connector's lifecycle in
+	// the same write that stores its metadata.
+	next := ConnectorStateDraft
+	if cv.GenerationState == ConnectorGenerationStatePrimary {
+		next = ConnectorStateActive
+	}
 	if err == nil {
 		if existing.Namespace != cv.Namespace {
 			return 0, errors.New("cannot modify connector namespace through a connector generation")
 		}
 		if cv.Name != "" && cv.Name != existing.Name {
 			return 0, errors.New("cannot modify connector name through a connector generation")
+		}
+		switch existing.State {
+		case ConnectorStateActive, ConnectorStateDestroying, ConnectorStateDestroyed:
+			next = existing.State
 		}
 
 		labels := existing.Labels
@@ -141,6 +190,7 @@ func (s *service) ensureConnectorForDefinition(
 		now := apctx.GetClock(ctx).Now()
 		_, err = sqb.
 			Update(ConnectorsTable).
+			Set("state", next).
 			Set("labels", labels).
 			Set("annotations", annotations).
 			Set("updated_at", now).
@@ -150,6 +200,9 @@ func (s *service) ensureConnectorForDefinition(
 			return 0, err
 		}
 		aspects := ResourceChangeAspectSpec
+		if existing.State != next {
+			aspects |= ResourceChangeAspectState
+		}
 		if !labelsEqual(existing.Labels, labels) {
 			aspects |= ResourceChangeAspectLabels
 		}
@@ -157,6 +210,7 @@ func (s *service) ensureConnectorForDefinition(
 			aspects |= ResourceChangeAspectAnnotations
 		}
 		cv.Name = existing.Name
+		cv.State = next
 		cv.Labels = labels
 		cv.Annotations = annotations
 		cv.CreatedAt = existing.CreatedAt
@@ -185,6 +239,7 @@ func (s *service) ensureConnectorForDefinition(
 	now := apctx.GetClock(ctx).Now()
 	connector := Connector{
 		Id:          cv.Id,
+		State:       next,
 		Namespace:   cv.Namespace,
 		Name:        name,
 		Labels:      labels,
@@ -206,6 +261,7 @@ func (s *service) ensureConnectorForDefinition(
 	}
 
 	cv.Name = connector.Name
+	cv.State = connector.State
 	cv.Labels = connector.Labels
 	cv.Annotations = connector.Annotations
 	cv.CreatedAt = connector.CreatedAt

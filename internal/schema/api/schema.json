@@ -1743,7 +1743,8 @@
       "additionalProperties": false
     },
     "Connector": {
-      "$ref": "../resources/connectors/schema.json"
+      "$ref": "../resources/connectors/schema.json",
+      "required": ["status"]
     },
     "ListConnectorsResponse": {
       "description": "A Kubernetes-style list of connectors.",

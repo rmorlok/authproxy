@@ -52,16 +52,16 @@ func wrapConnector(c database.ConnectorWithDefinition, s *service) *Connector {
 }
 
 // connectorResourceFromDatabase converts a hydrated persistence row into the
-// canonical generation-specific Connector resource. The database state is observed
-// state; published generations retain primary desired state after they become
-// active or archived.
+// canonical generation-specific Connector resource. The connector lifecycle
+// applies to every generation. Only the selected generation's release state
+// informs desiredState, so a retired generation retains primary intent.
 func connectorResourceFromDatabase(
 	c database.ConnectorWithDefinition,
 	definition *cschema.ConnectorDefinition,
 ) *cschema.Connector {
 	createdAt := c.CreatedAt
 	updatedAt := c.UpdatedAt
-	observed := cschema.ConnectorReleaseState(c.State)
+	observed := cschema.ConnectorReleaseState(c.GenerationState)
 	return &cschema.Connector{
 		TypeMeta: meta.NewTypeMeta(cschema.ConnectorKind),
 		Metadata: meta.NormalizeObjectMeta(meta.ObjectMeta{
@@ -81,6 +81,7 @@ func connectorResourceFromDatabase(
 			Definition: *definition.Clone(),
 		},
 		Status: &cschema.ConnectorStatus{
+			State:   cschema.ConnectorState(c.State),
 			Release: cschema.ConnectorReleaseStatus{State: observed},
 		},
 	}
@@ -102,8 +103,14 @@ func (c *Connector) GetGeneration() uint64 {
 	return c.ConnectorWithDefinition.Generation
 }
 
-func (c *Connector) GetState() database.ConnectorGenerationState {
+// GetState returns the connector lifecycle from the most recent load or refresh.
+func (c *Connector) GetState() database.ConnectorState {
 	return c.ConnectorWithDefinition.State
+}
+
+// GetGenerationState returns the release state of the selected definition.
+func (c *Connector) GetGenerationState() database.ConnectorGenerationState {
+	return c.ConnectorWithDefinition.GenerationState
 }
 
 func (c *Connector) GetHash() string {

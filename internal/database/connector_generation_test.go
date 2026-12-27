@@ -48,7 +48,7 @@ INSERT INTO connector_generations
 		v, err := db.GetConnectorGeneration(ctx, apid.MustParse("cxr_testgmail0000001"), 1)
 		require.NoError(t, err)
 		require.Equal(t, "gmail", v.Labels["type"])
-		require.Equal(t, ConnectorGenerationStateActive, v.State)
+		require.Equal(t, ConnectorGenerationStateActive, v.GenerationState)
 
 		results, err := db.GetConnectorGenerations(ctx, []ConnectorGenerationId{
 			{apid.MustParse("cxr_testgmail0000001"), 1},
@@ -56,7 +56,7 @@ INSERT INTO connector_generations
 		require.NoError(t, err)
 		require.Len(t, results, 1)
 		require.Equal(t, "gmail", results[ConnectorGenerationId{apid.MustParse("cxr_testgmail0000001"), 1}].Labels["type"])
-		require.Equal(t, ConnectorGenerationStateActive, results[ConnectorGenerationId{apid.MustParse("cxr_testgmail0000001"), 1}].State)
+		require.Equal(t, ConnectorGenerationStateActive, results[ConnectorGenerationId{apid.MustParse("cxr_testgmail0000001"), 1}].GenerationState)
 
 		results, err = db.GetConnectorGenerations(ctx, []ConnectorGenerationId{
 			{apid.MustParse("cxr_testgmail0000001"), 1},
@@ -65,9 +65,9 @@ INSERT INTO connector_generations
 		require.NoError(t, err)
 		require.Len(t, results, 2)
 		require.Equal(t, "gmail", results[ConnectorGenerationId{apid.MustParse("cxr_testgmail0000001"), 1}].Labels["type"])
-		require.Equal(t, ConnectorGenerationStateActive, results[ConnectorGenerationId{apid.MustParse("cxr_testgmail0000001"), 1}].State)
+		require.Equal(t, ConnectorGenerationStateActive, results[ConnectorGenerationId{apid.MustParse("cxr_testgmail0000001"), 1}].GenerationState)
 		require.Equal(t, "gmail", results[ConnectorGenerationId{apid.MustParse("cxr_testgmail0000002"), 2}].Labels["type"])
-		require.Equal(t, ConnectorGenerationStatePrimary, results[ConnectorGenerationId{apid.MustParse("cxr_testgmail0000002"), 2}].State)
+		require.Equal(t, ConnectorGenerationStatePrimary, results[ConnectorGenerationId{apid.MustParse("cxr_testgmail0000002"), 2}].GenerationState)
 
 		// Generation doesn't exist
 		v, err = db.GetConnectorGeneration(ctx, apid.MustParse("cxr_testgmail0000001"), 99)
@@ -82,7 +82,7 @@ INSERT INTO connector_generations
 		v, err = db.GetConnectorGenerationForState(ctx, apid.MustParse("cxr_testslack0000001"), ConnectorGenerationStatePrimary)
 		require.NoError(t, err)
 		require.Equal(t, "outlook", v.Labels["type"])
-		require.Equal(t, ConnectorGenerationStatePrimary, v.State)
+		require.Equal(t, ConnectorGenerationStatePrimary, v.GenerationState)
 
 		v, err = db.GetConnectorGenerationForState(ctx, apid.MustParse("cxr_testslack0000001"), ConnectorGenerationStateArchived)
 		require.ErrorIs(t, err, ErrNotFound)
@@ -206,7 +206,7 @@ INSERT INTO connector_generations
 			Id:                  apid.New(apid.PrefixActor), // wrong prefix
 			Generation:          1,
 			Namespace:           "root",
-			State:               ConnectorGenerationStateDraft,
+			GenerationState:     ConnectorGenerationStateDraft,
 			EncryptedDefinition: encfield.EncryptedField{ID: apid.MustParse("dek_test000000000001"), Data: "def"},
 		}
 		require.Error(t, cv.Validate())
@@ -224,7 +224,7 @@ INSERT INTO connector_generations
 				Id:                  connectorID,
 				Generation:          1,
 				Namespace:           "root.some-namespace",
-				State:               ConnectorGenerationStateDraft,
+				GenerationState:     ConnectorGenerationStateDraft,
 				Labels:              Labels{"type": "test_connector"},
 				EncryptedDefinition: encfield.EncryptedField{ID: apid.MustParse("dek_test000000000001"), Data: "test_encrypted_definition"},
 			}
@@ -239,7 +239,7 @@ INSERT INTO connector_generations
 			require.NotNil(t, savedCV)
 			assert.Equal(t, connectorID, savedCV.Id)
 			assert.Equal(t, uint64(1), savedCV.Generation)
-			assert.Equal(t, ConnectorGenerationStateDraft, savedCV.State)
+			assert.Equal(t, ConnectorGenerationStateDraft, savedCV.GenerationState)
 			assert.Equal(t, "test_connector", savedCV.Labels["type"])
 			assert.Equal(t, "root.some-namespace", savedCV.Namespace)
 			require.True(t, savedCV.DefinitionGenerationId.HasPrefix(apid.PrefixConnectorGeneration))
@@ -261,7 +261,7 @@ INSERT INTO connector_generations
 				Id:                  connectorID,
 				Generation:          1,
 				Namespace:           "root.some-namespace",
-				State:               ConnectorGenerationStateActive,
+				GenerationState:     ConnectorGenerationStateActive,
 				Labels:              Labels{"type": "test_connector"},
 				EncryptedDefinition: encfield.EncryptedField{ID: apid.MustParse("dek_test000000000001"), Data: "test_encrypted_definition"},
 			}
@@ -271,7 +271,7 @@ INSERT INTO connector_generations
 			require.Error(t, err) // Cannot create active directly (must be primary)
 			require.Equal(t, 0, sqlh.MustCount(rawDb, "SELECT COUNT(*) FROM connector_generations"))
 
-			cv.State = ConnectorGenerationStateArchived
+			cv.GenerationState = ConnectorGenerationStateArchived
 			err = db.UpsertConnectorGeneration(ctx, cv)
 			require.Error(t, err) // Cannot create archived directly (must be primary)
 			require.Equal(t, 0, sqlh.MustCount(rawDb, "SELECT COUNT(*) FROM connector_generations"))
@@ -290,7 +290,7 @@ INSERT INTO connector_generations
 				Id:                  connectorID,
 				Generation:          1,
 				Namespace:           sconfig.RootNamespace,
-				State:               ConnectorGenerationStateDraft,
+				GenerationState:     ConnectorGenerationStateDraft,
 				Labels:              Labels{"type": "test_connector"},
 				EncryptedDefinition: encfield.EncryptedField{ID: apid.MustParse("dek_test000000000001"), Data: "test_encrypted_definition"},
 			}
@@ -310,7 +310,7 @@ INSERT INTO connector_generations
 			require.NotNil(t, savedCV)
 			assert.Equal(t, connectorID, savedCV.Id)
 			assert.Equal(t, uint64(1), savedCV.Generation)
-			assert.Equal(t, ConnectorGenerationStateDraft, savedCV.State)
+			assert.Equal(t, ConnectorGenerationStateDraft, savedCV.GenerationState)
 			assert.Equal(t, "test_connector", savedCV.Labels["type"])
 			assert.Equal(t, encfield.EncryptedField{ID: apid.MustParse("dek_test000000000001"), Data: "updated_encrypted_definition"}, savedCV.EncryptedDefinition)
 			require.True(t, now.Equal(savedCV.DefinitionCreatedAt))
@@ -330,7 +330,7 @@ INSERT INTO connector_generations
 				Id:                  connectorID,
 				Generation:          1,
 				Namespace:           sconfig.RootNamespace,
-				State:               ConnectorGenerationStateDraft,
+				GenerationState:     ConnectorGenerationStateDraft,
 				Labels:              Labels{"type": "test_connector"},
 				EncryptedDefinition: encfield.EncryptedField{ID: apid.MustParse("dek_test000000000001"), Data: "test_encrypted_definition"},
 			}
@@ -370,7 +370,7 @@ INSERT INTO connector_generations
 				Id:                  connectorID,
 				Generation:          1,
 				Namespace:           sconfig.RootNamespace,
-				State:               ConnectorGenerationStateDraft,
+				GenerationState:     ConnectorGenerationStateDraft,
 				Labels:              Labels{"type": "test_connector_v1"},
 				Annotations:         Annotations{"owner": "v1"},
 				EncryptedDefinition: encfield.EncryptedField{ID: apid.MustParse("dek_test000000000001"), Data: "test_encrypted_definition_v1"},
@@ -384,7 +384,7 @@ INSERT INTO connector_generations
 				Id:                  connectorID,
 				Generation:          2,
 				Namespace:           sconfig.RootNamespace,
-				State:               ConnectorGenerationStateDraft,
+				GenerationState:     ConnectorGenerationStateDraft,
 				Labels:              Labels{"type": "test_connector_v2"},
 				Annotations:         Annotations{"owner": "v2"},
 				EncryptedDefinition: encfield.EncryptedField{ID: apid.MustParse("dek_test000000000001"), Data: "test_encrypted_definition_v2"},
@@ -428,7 +428,7 @@ INSERT INTO connector_generations
 				Id:                  connectorID,
 				Generation:          1,
 				Namespace:           sconfig.RootNamespace,
-				State:               ConnectorGenerationStatePrimary,
+				GenerationState:     ConnectorGenerationStatePrimary,
 				Labels:              Labels{"type": "test_connector"},
 				EncryptedDefinition: encfield.EncryptedField{ID: apid.MustParse("dek_test000000000001"), Data: "test_encrypted_definition"},
 			}
@@ -440,7 +440,7 @@ INSERT INTO connector_generations
 			savedCV, err := db.GetConnectorGeneration(ctx, connectorID, 1)
 			require.NoError(t, err)
 			require.NotNil(t, savedCV)
-			assert.Equal(t, ConnectorGenerationStatePrimary, savedCV.State)
+			assert.Equal(t, ConnectorGenerationStatePrimary, savedCV.GenerationState)
 		})
 
 		t.Run("creates multiple primary generations and updates previous primary to active", func(t *testing.T) {
@@ -459,7 +459,7 @@ INSERT INTO connector_generations
 				Id:                  connectorID,
 				Generation:          1,
 				Namespace:           sconfig.RootNamespace,
-				State:               ConnectorGenerationStatePrimary,
+				GenerationState:     ConnectorGenerationStatePrimary,
 				Labels:              Labels{"type": "test_connector"},
 				EncryptedDefinition: encfield.EncryptedField{ID: apid.MustParse("dek_test000000000001"), Data: "test_encrypted_definition_v1"},
 			}
@@ -471,14 +471,14 @@ INSERT INTO connector_generations
 			savedCV1, err := db.GetConnectorGeneration(ctx, connectorID, 1)
 			require.NoError(t, err)
 			require.NotNil(t, savedCV1)
-			assert.Equal(t, ConnectorGenerationStatePrimary, savedCV1.State)
+			assert.Equal(t, ConnectorGenerationStatePrimary, savedCV1.GenerationState)
 
 			// Create generation 2 as primary
 			cv2 := &ConnectorWithDefinition{
 				Id:                  connectorID,
 				Generation:          2,
 				Namespace:           sconfig.RootNamespace,
-				State:               ConnectorGenerationStatePrimary,
+				GenerationState:     ConnectorGenerationStatePrimary,
 				Labels:              Labels{"type": "test_connector"},
 				EncryptedDefinition: encfield.EncryptedField{ID: apid.MustParse("dek_test000000000001"), Data: "test_encrypted_definition_v2"},
 			}
@@ -490,13 +490,13 @@ INSERT INTO connector_generations
 			savedCV2, err := db.GetConnectorGeneration(ctx, connectorID, 2)
 			require.NoError(t, err)
 			require.NotNil(t, savedCV2)
-			assert.Equal(t, ConnectorGenerationStatePrimary, savedCV2.State)
+			assert.Equal(t, ConnectorGenerationStatePrimary, savedCV2.GenerationState)
 
 			// Verify generation 1 is now active
 			savedCV1, err = db.GetConnectorGeneration(ctx, connectorID, 1)
 			require.NoError(t, err)
 			require.NotNil(t, savedCV1)
-			assert.Equal(t, ConnectorGenerationStateActive, savedCV1.State)
+			assert.Equal(t, ConnectorGenerationStateActive, savedCV1.GenerationState)
 		})
 		t.Run("upsert does not resurrect a soft-deleted connector", func(t *testing.T) {
 			_, db, rawDb := MustApplyBlankTestDbConfigRaw(t, nil)
@@ -508,7 +508,7 @@ INSERT INTO connector_generations
 				Id:                  connectorID,
 				Generation:          1,
 				Namespace:           sconfig.RootNamespace,
-				State:               ConnectorGenerationStateDraft,
+				GenerationState:     ConnectorGenerationStateDraft,
 				Labels:              Labels{"type": "test_connector"},
 				EncryptedDefinition: encfield.EncryptedField{ID: apid.MustParse("dek_test000000000001"), Data: "test_encrypted_definition"},
 			}
@@ -522,7 +522,7 @@ INSERT INTO connector_generations
 				Id:                  connectorID,
 				Generation:          1,
 				Namespace:           sconfig.RootNamespace,
-				State:               ConnectorGenerationStateDraft,
+				GenerationState:     ConnectorGenerationStateDraft,
 				Labels:              Labels{"type": "updated_connector"},
 				EncryptedDefinition: encfield.EncryptedField{ID: apid.MustParse("dek_test000000000001"), Data: "new_encrypted_definition"},
 			}
@@ -555,7 +555,7 @@ INSERT INTO connector_generations
 				Id:                  connectorID,
 				Generation:          1,
 				Namespace:           sconfig.RootNamespace,
-				State:               ConnectorGenerationStatePrimary,
+				GenerationState:     ConnectorGenerationStatePrimary,
 				Labels:              Labels{"type": "test_connector"},
 				EncryptedDefinition: encfield.EncryptedField{ID: apid.MustParse("dek_test000000000001"), Data: "test_encrypted_definition_v1"},
 			}
@@ -567,14 +567,14 @@ INSERT INTO connector_generations
 			savedCV1, err := db.GetConnectorGeneration(ctx, connectorID, 1)
 			require.NoError(t, err)
 			require.NotNil(t, savedCV1)
-			assert.Equal(t, ConnectorGenerationStatePrimary, savedCV1.State)
+			assert.Equal(t, ConnectorGenerationStatePrimary, savedCV1.GenerationState)
 
 			// Create generation 2 as primary
 			cv2 := &ConnectorWithDefinition{
 				Id:                  connectorID,
 				Generation:          3,
 				Namespace:           sconfig.RootNamespace,
-				State:               ConnectorGenerationStatePrimary,
+				GenerationState:     ConnectorGenerationStatePrimary,
 				Labels:              Labels{"type": "test_connector"},
 				EncryptedDefinition: encfield.EncryptedField{ID: apid.MustParse("dek_test000000000001"), Data: "test_encrypted_definition_v2"},
 			}
@@ -586,7 +586,7 @@ INSERT INTO connector_generations
 			savedCV2, err := db.GetConnectorGeneration(ctx, connectorID, 1)
 			require.NoError(t, err)
 			require.NotNil(t, savedCV2)
-			assert.Equal(t, ConnectorGenerationStatePrimary, savedCV2.State)
+			assert.Equal(t, ConnectorGenerationStatePrimary, savedCV2.GenerationState)
 
 			// Verify generation wasn't created
 			savedCV1, err = db.GetConnectorGeneration(ctx, connectorID, 3)
@@ -606,7 +606,7 @@ INSERT INTO connector_generations
 				Id:                  connectorID,
 				Generation:          1,
 				Namespace:           sconfig.RootNamespace,
-				State:               ConnectorGenerationStateDraft,
+				GenerationState:     ConnectorGenerationStateDraft,
 				Labels:              Labels{"type": "test_connector"},
 				EncryptedDefinition: encfield.EncryptedField{ID: apid.MustParse("dek_test000000000001"), Data: "test_encrypted_definition"},
 			}
@@ -619,7 +619,7 @@ INSERT INTO connector_generations
 
 			saved, err := db.GetConnectorGeneration(ctx, connectorID, 1)
 			require.NoError(t, err)
-			assert.Equal(t, ConnectorGenerationStatePrimary, saved.State)
+			assert.Equal(t, ConnectorGenerationStatePrimary, saved.GenerationState)
 		})
 
 		t.Run("returns not found for nonexistent generation", func(t *testing.T) {
@@ -650,7 +650,7 @@ INSERT INTO connector_generations
 			// Create v1 as primary
 			err := db.UpsertConnectorGeneration(ctx, &ConnectorWithDefinition{
 				Id: connectorID, Generation: 1, Namespace: sconfig.RootNamespace,
-				State: ConnectorGenerationStatePrimary, Labels: Labels{"type": "t"},
+				GenerationState: ConnectorGenerationStatePrimary, Labels: Labels{"type": "t"},
 				EncryptedDefinition: encfield.EncryptedField{ID: apid.MustParse("dek_test000000000001"), Data: "e1"},
 			})
 			require.NoError(t, err)
@@ -658,7 +658,7 @@ INSERT INTO connector_generations
 			// Create v2 as draft
 			err = db.UpsertConnectorGeneration(ctx, &ConnectorWithDefinition{
 				Id: connectorID, Generation: 2, Namespace: sconfig.RootNamespace,
-				State: ConnectorGenerationStateDraft, Labels: Labels{"type": "t"},
+				GenerationState: ConnectorGenerationStateDraft, Labels: Labels{"type": "t"},
 				EncryptedDefinition: encfield.EncryptedField{ID: apid.MustParse("dek_test000000000001"), Data: "e2"},
 			})
 			require.NoError(t, err)
@@ -670,12 +670,12 @@ INSERT INTO connector_generations
 			// v2 should be primary
 			v2, err := db.GetConnectorGeneration(ctx, connectorID, 2)
 			require.NoError(t, err)
-			assert.Equal(t, ConnectorGenerationStatePrimary, v2.State)
+			assert.Equal(t, ConnectorGenerationStatePrimary, v2.GenerationState)
 
 			// v1 should have been demoted to active
 			v1, err := db.GetConnectorGeneration(ctx, connectorID, 1)
 			require.NoError(t, err)
-			assert.Equal(t, ConnectorGenerationStateActive, v1.State)
+			assert.Equal(t, ConnectorGenerationStateActive, v1.GenerationState)
 		})
 
 		t.Run("returns not found for a generation of a soft-deleted connector", func(t *testing.T) {
@@ -688,7 +688,7 @@ INSERT INTO connector_generations
 				Id:                  connectorID,
 				Generation:          1,
 				Namespace:           sconfig.RootNamespace,
-				State:               ConnectorGenerationStateDraft,
+				GenerationState:     ConnectorGenerationStateDraft,
 				Labels:              Labels{"type": "test_connector"},
 				EncryptedDefinition: encfield.EncryptedField{ID: apid.MustParse("dek_test000000000001"), Data: "test_encrypted_definition"},
 			}
@@ -712,7 +712,7 @@ INSERT INTO connector_generations
 			// Create v1 as primary
 			err := db.UpsertConnectorGeneration(ctx, &ConnectorWithDefinition{
 				Id: connectorID, Generation: 1, Namespace: sconfig.RootNamespace,
-				State: ConnectorGenerationStatePrimary, Labels: Labels{"type": "t"},
+				GenerationState: ConnectorGenerationStatePrimary, Labels: Labels{"type": "t"},
 				EncryptedDefinition: encfield.EncryptedField{ID: apid.MustParse("dek_test000000000001"), Data: "e1"},
 			})
 			require.NoError(t, err)
@@ -720,7 +720,7 @@ INSERT INTO connector_generations
 			// Create v2 as draft
 			err = db.UpsertConnectorGeneration(ctx, &ConnectorWithDefinition{
 				Id: connectorID, Generation: 2, Namespace: sconfig.RootNamespace,
-				State: ConnectorGenerationStateDraft, Labels: Labels{"type": "t"},
+				GenerationState: ConnectorGenerationStateDraft, Labels: Labels{"type": "t"},
 				EncryptedDefinition: encfield.EncryptedField{ID: apid.MustParse("dek_test000000000001"), Data: "e2"},
 			})
 			require.NoError(t, err)
@@ -732,12 +732,12 @@ INSERT INTO connector_generations
 			// v1 should be draft
 			v1, err := db.GetConnectorGeneration(ctx, connectorID, 1)
 			require.NoError(t, err)
-			assert.Equal(t, ConnectorGenerationStateDraft, v1.State)
+			assert.Equal(t, ConnectorGenerationStateDraft, v1.GenerationState)
 
 			// v2 should have been archived
 			v2, err := db.GetConnectorGeneration(ctx, connectorID, 2)
 			require.NoError(t, err)
-			assert.Equal(t, ConnectorGenerationStateArchived, v2.State)
+			assert.Equal(t, ConnectorGenerationStateArchived, v2.GenerationState)
 		})
 	})
 
@@ -752,14 +752,14 @@ INSERT INTO connector_generations
 
 			err := db.UpsertConnectorGeneration(ctx, &ConnectorWithDefinition{
 				Id: connectorID, Generation: 1, Namespace: sconfig.RootNamespace,
-				State: ConnectorGenerationStatePrimary, Labels: Labels{"type": "t"},
+				GenerationState: ConnectorGenerationStatePrimary, Labels: Labels{"type": "t"},
 				EncryptedDefinition: encfield.EncryptedField{ID: apid.MustParse("dek_test000000000001"), Data: "e1"},
 			})
 			require.NoError(t, err)
 
 			err = db.UpsertConnectorGeneration(ctx, &ConnectorWithDefinition{
 				Id: connectorID, Generation: 2, Namespace: sconfig.RootNamespace,
-				State: ConnectorGenerationStateDraft, Labels: Labels{"type": "t"},
+				GenerationState: ConnectorGenerationStateDraft, Labels: Labels{"type": "t"},
 				EncryptedDefinition: encfield.EncryptedField{ID: apid.MustParse("dek_test000000000001"), Data: "e2"},
 			})
 			require.NoError(t, err)
@@ -809,7 +809,7 @@ INSERT INTO connector_generations
 			connectorID := apid.New(apid.PrefixConnector)
 			err := db.UpsertConnectorGeneration(ctx, &ConnectorWithDefinition{
 				Id: connectorID, Generation: 1, Namespace: sconfig.RootNamespace,
-				State: ConnectorGenerationStatePrimary, Labels: Labels{"type": "t"},
+				GenerationState: ConnectorGenerationStatePrimary, Labels: Labels{"type": "t"},
 				EncryptedDefinition: encfield.EncryptedField{ID: apid.MustParse("dek_test000000000001"), Data: "e1"},
 			})
 			require.NoError(t, err)
@@ -832,14 +832,14 @@ INSERT INTO connector_generations
 
 			err := db.UpsertConnectorGeneration(ctx, &ConnectorWithDefinition{
 				Id: targetID, Generation: 1, Namespace: sconfig.RootNamespace,
-				State: ConnectorGenerationStatePrimary, Labels: Labels{"type": "t1"},
+				GenerationState: ConnectorGenerationStatePrimary, Labels: Labels{"type": "t1"},
 				EncryptedDefinition: encfield.EncryptedField{ID: apid.MustParse("dek_test000000000001"), Data: "e1"},
 			})
 			require.NoError(t, err)
 
 			err = db.UpsertConnectorGeneration(ctx, &ConnectorWithDefinition{
 				Id: survivorID, Generation: 1, Namespace: sconfig.RootNamespace,
-				State: ConnectorGenerationStatePrimary, Labels: Labels{"type": "t2"},
+				GenerationState: ConnectorGenerationStatePrimary, Labels: Labels{"type": "t2"},
 				EncryptedDefinition: encfield.EncryptedField{ID: apid.MustParse("dek_test000000000001"), Data: "e2"},
 			})
 			require.NoError(t, err)
@@ -873,7 +873,7 @@ INSERT INTO connector_generations
 			connectorID := apid.New(apid.PrefixConnector)
 			err := db.UpsertConnectorGeneration(ctx, &ConnectorWithDefinition{
 				Id: connectorID, Generation: 1, Namespace: sconfig.RootNamespace,
-				State: ConnectorGenerationStatePrimary,
+				GenerationState: ConnectorGenerationStatePrimary,
 				Labels: Labels{
 					"type":            "t",
 					"apxy/cxr/source": "config",
@@ -902,7 +902,7 @@ INSERT INTO connector_generations
 			// Insert as draft with one apxy value.
 			err := db.UpsertConnectorGeneration(ctx, &ConnectorWithDefinition{
 				Id: connectorID, Generation: 1, Namespace: sconfig.RootNamespace,
-				State: ConnectorGenerationStateDraft,
+				GenerationState: ConnectorGenerationStateDraft,
 				Labels: Labels{
 					"type":            "t",
 					"apxy/cxr/source": "api",
@@ -914,7 +914,7 @@ INSERT INTO connector_generations
 			// Update the draft with a different apxy value for the same key.
 			err = db.UpsertConnectorGeneration(ctx, &ConnectorWithDefinition{
 				Id: connectorID, Generation: 1, Namespace: sconfig.RootNamespace,
-				State: ConnectorGenerationStateDraft,
+				GenerationState: ConnectorGenerationStateDraft,
 				Labels: Labels{
 					"type":            "t",
 					"apxy/cxr/source": "config",
@@ -941,7 +941,7 @@ INSERT INTO connector_generations
 			// Insert as draft with an apxy value the caller will not pass on update.
 			err := db.UpsertConnectorGeneration(ctx, &ConnectorWithDefinition{
 				Id: connectorID, Generation: 1, Namespace: sconfig.RootNamespace,
-				State: ConnectorGenerationStateDraft,
+				GenerationState: ConnectorGenerationStateDraft,
 				Labels: Labels{
 					"type":            "t",
 					"apxy/cxr/source": "config",
@@ -953,7 +953,7 @@ INSERT INTO connector_generations
 			// Update with only user labels — stored apxy/cxr/source must survive.
 			err = db.UpsertConnectorGeneration(ctx, &ConnectorWithDefinition{
 				Id: connectorID, Generation: 1, Namespace: sconfig.RootNamespace,
-				State:               ConnectorGenerationStateDraft,
+				GenerationState:     ConnectorGenerationStateDraft,
 				Labels:              Labels{"type": "t-changed"},
 				EncryptedDefinition: encfield.EncryptedField{ID: apid.MustParse("dek_test000000000001"), Data: "e2"},
 			})

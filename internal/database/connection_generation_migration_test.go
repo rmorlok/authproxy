@@ -28,7 +28,7 @@ func TestUpdateConnectionForGenerationMigration(t *testing.T) {
 		Id:                  connectorID,
 		Generation:          1,
 		Namespace:           "root.tenant",
-		State:               ConnectorGenerationStateDraft,
+		GenerationState:     ConnectorGenerationStateDraft,
 		Labels:              Labels{"type": "v1"},
 		EncryptedDefinition: encfield.EncryptedField{ID: apid.MustParse("dek_test000000000001"), Data: "d1"},
 	}))
@@ -36,7 +36,7 @@ func TestUpdateConnectionForGenerationMigration(t *testing.T) {
 		Id:                  connectorID,
 		Generation:          2,
 		Namespace:           "root.tenant",
-		State:               ConnectorGenerationStatePrimary,
+		GenerationState:     ConnectorGenerationStatePrimary,
 		Labels:              Labels{"type": "v2"},
 		EncryptedDefinition: encfield.EncryptedField{ID: apid.MustParse("dek_test000000000002"), Data: "d2"},
 	}))

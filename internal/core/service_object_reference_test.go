@@ -155,7 +155,8 @@ func TestResolveConnectorReferenceHydratesDefinitionGeneration(t *testing.T) {
 				Namespace:           logicalConnector.Namespace,
 				Name:                logicalConnector.Name,
 				Generation:          2,
-				State:               database.ConnectorGenerationStatePrimary,
+				State:               database.ConnectorStateActive,
+				GenerationState:     database.ConnectorGenerationStatePrimary,
 				EncryptedDefinition: encryptedDefinition,
 			},
 			nil,
@@ -165,7 +166,7 @@ func TestResolveConnectorReferenceHydratesDefinitionGeneration(t *testing.T) {
 		resolved, err := s.ResolveConnectorReference(ctx, ref)
 		require.NoError(t, err)
 		require.Equal(t, uint64(2), resolved.GetGeneration())
-		require.Equal(t, database.ConnectorGenerationStatePrimary, resolved.GetState())
+		require.Equal(t, database.ConnectorGenerationStatePrimary, resolved.GetGenerationState())
 		require.Equal(t, logicalConnector.Name, resolved.GetName())
 	})
 }

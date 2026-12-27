@@ -384,7 +384,7 @@ func TestToolCandidatesConnectionPin(t *testing.T) {
 
 	// Promotion changes the primary without migrating existing connections.
 	next := testConnectorWithDefinition(f.connector.Id, f.connector.Namespace, f.connector.Name, 2)
-	next.State = ConnectorGenerationStatePrimary
+	next.GenerationState = ConnectorGenerationStatePrimary
 	require.NoError(t, f.db.UpsertConnectorGeneration(f.ctx, next))
 	pinned, err := f.db.ListToolCandidates(f.ctx, query)
 	require.NoError(t, err)

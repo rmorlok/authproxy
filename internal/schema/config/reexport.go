@@ -63,6 +63,7 @@ type (
 	ConnectorSpec           = connectors.ConnectorSpec
 	ConnectorReleaseSpec    = connectors.ConnectorReleaseSpec
 	ConnectorReleaseState   = connectors.ConnectorReleaseState
+	ConnectorState          = connectors.ConnectorState
 	ConnectorStatus         = connectors.ConnectorStatus
 	ConnectorReleaseStatus  = connectors.ConnectorReleaseStatus
 	PKCEMethod              = connectors.PKCEMethod
@@ -85,6 +86,12 @@ const (
 	AuthTypeAPIKey = connectors.AuthTypeAPIKey
 	AuthTypeNoAuth = connectors.AuthTypeNoAuth
 	ConnectorKind  = connectors.ConnectorKind
+
+	ConnectorStateDraft      = connectors.ConnectorStateDraft
+	ConnectorStateActive     = connectors.ConnectorStateActive
+	ConnectorStateArchived   = connectors.ConnectorStateArchived
+	ConnectorStateDestroying = connectors.ConnectorStateDestroying
+	ConnectorStateDestroyed  = connectors.ConnectorStateDestroyed
 
 	ConnectorReleaseStateDraft    = connectors.ConnectorReleaseStateDraft
 	ConnectorReleaseStatePrimary  = connectors.ConnectorReleaseStatePrimary

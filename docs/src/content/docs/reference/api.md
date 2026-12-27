@@ -116,6 +116,34 @@ Labels and annotations are also updated only through the parent resource's
 `metadata` patch. The former `/labels`, `/annotations`, and namespace `/key`
 subroutes do not exist in the resource contract.
 
+### Connector lifecycle and release state
+
+The read-only `status.state` field describes the whole connector. AuthProxy
+determines its value from all generations, even when you read an older one.
+
+| Connector state | When it applies |
+|---|---|
+| `active` | A primary generation exists, even if a newer draft exists too. |
+| `draft` | There is no primary and at least one generation is a draft. |
+| `archived` | There is neither a primary nor a draft. Older generations can still be `active`. |
+
+Promoting a generation to `primary` makes the connector `active` again.
+The lifecycle states `destroying` and `destroyed` take precedence over the
+generation rules. Soft-deleted connectors disappear from GET and list responses.
+
+The Marketplace offers `active` connectors for new connections. A connection
+request that omits the generation uses the primary. A request that pins a
+generation resolves that exact generation even when there is no primary.
+
+Each generation has its own `status.release.state` (`draft`, `primary`, `active`,
+or `archived`). The list endpoint determines which field the `state` filter
+and `orderBy=state` use.
+
+| Example request | Field used for filtering and ordering |
+|---|---|
+| `GET /api/v1/connectors?state=active` | Connector lifecycle (`status.state`) |
+| `GET /api/v1/connectors/{id}/generations?state=primary` | Generation release (`status.release.state`) |
+
 ### Query by name
 
 Collection APIs accept an exact `name` filter in addition to namespace and

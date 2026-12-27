@@ -259,7 +259,7 @@ func TestToolMetadataPropagation(t *testing.T) {
 		Namespace:           "root",
 		Name:                "provider",
 		Generation:          1,
-		State:               ConnectorGenerationStatePrimary,
+		GenerationState:     ConnectorGenerationStatePrimary,
 		Labels:              Labels{"service": "old"},
 		Annotations:         Annotations{"provider-note": "private"},
 		EncryptedDefinition: definition.EncryptedDefinition,

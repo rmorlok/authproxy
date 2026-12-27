@@ -13,11 +13,13 @@ import { API_VERSION, objectReference } from './common';
 import {
   archiveConnector,
   ConnectorReleaseState,
+  ConnectorState,
   createConnectorGeneration,
   disconnectAllConnectorConnections,
   forceConnectorGenerationState,
   getConnectorGeneration,
   listConnectorGenerations,
+  listConnectors,
   updateConnectorGeneration,
 } from './connectors';
 import {
@@ -38,6 +40,16 @@ describe('v1alpha1 action serialization', () => {
     patchMock.mockReset();
     postMock.mockReset();
     putMock.mockReset();
+  });
+
+  it('filters connectors by lifecycle and generations by release using one state parameter', () => {
+    // Discover an available connector, then select its primary generation.
+    listConnectors({state: ConnectorState.ACTIVE});
+    listConnectorGenerations('cxr_test', {state: ConnectorReleaseState.PRIMARY});
+
+    // Each endpoint interprets the same query parameter in its own domain.
+    expect(getMock).toHaveBeenCalledWith('/api/v1/connectors', {params: {state: 'active'}});
+    expect(getMock).toHaveBeenCalledWith('/api/v1/connectors/cxr_test/generations', {params: {state: 'primary'}});
   });
 
   it('uses generation paths for connector generation operations', () => {

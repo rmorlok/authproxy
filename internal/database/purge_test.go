@@ -129,11 +129,11 @@ func TestPurgeSoftDeletedRecords(t *testing.T) {
 		connectorID := apid.New(apid.PrefixConnector)
 
 		require.NoError(t, db.UpsertConnectorGeneration(ctx, &ConnectorWithDefinition{
-			Id:         connectorID,
-			Namespace:  "root",
-			Generation: 1,
-			State:      ConnectorGenerationStatePrimary,
-			Labels:     Labels{"type": "test"},
+			Id:              connectorID,
+			Namespace:       "root",
+			Generation:      1,
+			GenerationState: ConnectorGenerationStatePrimary,
+			Labels:          Labels{"type": "test"},
 			EncryptedDefinition: encfield.EncryptedField{
 				ID:   apid.New(apid.PrefixDataEncryptionKey),
 				Data: "encrypted",

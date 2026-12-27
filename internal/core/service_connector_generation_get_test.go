@@ -12,19 +12,30 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+// TestGetConnectorGeneration checks that a pinned read preserves both the
+// connector lifecycle and the observed release even after demotion.
 func TestGetConnectorGeneration(t *testing.T) {
 	ctrl := gomock.NewController(t)
 	s, db, _, _, _, e := FullMockService(t, ctrl)
 
-	id := apid.New(apid.PrefixActor)
+	// The generation was published as primary, then demoted during cleanup.
+	id := apid.New(apid.PrefixConnector)
 	generation := uint64(1)
-
-	mock.MockConnectorRetrival(context.Background(), db, e, connectorResourceForMock(id, generation, database.ConnectorGenerationStatePrimary, map[string]string{"type": "test"}, cschema.ConnectorDefinition{
+	resource := connectorResourceForMock(id, generation, database.ConnectorGenerationStatePrimary, map[string]string{"type": "test"}, cschema.ConnectorDefinition{
 		DisplayName: "Test Connector",
 		Auth:        cschema.NewNoAuth(),
-	}))
+	})
+	resource.Status = &cschema.ConnectorStatus{
+		State:   cschema.ConnectorStateDestroying,
+		Release: cschema.ConnectorReleaseStatus{State: cschema.ConnectorReleaseStateActive},
+	}
+	mock.MockConnectorRetrival(context.Background(), db, e, resource)
 
+	// Hydration keeps the definition available alongside both observed states.
 	c, err := s.GetConnectorGeneration(context.Background(), id, generation)
 	require.NoError(t, err)
-	require.Equal(t, c.GetLabels()["type"], "test")
+	require.Equal(t, "test", c.GetLabels()["type"])
+	require.Equal(t, database.ConnectorStateDestroying, c.GetState())
+	require.Equal(t, database.ConnectorGenerationStateActive, c.GetGenerationState())
+	require.Equal(t, resource.Status, c.GetResource().Status)
 }

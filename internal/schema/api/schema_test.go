@@ -233,6 +233,62 @@ func TestNotificationAndSearchSchemasRejectLegacyFlatIdentity(t *testing.T) {
 	}))
 }
 
+// TestConnectorStatusSchemas verifies that responses carry both observed
+// states and that neither create nor patch requests can supply status.
+func TestConnectorStatusSchemas(t *testing.T) {
+	// A retiring connector may still have active generations.
+	schema := compileRefSchema(t, "./schema.json#/$defs/Connector")
+	data, err := os.ReadFile("test_data/valid-connector.json")
+	require.NoError(t, err)
+	var connector map[string]any
+	require.NoError(t, json.Unmarshal(data, &connector))
+	release := map[string]any{"state": "active"}
+	status := map[string]any{"state": "destroying", "release": release}
+	connector["status"] = status
+	require.NoError(t, schema.Validate(connector))
+
+	// Historical generations can still be active without a primary.
+	// A primary rules out both draft and archived connectors.
+	for _, state := range []string{"draft", "archived"} {
+		status["state"] = state
+		release["state"] = "active"
+		require.NoError(t, schema.Validate(connector))
+		release["state"] = "primary"
+		require.Error(t, schema.Validate(connector))
+	}
+	// A connector with a draft cannot be archived, but can have a primary.
+	release["state"] = "draft"
+	status["state"] = "archived"
+	require.Error(t, schema.Validate(connector))
+	status["state"] = "active"
+	require.NoError(t, schema.Validate(connector))
+
+	// Omitting the lifecycle or substituting a generation state must fail.
+	release["state"] = "active"
+	status["state"] = "primary"
+	require.Error(t, schema.Validate(connector))
+	delete(status, "state")
+	require.Error(t, schema.Validate(connector))
+	delete(connector, "status")
+	require.Error(t, schema.Validate(connector))
+
+	// The same shape is read-only on the two write operations.
+	status["state"] = "destroying"
+	for request, file := range map[string]string{
+		"CreateConnectorRequest": "valid-create-connector.json",
+		"UpdateConnectorRequest": "valid-update-connector.json",
+	} {
+		schema := compileRefSchema(t, "./schema.json#/$defs/"+request)
+		data, err := os.ReadFile(filepath.Join("test_data", file))
+		require.NoError(t, err)
+		var body map[string]any
+		require.NoError(t, json.Unmarshal(data, &body))
+		require.NoError(t, schema.Validate(body))
+		body["status"] = status
+		require.Error(t, schema.Validate(body))
+	}
+}
+
 func TestConnectorSchemasRejectLegacyFlatShape(t *testing.T) {
 	schema := compileRefSchema(t, "./schema.json#/$defs/CreateConnectorRequest")
 	require.Error(t, schema.Validate(map[string]any{

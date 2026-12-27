@@ -8,6 +8,8 @@ import {MemoryRouter, useLocation} from 'react-router-dom';
 import {beforeEach, describe, expect, test, vi} from 'vitest';
 import {
     Connector,
+    ConnectorReleaseState,
+    ConnectorState,
     API_VERSION,
     CONNECTOR_KIND,
     connections,
@@ -132,6 +134,50 @@ describe('ConnectorList', () => {
         });
 
         expect(screen.getByText('No connectors available')).toBeInTheDocument();
+    });
+
+    test('offers only active connectors and retains other metadata for existing connections', () => {
+        // An archived connector can still have an active generation. Destruction can start with a primary.
+        const items: Connector[] = [
+            connector,
+            {
+                ...connectorFixture({id: 'draft', displayName: 'Draft'}),
+                status: {state: ConnectorState.DRAFT, release: {state: ConnectorReleaseState.DRAFT}},
+            },
+            {
+                ...connectorFixture({id: 'archived', displayName: 'Archived'}),
+                status: {state: ConnectorState.ARCHIVED, release: {state: ConnectorReleaseState.ACTIVE}},
+            },
+            {
+                ...connectorFixture({id: 'destroying', displayName: 'Destroying'}),
+                status: {state: ConnectorState.DESTROYING, release: {state: ConnectorReleaseState.PRIMARY}},
+            },
+        ];
+        const store = renderConnectorList({
+            connectors: {items, status: 'succeeded', error: null},
+            connections: baseConnectionsState,
+        });
+
+        // Only one card is available for setup, but all four remain available for lookups.
+        expect(screen.getByText('Google Calendar')).toBeInTheDocument();
+        expect(screen.getAllByRole('button', {name: 'Connect'})).toHaveLength(1);
+        expect(store.getState().connectors.items).toHaveLength(4);
+    });
+
+    test('uses only primary releases when an older server omits connector state', () => {
+        // The legacy release named active can no longer accept unpinned connections.
+        const items: Connector[] = [
+            {...connector, status: {release: {state: ConnectorReleaseState.PRIMARY}}},
+            {...connectorFixture({id: 'old', displayName: 'Old'}), status: {release: {state: ConnectorReleaseState.ACTIVE}}},
+        ];
+        renderConnectorList({
+            connectors: {items, status: 'succeeded', error: null},
+            connections: baseConnectionsState,
+        });
+
+        // A missing lifecycle field must not hide a published connector.
+        expect(screen.getByText('Google Calendar')).toBeInTheDocument();
+        expect(screen.queryByText('Old')).not.toBeInTheDocument();
     });
 
     test('initiates a connection from the connect action', async () => {

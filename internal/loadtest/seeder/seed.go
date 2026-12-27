@@ -263,7 +263,7 @@ func Seed(ctx context.Context, opts Options) (*Result, error) {
 			Id:                  connectorID,
 			Generation:          connectorGeneration,
 			Namespace:           baseNamespace,
-			State:               database.ConnectorGenerationStatePrimary,
+			GenerationState:     database.ConnectorGenerationStatePrimary,
 			EncryptedDefinition: encryptedDefinition,
 			Labels:              baseLabels(opts.Profile.Name),
 			Annotations: database.Annotations{

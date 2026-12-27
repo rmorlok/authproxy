@@ -39,7 +39,7 @@ func newToolExecutionSnapshotFixture(t *testing.T) *toolExecutionSnapshotFixture
 		require.NoError(t, db.CreateNamespace(ctx, &Namespace{Path: namespace, Labels: Labels{"team": "platform"}}))
 	}
 	connector := testConnectorWithDefinition(apid.New(apid.PrefixConnector), "root.provider", "provider", 1)
-	connector.State = ConnectorGenerationStatePrimary
+	connector.GenerationState = ConnectorGenerationStatePrimary
 	connector.Labels, connector.Annotations = Labels{"version": "one"}, Annotations{"note": "connector"}
 	require.NoError(t, db.UpsertConnectorGeneration(ctx, connector))
 	connection := &Connection{
@@ -89,12 +89,12 @@ func TestToolExecutionSnapshotCapturesConnectionAndConnector(t *testing.T) {
 
 	// Publishing another primary cannot silently migrate this connection's pin.
 	next := testConnectorWithDefinition(f.connector.Id, f.connector.Namespace, f.connector.Name, 2)
-	next.State = ConnectorGenerationStatePrimary
+	next.GenerationState = ConnectorGenerationStatePrimary
 	require.NoError(t, f.db.UpsertConnectorGeneration(f.ctx, next))
 	pinned, err := f.db.GetToolExecutionSnapshot(f.ctx, f.tool.Id)
 	require.NoError(t, err)
 	require.Equal(t, uint64(1), pinned.Connector.Generation)
-	require.Equal(t, ConnectorGenerationStateActive, pinned.Connector.State)
+	require.Equal(t, ConnectorGenerationStateActive, pinned.Connector.GenerationState)
 	require.Equal(t, first.Connector.EncryptedDefinition, pinned.Connector.EncryptedDefinition)
 
 	// A migration atomically changes the pin, configuration, metadata, and setup state.
@@ -143,7 +143,7 @@ func TestToolExecutionSnapshotStandaloneRetarget(t *testing.T) {
 	first, err := f.db.GetToolExecutionSnapshot(f.ctx, f.tool.Id)
 	require.NoError(t, err)
 	connector := testConnectorWithDefinition(apid.New(apid.PrefixConnector), f.connector.Namespace, "other", 1)
-	connector.State = ConnectorGenerationStatePrimary
+	connector.GenerationState = ConnectorGenerationStatePrimary
 	require.NoError(t, f.db.UpsertConnectorGeneration(f.ctx, connector))
 	target := *f.connection
 	target.Id, target.Name, target.ConnectorId = apid.New(apid.PrefixConnection), "other-account", connector.Id
@@ -327,7 +327,7 @@ func snapshotInventoryForTest(t *testing.T) *toolSetInventoryFixture {
 	f.request.Tools[0].Tool.Annotations[toolschema.ExamplesAnnotation] = `[{"team":"engineering"}]`
 	require.NoError(t, f.db.CreateNamespace(f.ctx, &Namespace{Path: "root.provider"}))
 	connector := testConnectorWithDefinition(f.connection.ConnectorId, "root.provider", "provider", 1)
-	connector.State = ConnectorGenerationStatePrimary
+	connector.GenerationState = ConnectorGenerationStatePrimary
 	require.NoError(t, f.db.UpsertConnectorGeneration(f.ctx, connector))
 	installed, err := f.db.InstallExplicitToolSetInventory(f.ctx, f.request)
 	require.NoError(t, err)

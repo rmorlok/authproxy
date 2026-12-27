@@ -35,10 +35,12 @@ func (b *connectorBuilder) WithId(id apid.ID) *connectorBuilder {
 	return b
 }
 
-func (b *connectorBuilder) WithState(state database.ConnectorGenerationState) *connectorBuilder {
+// WithGenerationState sets the requested release state. The database owns
+// the connector lifecycle and supplies it when persisting the generation.
+func (b *connectorBuilder) WithGenerationState(state database.ConnectorGenerationState) *connectorBuilder {
 	b.generationSetters = append(b.generationSetters,
 		func(v *Connector) {
-			v.State = state
+			v.GenerationState = state
 		},
 	)
 

@@ -34,40 +34,58 @@ func MockConnectionRetrieval(ctx context.Context, dbMock *mockDb.MockDB, e *mock
 		}, nil).
 		AnyTimes()
 
-	mockConnectorDefinitionRetrieval(ctx, dbMock, e, connectorID, generation, database.ConnectorGenerationStatePrimary, nil, nil, definition)
+	mockConnectorDefinitionRetrieval(ctx, dbMock, e, database.ConnectorWithDefinition{
+		Id:              connectorID,
+		Generation:      generation,
+		State:           database.ConnectorStateActive,
+		GenerationState: database.ConnectorGenerationStatePrimary,
+	}, definition)
 }
 
 // MockConnectorRetrival sets up mocks to retrieve a connector from the service any number of times.
 func MockConnectorRetrival(ctx context.Context, dbMock *mockDb.MockDB, e *mockE.MockE, c *cschema.Connector) {
-	state := database.ConnectorGenerationStatePrimary
-	if c.Spec.Release.DesiredState != "" {
-		state = database.ConnectorGenerationState(c.Spec.Release.DesiredState)
+	row := database.ConnectorWithDefinition{
+		Id:              c.GetId(),
+		Generation:      c.Metadata.Generation,
+		GenerationState: database.ConnectorGenerationStatePrimary,
+		Labels:          c.Metadata.Labels,
+		Annotations:     c.Metadata.Annotations,
 	}
-	connectorID := c.GetId()
-
-	mockConnectorDefinitionRetrieval(ctx, dbMock, e, connectorID, c.Metadata.Generation, state, c.Metadata.Labels, c.Metadata.Annotations, &c.Spec.Definition)
+	if c.Spec.Release.DesiredState != "" {
+		row.GenerationState = database.ConnectorGenerationState(c.Spec.Release.DesiredState)
+	}
+	// An observed generation may have been retired since publication.
+	if c.Status != nil && c.Status.Release.State != "" {
+		row.GenerationState = database.ConnectorGenerationState(c.Status.Release.State)
+	}
+	// A fixture without explicit status describes a single generation. Supply
+	// status.state when other generations also determine availability.
+	if c.Status != nil && c.Status.State != "" {
+		row.State = database.ConnectorState(c.Status.State)
+	} else {
+		row.State = singleGenerationConnectorState(row.GenerationState)
+	}
+	mockConnectorDefinitionRetrieval(ctx, dbMock, e, row, &c.Spec.Definition)
 }
 
-func mockConnectorDefinitionRetrieval(ctx context.Context, dbMock *mockDb.MockDB, e *mockE.MockE, connectorID apid.ID, generation uint64, state database.ConnectorGenerationState, labels, annotations map[string]string, definition *cschema.ConnectorDefinition) {
+// mockConnectorDefinitionRetrieval makes a joined connector and generation
+// available for retrieval and subsequent decryption.
+func mockConnectorDefinitionRetrieval(
+	ctx context.Context, dbMock *mockDb.MockDB, e *mockE.MockE,
+	row database.ConnectorWithDefinition, definition *cschema.ConnectorDefinition,
+) {
 	clock := apctx.GetClock(ctx)
-	encryptedDefinition := encfield.EncryptedField{
+	row.CreatedAt = clock.Now()
+	row.UpdatedAt = row.CreatedAt
+	row.EncryptedDefinition = encfield.EncryptedField{
 		ID:   "dek_mock",
-		Data: fmt.Sprintf("%s-encrypted-definition", connectorID.String()),
+		Data: fmt.Sprintf("%s-encrypted-definition", row.Id.String()),
 	}
 
 	dbMock.
 		EXPECT().
-		GetConnectorGeneration(gomock.Any(), connectorID, generation).
-		Return(&database.ConnectorWithDefinition{
-			Id:                  connectorID,
-			Generation:          generation,
-			State:               state,
-			Labels:              labels,
-			Annotations:         annotations,
-			EncryptedDefinition: encryptedDefinition,
-			CreatedAt:           clock.Now(),
-			UpdatedAt:           clock.Now(),
-		}, nil).
+		GetConnectorGeneration(gomock.Any(), row.Id, row.Generation).
+		Return(&row, nil).
 		AnyTimes()
 
 	connJson, err := json.Marshal(definition)
@@ -79,7 +97,7 @@ func mockConnectorDefinitionRetrieval(ctx context.Context, dbMock *mockDb.MockDB
 		EXPECT().
 		DecryptString(
 			gomock.Any(),
-			encryptedDefinition).
+			row.EncryptedDefinition).
 		Return(string(connJson), nil).
 		AnyTimes()
 }

@@ -3301,8 +3301,15 @@ const docTemplateadmin_api = `{
                         "in": "query"
                     },
                     {
+                        "enum": [
+                            "draft",
+                            "active",
+                            "archived",
+                            "destroying",
+                            "destroyed"
+                        ],
                         "type": "string",
-                        "description": "Filter by connector state",
+                        "description": "Filter by connector lifecycle state",
                         "name": "state",
                         "in": "query"
                     },
@@ -3776,8 +3783,14 @@ const docTemplateadmin_api = `{
                         "in": "query"
                     },
                     {
+                        "enum": [
+                            "draft",
+                            "primary",
+                            "active",
+                            "archived"
+                        ],
                         "type": "string",
-                        "description": "Filter by generation state",
+                        "description": "Filter by generation release state",
                         "name": "state",
                         "in": "query"
                     },
@@ -7826,22 +7839,6 @@ const docTemplateadmin_api = `{
                 }
             }
         },
-        "connectors.ConnectorReleaseStatus": {
-            "type": "object",
-            "properties": {
-                "state": {
-                    "type": "string"
-                }
-            }
-        },
-        "connectors.ConnectorStatus": {
-            "type": "object",
-            "properties": {
-                "release": {
-                    "$ref": "#/definitions/connectors.ConnectorReleaseStatus"
-                }
-            }
-        },
         "key.KeyStatus": {
             "type": "object",
             "properties": {
@@ -8555,7 +8552,12 @@ const docTemplateadmin_api = `{
                     "$ref": "#/definitions/openapi.ConnectorSpecJson"
                 },
                 "status": {
-                    "$ref": "#/definitions/connectors.ConnectorStatus"
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/openapi.ConnectorStatusJson"
+                        }
+                    ],
+                    "readOnly": true
                 }
             }
         },
@@ -8567,6 +8569,23 @@ const docTemplateadmin_api = `{
                     "enum": [
                         "draft",
                         "primary"
+                    ]
+                }
+            }
+        },
+        "openapi.ConnectorReleaseStatusJson": {
+            "type": "object",
+            "required": [
+                "state"
+            ],
+            "properties": {
+                "state": {
+                    "type": "string",
+                    "enum": [
+                        "draft",
+                        "primary",
+                        "active",
+                        "archived"
                     ]
                 }
             }
@@ -8590,6 +8609,29 @@ const docTemplateadmin_api = `{
                 },
                 "release": {
                     "$ref": "#/definitions/openapi.ConnectorReleaseSpecPatchJson"
+                }
+            }
+        },
+        "openapi.ConnectorStatusJson": {
+            "type": "object",
+            "required": [
+                "release",
+                "state"
+            ],
+            "properties": {
+                "release": {
+                    "$ref": "#/definitions/openapi.ConnectorReleaseStatusJson"
+                },
+                "state": {
+                    "description": "A primary generation makes the connector active until destruction starts.",
+                    "type": "string",
+                    "enum": [
+                        "draft",
+                        "active",
+                        "archived",
+                        "destroying",
+                        "destroyed"
+                    ]
                 }
             }
         },
@@ -11456,7 +11498,12 @@ const docTemplateadmin_api = `{
                     "$ref": "#/definitions/openapi.ConnectorSpecJson"
                 },
                 "status": {
-                    "$ref": "#/definitions/connectors.ConnectorStatus"
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/openapi.ConnectorStatusJson"
+                        }
+                    ],
+                    "readOnly": true
                 }
             }
         },
@@ -11524,9 +11571,6 @@ const docTemplateadmin_api = `{
                 },
                 "spec": {
                     "$ref": "#/definitions/openapi.ConnectorSpecPatchJson"
-                },
-                "status": {
-                    "$ref": "#/definitions/connectors.ConnectorStatus"
                 }
             }
         },

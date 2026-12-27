@@ -21,15 +21,17 @@ import (
  * one of its definition generations.
  */
 
-// ConnectorWithDefinition combines fields from connectors and
-// connector_generations.
+// ConnectorWithDefinition combines a logical connector with one of its
+// generations. State is the server-owned lifecycle shared by all generations.
+// GenerationState describes the release of the selected definition.
 type ConnectorWithDefinition struct {
 	Id                     apid.ID
 	Namespace              string
 	Name                   scommon.ResourceName
+	State                  ConnectorState
 	DefinitionGenerationId apid.ID
 	Generation             uint64
-	State                  ConnectorGenerationState
+	GenerationState        ConnectorGenerationState
 	EncryptedDefinition    encfield.EncryptedField
 	Labels                 Labels
 	Annotations            Annotations
@@ -41,11 +43,14 @@ type ConnectorWithDefinition struct {
 	DeletedAt              *time.Time
 }
 
+// connectorWithDefinitionSelectCols selects the logical connector (c) and its
+// generation (dv) in scan order for direct, ranked and pinned reads.
 func connectorWithDefinitionSelectCols() []string {
 	return []string{
 		"c.id",
 		"c.namespace",
 		"c.name",
+		"c.state",
 		"dv.id",
 		"dv.generation",
 		"dv.state",
@@ -61,14 +66,16 @@ func connectorWithDefinitionSelectCols() []string {
 	}
 }
 
+// fields matches the column order of connectorWithDefinitionSelectCols.
 func (cv *ConnectorWithDefinition) fields() []any {
 	return []any{
 		&cv.Id,
 		&cv.Namespace,
 		&cv.Name,
+		&cv.State,
 		&cv.DefinitionGenerationId,
 		&cv.Generation,
-		&cv.State,
+		&cv.GenerationState,
 		&cv.EncryptedDefinition,
 		&cv.Labels,
 		&cv.Annotations,
@@ -81,12 +88,13 @@ func (cv *ConnectorWithDefinition) fields() []any {
 	}
 }
 
+// definitionGeneration projects only fields owned by this generation.
 func (cv *ConnectorWithDefinition) definitionGeneration() ConnectorGeneration {
 	return ConnectorGeneration{
 		Id:                  cv.DefinitionGenerationId,
 		ConnectorId:         cv.Id,
 		Generation:          cv.Generation,
-		State:               cv.State,
+		State:               cv.GenerationState,
 		EncryptedDefinition: cv.EncryptedDefinition,
 		CreatedAt:           cv.DefinitionCreatedAt,
 		UpdatedAt:           cv.DefinitionUpdatedAt,
@@ -188,8 +196,9 @@ type ListConnectorsBuilder interface {
 	ForNamespaceMatcher(string) ListConnectorsBuilder
 	ForNamespaceMatchers([]string) ListConnectorsBuilder
 	ForName(name scommon.ResourceName) ListConnectorsBuilder
-	ForState(ConnectorGenerationState) ListConnectorsBuilder
-	ForStates([]ConnectorGenerationState) ListConnectorsBuilder
+	// ForState and ForStates filter the logical connector's lifecycle.
+	ForState(ConnectorState) ListConnectorsBuilder
+	ForStates([]ConnectorState) ListConnectorsBuilder
 	OrderBy(ConnectorOrderByField, pagination.OrderBy) ListConnectorsBuilder
 	IncludeDeleted() ListConnectorsBuilder
 	ForLabelSelector(selector string) ListConnectorsBuilder
@@ -199,15 +208,15 @@ type ListConnectorsBuilder interface {
 // paging. It is serialized into encrypted cursors, so field JSON names are part of the
 // cursor format.
 type listConnectorsFilters struct {
-	s                 *service                   `json:"-"`
-	StatesVal         []ConnectorGenerationState `json:"states,omitempty"`
-	NamespaceMatchers []string                   `json:"namespaceMatchers,omitempty"`
-	TypeVal           []string                   `json:"types,omitempty"`
-	IdsVal            []apid.ID                  `json:"ids,omitempty"`
-	NameVal           *scommon.ResourceName      `json:"name,omitempty"`
-	IncludeDeletedVal bool                       `json:"includeDeleted,omitempty"`
-	LabelSelectorVal  *string                    `json:"labelSelector,omitempty"`
-	Errors            *multierror.Error          `json:"-"`
+	s                 *service              `json:"-"`
+	StatesVal         []ConnectorState      `json:"states,omitempty"`
+	NamespaceMatchers []string              `json:"namespaceMatchers,omitempty"`
+	TypeVal           []string              `json:"types,omitempty"`
+	IdsVal            []apid.ID             `json:"ids,omitempty"`
+	NameVal           *scommon.ResourceName `json:"name,omitempty"`
+	IncludeDeletedVal bool                  `json:"includeDeleted,omitempty"`
+	LabelSelectorVal  *string               `json:"labelSelector,omitempty"`
+	Errors            *multierror.Error     `json:"-"`
 
 	// listPaging owns the page size, order and position. See listPaging.
 	listPaging[ConnectorOrderByField]
@@ -233,12 +242,13 @@ func (l *listConnectorsFilters) ResumeAfter(position string) ListConnectorsBuild
 	return l
 }
 
-func (l *listConnectorsFilters) ForState(state ConnectorGenerationState) ListConnectorsBuilder {
-	l.StatesVal = []ConnectorGenerationState{state}
-	return l
+// ForState filters the logical lifecycle without changing which generation is displayed.
+func (l *listConnectorsFilters) ForState(state ConnectorState) ListConnectorsBuilder {
+	return l.ForStates([]ConnectorState{state})
 }
 
-func (l *listConnectorsFilters) ForStates(states []ConnectorGenerationState) ListConnectorsBuilder {
+// ForStates matches any listed lifecycle state, or all connectors for an empty slice.
+func (l *listConnectorsFilters) ForStates(states []ConnectorState) ListConnectorsBuilder {
 	l.StatesVal = states
 	return l
 }
@@ -313,12 +323,12 @@ func (l *listConnectorsFilters) FromCursor(ctx context.Context, cursor string) (
 }
 
 // orderClauses maps a caller-chosen order field to ORDER BY clauses over the
-// connector listing's query, where c is the connector and rr its displayed generation.
+// connector listing's query, where c is the connector and dv its displayed generation.
 func (l *listConnectorsFilters) orderClauses(field ConnectorOrderByField, direction string) []string {
 	orderCol := string(field)
 	switch field {
-	case ConnectorOrderByGeneration, ConnectorOrderByState:
-		orderCol = "rr." + orderCol
+	case ConnectorOrderByGeneration:
+		orderCol = "dv." + orderCol
 	case ConnectorOrderByType:
 		orderCol = "json_extract(c.labels, '$.type')"
 		if l.s.cfg.GetProvider() == sconfig.DatabaseProviderPostgres {
@@ -346,46 +356,29 @@ func (l *listConnectorsFilters) fetchPage(ctx context.Context) pagination.PageRe
 		return pagination.PageResult[ConnectorWithDefinition]{Error: err}
 	}
 
-	// Picks out the row that will be returned as primary based on a ranked priority of the states
-	rankedRowsCTE := fmt.Sprintf(`
-        SELECT
-            *,
-            ROW_NUMBER() OVER (
-                PARTITION BY connector_id
-                ORDER BY
-                    CASE state
-                        WHEN 'primary' THEN 1
-                        WHEN 'draft' THEN 2
-                        WHEN 'active' THEN 3
-                        WHEN 'archived' THEN 4
-                        ELSE 5
-                    END,
-                    generation DESC
-            ) AS row_num
-        FROM %s
-    `, ConnectorGenerationsTable)
+	// A connector's lifecycle controls whether it appears. Its generations'
+	// release states independently determine which definition to display.
+	rankedRows := l.s.sq.Select("*", `ROW_NUMBER() OVER (
+		PARTITION BY connector_id
+		ORDER BY CASE state
+			WHEN 'primary' THEN 1
+			WHEN 'draft' THEN 2
+			WHEN 'active' THEN 3
+			WHEN 'archived' THEN 4
+			ELSE 5
+		END, generation DESC
+	) AS row_num`).From(ConnectorGenerationsTable)
+	if !l.IncludeDeletedVal {
+		// Exclude deleted generations before ranking so a historical primary
+		// cannot hide the current draft or last active release.
+		rankedRows = rankedRows.Where(sq.Eq{"deleted_at": nil})
+	}
 
-	q := l.s.sq.Select(`
-c.id as id,
-c.namespace as namespace,
-c.name as name,
-rr.id as definition_generation_id,
-rr.generation as generation,
-rr.state as state,
-rr.encrypted_definition as encrypted_definition,
-c.labels as labels,
-c.annotations as annotations,
-c.created_at as created_at,
-c.updated_at as updated_at,
-rr.created_at as definition_created_at,
-rr.updated_at as definition_updated_at,
-rr.encrypted_at as encrypted_at,
-c.deleted_at as deleted_at
-`).
-		With("ranked_rows", sq.Expr(rankedRowsCTE)).
+	q := l.s.sq.Select(connectorWithDefinitionSelectCols()...).
+		With("ranked_rows", rankedRows).
 		From(ConnectorsTable+" c").
-		Join("ranked_rows rr ON rr.connector_id = c.id").
-		Where("rr.row_num = ?", 1)
+		Join("ranked_rows dv ON dv.connector_id = c.id").
+		Where("dv.row_num = ?", 1)
 
 	if len(l.TypeVal) > 0 {
 		typeExpr := "json_extract(c.labels, '$.type')"
@@ -404,7 +397,7 @@ c.deleted_at as deleted_at
 	}
 
 	if len(l.StatesVal) > 0 {
-		q = q.Where(sq.Eq{"rr.state": l.StatesVal})
+		q = q.Where(sq.Eq{"c.state": l.StatesVal})
 	}
 
 	if len(l.NamespaceMatchers) > 0 {

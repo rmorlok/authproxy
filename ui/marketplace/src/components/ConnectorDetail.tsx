@@ -18,7 +18,7 @@ import remarkGfm from 'remark-gfm';
 import ConnectionSetupDialog from './ConnectionSetupDialog';
 import { AppDispatch, fetchConnectorsAsync } from '../store';
 import {
-  selectConnectors,
+  selectAvailableConnectors,
   selectConnectorsError,
   selectConnectorsStatus,
 } from '../store';
@@ -111,7 +111,7 @@ const ConnectorDetail: React.FC<ConnectorDetailProps> = ({ connectorId }) => {
   const dispatch = useDispatch<AppDispatch>();
   const params = useParams();
   const selectedConnectorId = connectorId ?? params.connectorId;
-  const connectors = useSelector(selectConnectors);
+  const connectors = useSelector(selectAvailableConnectors);
   const status = useSelector(selectConnectorsStatus);
   const error = useSelector(selectConnectorsError);
   const {

@@ -21,7 +21,7 @@ func TestFakeService(t *testing.T) {
 			connectorGeneration := database.ConnectorWithDefinition{
 				Id:                  apid.New(apid.PrefixConnector),
 				Generation:          1,
-				State:               database.ConnectorGenerationStatePrimary,
+				GenerationState:     database.ConnectorGenerationStatePrimary,
 				Labels:              map[string]string{"type": "test"},
 				EncryptedDefinition: encfield.EncryptedField{ID: "dek_test", Data: "test"},
 			}

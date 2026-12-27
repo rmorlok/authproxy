@@ -46,7 +46,7 @@ func (s *service) MigrateConnectionGeneration(
 		}
 		return nil, err
 	}
-	if target.State != database.ConnectorGenerationStatePrimary && target.State != database.ConnectorGenerationStateActive {
+	if target.GenerationState != database.ConnectorGenerationStatePrimary && target.GenerationState != database.ConnectorGenerationStateActive {
 		return nil, httperr.BadRequest("target connector generation must be primary or active")
 	}
 

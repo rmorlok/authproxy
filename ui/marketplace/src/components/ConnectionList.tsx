@@ -24,6 +24,7 @@ import {
   fetchConnectionsAsync,
   fetchConnectorsAsync,
   selectConnectors,
+  selectAvailableConnectors,
   selectConnectorsStatus,
   selectConnectorsError,
   selectCurrentFormStep,
@@ -64,6 +65,7 @@ const ConnectionList: React.FC = () => {
   const status = useSelector(selectConnectionsStatus);
   const error = useSelector(selectConnectionsError);
   const connectors = useSelector(selectConnectors);
+  const availableConnectors = useSelector(selectAvailableConnectors);
   const connectorsStatus = useSelector(selectConnectorsStatus);
   const connectorsError = useSelector(selectConnectorsError);
   const isConnecting = useSelector(selectInitiatingConnection);
@@ -217,7 +219,7 @@ const ConnectionList: React.FC = () => {
       return <Alert severity="error">{connectorsError}</Alert>;
     }
 
-    if (connectors.length === 0) {
+    if (availableConnectors.length === 0) {
       return (
         <Box sx={{ py: 3 }}>
           <Typography color="text.secondary">
@@ -229,7 +231,7 @@ const ConnectionList: React.FC = () => {
 
     return (
       <Grid container spacing={marketplaceTokens.spacing.gridGap}>
-        {connectors.map((connector) => (
+        {availableConnectors.map((connector) => (
           <Grid key={`${connector.metadata.id}:${connector.metadata.generation}`} size={{ xs: 12, sm: 6, md: 4, lg: 3 }}>
             <ConnectorCard
               connector={connector}

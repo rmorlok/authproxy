@@ -11,7 +11,7 @@ import {
   Button,
 } from '@mui/material';
 import {
-  selectConnectors,
+  selectAvailableConnectors,
   selectConnectorsStatus,
   selectConnectorsError,
   fetchConnectorsAsync,
@@ -29,7 +29,7 @@ import { useConnectorConnectionFlow } from './useConnectorConnectionFlow';
 const ConnectorList: React.FC = () => {
   const dispatch = useDispatch<AppDispatch>();
   const navigate = useNavigate();
-  const connectors = useSelector(selectConnectors);
+  const connectors = useSelector(selectAvailableConnectors);
   const status = useSelector(selectConnectorsStatus);
   const error = useSelector(selectConnectorsError);
   const {

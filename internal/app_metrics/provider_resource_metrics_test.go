@@ -233,13 +233,14 @@ func TestResourceMetrics_AdditionalResourceCounts(t *testing.T) {
 	connectorID := apid.New(apid.PrefixConnector)
 	rateLimitID := apid.New(apid.PrefixRateLimit)
 
+	// The connector is active because generation 2 is its primary release.
 	require.NoError(t, resourceStore.StoreConnectorResourceSamples(ctx, []*ConnectorResourceSample{
 		{
 			SampledAt:           start,
 			ResourceID:          connectorID,
 			Namespace:           "root.acme",
 			Labels:              database.Labels{"env": "prod"},
-			State:               database.ConnectorGenerationStatePrimary,
+			State:               database.ConnectorStateActive,
 			ConnectorGeneration: 2,
 			ResourceCreatedAt:   start.Add(-time.Hour),
 			ResourceUpdatedAt:   start,
@@ -309,7 +310,7 @@ func TestResourceMetrics_AdditionalResourceCounts(t *testing.T) {
 			Step:              15 * time.Minute,
 			NamespaceMatchers: []string{"root.acme"},
 			LabelSelector:     "env=prod",
-			GroupBy:           []ResourceGroupBy{ResourceGroupByConnectorID, ResourceGroupByConnectorGeneration},
+			GroupBy:           []ResourceGroupBy{ResourceGroupByConnectorID, ResourceGroupByConnectorGeneration, ResourceGroupByState},
 		},
 		{
 			RefID:             "rate-limits",
@@ -326,10 +327,11 @@ func TestResourceMetrics_AdditionalResourceCounts(t *testing.T) {
 	// Every metric counts its one resource in both buckets, the second carried forward from the only snapshot.
 	require.Len(t, series, 4)
 
+	// Grouping by state follows the connector lifecycle for connector counts.
 	require.Equal(t, "connectors", series[0].RefID)
 	require.Equal(t, map[string]string{
 		"connector_generation": "2",
-		"state":                string(database.ConnectorGenerationStatePrimary),
+		"state":                string(database.ConnectorStateActive),
 	}, series[0].Labels)
 	require.Equal(t, []ResourceMetricPoint{{Timestamp: start, Value: 1}, {Timestamp: start.Add(15 * time.Minute), Value: 1}}, series[0].Points)
 
@@ -337,10 +339,12 @@ func TestResourceMetrics_AdditionalResourceCounts(t *testing.T) {
 	require.Equal(t, map[string]string{"state": string(database.NamespaceStateActive)}, series[1].Labels)
 	require.Equal(t, []ResourceMetricPoint{{Timestamp: start, Value: 1}, {Timestamp: start.Add(15 * time.Minute), Value: 1}}, series[1].Points)
 
+	// Generation counts retain the release state for the same connector.
 	require.Equal(t, "connector-generations", series[2].RefID)
 	require.Equal(t, map[string]string{
 		"connector_id":         connectorID.String(),
 		"connector_generation": "2",
+		"state":                string(database.ConnectorGenerationStatePrimary),
 	}, series[2].Labels)
 	require.Equal(t, []ResourceMetricPoint{{Timestamp: start, Value: 1}, {Timestamp: start.Add(15 * time.Minute), Value: 1}}, series[2].Points)
 

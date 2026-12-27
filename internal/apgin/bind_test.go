@@ -221,6 +221,7 @@ func TestResourceJSONConnectorJavascriptValidation(t *testing.T) {
 				if boundary == "render" {
 					resource = resource.ApplyAPICreateDefaults(apid.New(apid.PrefixConnector))
 					resource.Status = &cschema.ConnectorStatus{
+						State:   cschema.ConnectorStateActive,
 						Release: cschema.ConnectorReleaseStatus{State: cschema.ConnectorReleaseStateDraft},
 					}
 				}

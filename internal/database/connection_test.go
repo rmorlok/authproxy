@@ -988,7 +988,7 @@ func TestConnections(t *testing.T) {
 			Id:                  connectorID,
 			Generation:          1,
 			Namespace:           "root.tenant-a",
-			State:               ConnectorGenerationStateDraft,
+			GenerationState:     ConnectorGenerationStateDraft,
 			Labels:              Labels{"type": "google-drive"},
 			EncryptedDefinition: encfield.EncryptedField{ID: apid.MustParse("dek_test000000000001"), Data: "d"},
 		}))
@@ -1045,7 +1045,7 @@ func TestConnections(t *testing.T) {
 			Id:                  cvDrive,
 			Generation:          1,
 			Namespace:           "root.sel",
-			State:               ConnectorGenerationStateDraft,
+			GenerationState:     ConnectorGenerationStateDraft,
 			Labels:              Labels{"type": "google-drive"},
 			EncryptedDefinition: encfield.EncryptedField{ID: apid.MustParse("dek_test000000000001"), Data: "d"},
 		}))
@@ -1054,7 +1054,7 @@ func TestConnections(t *testing.T) {
 			Id:                  cvSlack,
 			Generation:          1,
 			Namespace:           "root.sel",
-			State:               ConnectorGenerationStateDraft,
+			GenerationState:     ConnectorGenerationStateDraft,
 			Labels:              Labels{"type": "slack"},
 			EncryptedDefinition: encfield.EncryptedField{ID: apid.MustParse("dek_test000000000002"), Data: "d"},
 		}))

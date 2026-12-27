@@ -25,7 +25,9 @@ type ConnectorReleaseStatus struct {
 	State string `json:"state"`
 }
 
+// ConnectorStatus reports the logical lifecycle and the selected generation’s release.
 type ConnectorStatus struct {
+	State   string                 `json:"state"`
 	Release ConnectorReleaseStatus `json:"release"`
 }
 

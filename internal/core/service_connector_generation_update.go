@@ -49,7 +49,7 @@ func (s *service) updateDraftConnectorGeneration(
 		return nil, fmt.Errorf("failed to get connector generation: %w", err)
 	}
 
-	if existing.State != database.ConnectorGenerationStateDraft {
+	if existing.GenerationState != database.ConnectorGenerationStateDraft {
 		return nil, ErrNotDraft
 	}
 
@@ -57,7 +57,7 @@ func (s *service) updateDraftConnectorGeneration(
 		WithDefinition(definition).
 		WithId(id).
 		WithGeneration(generation).
-		WithState(state).
+		WithGenerationState(state).
 		Build()
 	if err != nil {
 		return nil, fmt.Errorf("failed to build connector generation: %w", err)
@@ -162,7 +162,7 @@ func (s *service) UpdateConnector(
 	if !hasDefinition &&
 		hasDesiredState &&
 		desired.Spec.Release.DesiredState == cschema.ConnectorReleaseStatePrimary &&
-		current.GetState() == database.ConnectorGenerationStatePrimary {
+		current.GetGenerationState() == database.ConnectorGenerationStatePrimary {
 		return s.getConnectorGeneration(ctx, id, current.GetGeneration())
 	}
 
@@ -211,7 +211,7 @@ func (s *service) UpdateConnectorGeneration(
 		return nil, err
 	}
 
-	if existing.GetState() != database.ConnectorGenerationStateDraft {
+	if existing.GetGenerationState() != database.ConnectorGenerationStateDraft {
 		return nil, ErrNotDraft
 	}
 
@@ -286,7 +286,7 @@ func (s *service) GetOrCreateDraftConnectorGeneration(
 		WithDefinition(def).
 		WithId(id).
 		WithGeneration(newGeneration).
-		WithState(database.ConnectorGenerationStateDraft).
+		WithGenerationState(database.ConnectorGenerationStateDraft).
 		Build()
 	if err != nil {
 		return nil, fmt.Errorf("failed to build connector generation: %w", err)

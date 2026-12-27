@@ -27,7 +27,8 @@ func setupAbortTest(t *testing.T, ctrl *gomock.Controller, sf *cschema.SetupFlow
 		Id:                  conn.connector.Id,
 		Generation:          conn.connector.Generation,
 		Labels:              conn.connector.GetLabels(),
-		State:               database.ConnectorGenerationStatePrimary,
+		State:               database.ConnectorStateActive,
+		GenerationState:     database.ConnectorGenerationStatePrimary,
 		EncryptedDefinition: conn.connector.EncryptedDefinition,
 	}, nil).AnyTimes()
 

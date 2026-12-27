@@ -42,8 +42,8 @@ func (s *service) buildConnectionMigrationCandidate(
 	// Must be primary or active. If the old generation had previously been
 	// archived, the connector needs to have its state manually set prior
 	// to a rollback.
-	if target.State != database.ConnectorGenerationStatePrimary &&
-		target.State != database.ConnectorGenerationStateActive {
+	if target.GenerationState != database.ConnectorGenerationStatePrimary &&
+		target.GenerationState != database.ConnectorGenerationStateActive {
 		return nil, fmt.Errorf("target connector generation must be primary or active")
 	}
 

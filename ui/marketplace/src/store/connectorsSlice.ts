@@ -1,6 +1,6 @@
-import { createAsyncThunk, createSlice } from '@reduxjs/toolkit';
+import { createAsyncThunk, createSelector, createSlice } from '@reduxjs/toolkit';
 import type { RootState } from './store';
-import {connectors, Connector, isStaleContinuationError, ListConnectorsParams} from '@authproxy/api';
+import {connectors, Connector, ConnectorReleaseState, ConnectorState, isStaleContinuationError, ListConnectorsParams} from '@authproxy/api';
 
 interface ConnectorsState {
   items: Connector[];
@@ -73,6 +73,16 @@ export const connectorsSlice = createSlice({
 
 // Selectors
 export const selectConnectors = (state: RootState) => state.connectors.items;
+
+/** Limit new connections to published connectors while retaining metadata for existing connections. */
+export const selectAvailableConnectors = createSelector(selectConnectors, items =>
+  items.filter(({status}) =>
+    // Older servers expose only the selected generation's release state.
+    status.state === undefined
+      ? status.release.state === ConnectorReleaseState.PRIMARY
+      : status.state === ConnectorState.ACTIVE
+  )
+);
 export const selectConnectorsStatus = (state: RootState) => state.connectors.status;
 export const selectConnectorsError = (state: RootState) => state.connectors.error;
 
