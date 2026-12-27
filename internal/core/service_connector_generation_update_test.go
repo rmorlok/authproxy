@@ -66,7 +66,7 @@ func TestUpdateConnectorValidationErrors(t *testing.T) {
 					id := apid.New(apid.PrefixConnector)
 					existing := database.ConnectorWithDefinition{
 						Id: id, Generation: 1, Namespace: "root", Name: "connector",
-						ConnectorState:      database.ConnectorStateDraft,
+						State:               database.ConnectorStateDraft,
 						GenerationState:     database.ConnectorGenerationStateDraft,
 						EncryptedDefinition: encfield.EncryptedField{ID: "dek_test", Data: "definition"},
 					}
@@ -129,7 +129,7 @@ func TestUpdateConnectorCancellationBeforeDraftValidation(t *testing.T) {
 	// The selected primary validates successfully without changing logical metadata.
 	current := database.ConnectorWithDefinition{
 		Id: id, Generation: 1, Namespace: "root", Name: "connector",
-		ConnectorState:      database.ConnectorStateActive,
+		State:               database.ConnectorStateActive,
 		GenerationState:     database.ConnectorGenerationStatePrimary,
 		EncryptedDefinition: encfield.EncryptedField{ID: "dek_test", Data: "primary"},
 	}
@@ -170,7 +170,7 @@ func TestUpdateDraftConnectorGeneration(t *testing.T) {
 				Id:              id,
 				Generation:      2,
 				Namespace:       "root",
-				ConnectorState:  database.ConnectorStateActive,
+				State:           database.ConnectorStateActive,
 				GenerationState: database.ConnectorGenerationStateDraft,
 				Labels:          map[string]string{"env": "old"},
 			}, nil)
@@ -217,7 +217,7 @@ func TestUpdateDraftConnectorGeneration(t *testing.T) {
 				Id:              id,
 				Generation:      1,
 				Namespace:       "root",
-				ConnectorState:  database.ConnectorStateDraft,
+				State:           database.ConnectorStateDraft,
 				GenerationState: database.ConnectorGenerationStateDraft,
 				Labels:          existingLabels,
 			}, nil)
@@ -287,7 +287,7 @@ func TestUpdateDraftConnectorGeneration(t *testing.T) {
 			Return(&database.ConnectorWithDefinition{
 				Id:              id,
 				Generation:      1,
-				ConnectorState:  database.ConnectorStateActive,
+				State:           database.ConnectorStateActive,
 				GenerationState: database.ConnectorGenerationStatePrimary,
 			}, nil)
 
@@ -309,7 +309,7 @@ func TestUpdateDraftConnectorGeneration(t *testing.T) {
 				Id:              id,
 				Generation:      1,
 				Namespace:       "root",
-				ConnectorState:  database.ConnectorStateDraft,
+				State:           database.ConnectorStateDraft,
 				GenerationState: database.ConnectorGenerationStateDraft,
 			}, nil)
 
@@ -347,7 +347,7 @@ func TestGetOrCreateDraftConnectorGeneration(t *testing.T) {
 				Id:                  id,
 				Generation:          2,
 				Namespace:           "root",
-				ConnectorState:      database.ConnectorStateActive,
+				State:               database.ConnectorStateActive,
 				GenerationState:     database.ConnectorGenerationStateDraft,
 				EncryptedDefinition: encryptedDef,
 			}, nil)
@@ -389,7 +389,7 @@ func TestGetOrCreateDraftConnectorGeneration(t *testing.T) {
 				Id:                  id,
 				Generation:          3,
 				Namespace:           "root",
-				ConnectorState:      database.ConnectorStateActive,
+				State:               database.ConnectorStateActive,
 				GenerationState:     database.ConnectorGenerationStatePrimary,
 				Labels:              map[string]string{"env": "prod"},
 				EncryptedDefinition: encryptedDef,
@@ -502,7 +502,7 @@ func TestGetOrCreateDraftConnectorGeneration(t *testing.T) {
 				Id:                  id,
 				Generation:          1,
 				Namespace:           "root",
-				ConnectorState:      database.ConnectorStateActive,
+				State:               database.ConnectorStateActive,
 				GenerationState:     database.ConnectorGenerationStatePrimary,
 				EncryptedDefinition: encryptedDef,
 			}, nil)

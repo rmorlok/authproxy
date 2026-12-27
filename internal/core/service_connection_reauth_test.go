@@ -32,7 +32,7 @@ func TestReauthConnection(t *testing.T) {
 			Id:                  conn.connector.Id,
 			Generation:          conn.connector.Generation,
 			Labels:              conn.connector.GetLabels(),
-			ConnectorState:      database.ConnectorStateActive,
+			State:               database.ConnectorStateActive,
 			GenerationState:     database.ConnectorGenerationStatePrimary,
 			EncryptedDefinition: conn.connector.EncryptedDefinition,
 		}, nil).AnyTimes()
@@ -64,7 +64,7 @@ func TestReauthConnection(t *testing.T) {
 			Id:                  conn.connector.Id,
 			Generation:          conn.connector.Generation,
 			Labels:              conn.connector.GetLabels(),
-			ConnectorState:      database.ConnectorStateActive,
+			State:               database.ConnectorStateActive,
 			GenerationState:     database.ConnectorGenerationStatePrimary,
 			EncryptedDefinition: conn.connector.EncryptedDefinition,
 		}, nil).AnyTimes()
@@ -106,7 +106,7 @@ func TestReauthConnection(t *testing.T) {
 			Id:                  conn.connector.Id,
 			Generation:          conn.connector.Generation,
 			Labels:              conn.connector.GetLabels(),
-			ConnectorState:      database.ConnectorStateActive,
+			State:               database.ConnectorStateActive,
 			GenerationState:     database.ConnectorGenerationStatePrimary,
 			EncryptedDefinition: conn.connector.EncryptedDefinition,
 		}, nil).AnyTimes()
@@ -136,7 +136,7 @@ func TestReauthConnection(t *testing.T) {
 			Id:                  conn.connector.Id,
 			Generation:          conn.connector.Generation,
 			Labels:              conn.connector.GetLabels(),
-			ConnectorState:      database.ConnectorStateActive,
+			State:               database.ConnectorStateActive,
 			GenerationState:     database.ConnectorGenerationStatePrimary,
 			EncryptedDefinition: conn.connector.EncryptedDefinition,
 		}, nil).AnyTimes()
@@ -190,7 +190,7 @@ func TestReauthConnection(t *testing.T) {
 			Id:                  conn.connector.Id,
 			Generation:          conn.connector.Generation,
 			Labels:              conn.connector.GetLabels(),
-			ConnectorState:      database.ConnectorStateActive,
+			State:               database.ConnectorStateActive,
 			GenerationState:     database.ConnectorGenerationStatePrimary,
 			EncryptedDefinition: conn.connector.EncryptedDefinition,
 		}, nil).AnyTimes()
@@ -242,7 +242,7 @@ func TestReauthConnection(t *testing.T) {
 			Id:                  conn.connector.Id,
 			Generation:          conn.connector.Generation,
 			Labels:              conn.connector.GetLabels(),
-			ConnectorState:      database.ConnectorStateActive,
+			State:               database.ConnectorStateActive,
 			GenerationState:     database.ConnectorGenerationStatePrimary,
 			EncryptedDefinition: conn.connector.EncryptedDefinition,
 		}, nil).AnyTimes()

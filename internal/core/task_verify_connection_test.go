@@ -57,7 +57,7 @@ func setupVerifyTest(
 		Return(&database.ConnectorWithDefinition{
 			Id:                  conn.ConnectorId,
 			Generation:          conn.ConnectorGeneration,
-			ConnectorState:      database.ConnectorStateActive,
+			State:               database.ConnectorStateActive,
 			GenerationState:     database.ConnectorGenerationStatePrimary,
 			EncryptedDefinition: encryptedDef,
 		}, nil).

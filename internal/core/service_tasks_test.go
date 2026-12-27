@@ -66,7 +66,7 @@ func TestGetCronTasks_SchedulesOnlyEnabledPeriodicProbes(t *testing.T) {
 		Return(&database.ConnectorWithDefinition{
 			Id:                  connectorId,
 			Generation:          connectorGeneration,
-			ConnectorState:      database.ConnectorStateActive,
+			State:               database.ConnectorStateActive,
 			GenerationState:     database.ConnectorGenerationStatePrimary,
 			EncryptedDefinition: encryptedDef,
 		}, nil)

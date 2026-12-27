@@ -207,7 +207,7 @@ func (s *service) ensureConnectorForDefinition(
 			aspects |= ResourceChangeAspectAnnotations
 		}
 		cv.Name = existing.Name
-		cv.ConnectorState = next
+		cv.State = next
 		cv.Labels = labels
 		cv.Annotations = annotations
 		cv.CreatedAt = existing.CreatedAt
@@ -258,7 +258,7 @@ func (s *service) ensureConnectorForDefinition(
 	}
 
 	cv.Name = connector.Name
-	cv.ConnectorState = connector.State
+	cv.State = connector.State
 	cv.Labels = connector.Labels
 	cv.Annotations = connector.Annotations
 	cv.CreatedAt = connector.CreatedAt

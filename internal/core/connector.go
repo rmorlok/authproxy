@@ -81,7 +81,7 @@ func connectorResourceFromDatabase(
 			Definition: *definition.Clone(),
 		},
 		Status: &cschema.ConnectorStatus{
-			State:   cschema.ConnectorState(c.ConnectorState),
+			State:   cschema.ConnectorState(c.State),
 			Release: cschema.ConnectorReleaseStatus{State: observed},
 		},
 	}
@@ -105,7 +105,7 @@ func (c *Connector) GetGeneration() uint64 {
 
 // GetConnectorState returns the logical connector lifecycle observed at load time.
 func (c *Connector) GetConnectorState() database.ConnectorState {
-	return c.ConnectorWithDefinition.ConnectorState
+	return c.ConnectorWithDefinition.State
 }
 
 // GetGenerationState returns the release state of the selected definition.

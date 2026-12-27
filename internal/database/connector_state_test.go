@@ -89,7 +89,7 @@ func TestConnectorStateFilters(t *testing.T) {
 	// An exact lookup projects the parent lifecycle along with the old release.
 	pinned, err := db.GetConnectorGeneration(ctx, first, 1)
 	require.NoError(t, err)
-	require.Equal(t, ConnectorStateDestroying, pinned.ConnectorState)
+	require.Equal(t, ConnectorStateDestroying, pinned.State)
 	require.Equal(t, ConnectorGenerationStateArchived, pinned.GenerationState)
 
 	// Lifecycle ordering puts the active connector before the destroying
@@ -98,7 +98,7 @@ func TestConnectorStateFilters(t *testing.T) {
 	require.NoError(t, ordered.Error)
 	require.Len(t, ordered.Results, 3)
 	require.Equal(t, middle, ordered.Results[0].Id)
-	require.Equal(t, ConnectorStateActive, ordered.Results[0].ConnectorState)
+	require.Equal(t, ConnectorStateActive, ordered.Results[0].State)
 	require.Equal(t, ConnectorGenerationStatePrimary, ordered.Results[0].GenerationState)
 
 	// The connector filter follows the parent state through continuation.
@@ -106,7 +106,7 @@ func TestConnectorStateFilters(t *testing.T) {
 	require.NoError(t, page.Error)
 	require.Len(t, page.Results, 1)
 	require.Equal(t, first, page.Results[0].Id)
-	require.Equal(t, ConnectorStateDestroying, page.Results[0].ConnectorState)
+	require.Equal(t, ConnectorStateDestroying, page.Results[0].State)
 	require.Equal(t, ConnectorGenerationStateActive, page.Results[0].GenerationState)
 	connectors, err := db.ListConnectorsFromCursor(ctx, page.Cursor)
 	require.NoError(t, err)
@@ -127,7 +127,7 @@ func TestConnectorStateFilters(t *testing.T) {
 	require.NoError(t, page.Error)
 	require.Len(t, page.Results, 1)
 	require.Equal(t, last, page.Results[0].Id)
-	require.Equal(t, ConnectorStateDestroying, page.Results[0].ConnectorState)
+	require.Equal(t, ConnectorStateDestroying, page.Results[0].State)
 	require.Equal(t, ConnectorGenerationStateArchived, page.Results[0].GenerationState)
 	require.False(t, page.HasMore)
 

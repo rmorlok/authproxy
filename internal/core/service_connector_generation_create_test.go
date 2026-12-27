@@ -210,7 +210,7 @@ func TestCreateDraftConnectorGeneration(t *testing.T) {
 				Id:              id,
 				Generation:      1,
 				Namespace:       "root",
-				ConnectorState:  database.ConnectorStateActive,
+				State:           database.ConnectorStateActive,
 				GenerationState: database.ConnectorGenerationStatePrimary,
 				Labels:          map[string]string{"type": "test"},
 			}, nil)
@@ -272,7 +272,7 @@ func TestCreateDraftConnectorGeneration(t *testing.T) {
 				Id:                  id,
 				Generation:          3,
 				Namespace:           "root.child",
-				ConnectorState:      database.ConnectorStateActive,
+				State:               database.ConnectorStateActive,
 				GenerationState:     database.ConnectorGenerationStatePrimary,
 				Labels:              map[string]string{"type": "original"},
 				EncryptedDefinition: encryptedDef,
@@ -319,7 +319,7 @@ func TestCreateDraftConnectorGeneration(t *testing.T) {
 			Return(&database.ConnectorWithDefinition{
 				Id:              id,
 				Generation:      2,
-				ConnectorState:  database.ConnectorStateActive,
+				State:           database.ConnectorStateActive,
 				GenerationState: database.ConnectorGenerationStateDraft,
 			}, nil)
 
@@ -403,7 +403,7 @@ func TestCreateDraftConnectorGeneration(t *testing.T) {
 				Id:              id,
 				Generation:      1,
 				Namespace:       "root",
-				ConnectorState:  database.ConnectorStateActive,
+				State:           database.ConnectorStateActive,
 				GenerationState: database.ConnectorGenerationStatePrimary,
 			}, nil)
 

@@ -205,15 +205,15 @@ func TestConnectorGenerationLifecyclePreservesName(t *testing.T) {
 
 	// The server supplies the lifecycle even if a caller sets it on a new draft.
 	draft := testConnectorWithDefinition(id, "root", "lifecycle", 1)
-	draft.ConnectorState = ConnectorStateDestroying
+	draft.State = ConnectorStateDestroying
 	require.NoError(t, db.UpsertConnectorGeneration(ctx, draft))
-	require.Equal(t, ConnectorStateDraft, draft.ConnectorState)
+	require.Equal(t, ConnectorStateDraft, draft.State)
 
 	// Adding a draft alongside a primary leaves the connector available.
 	require.NoError(t, db.SetConnectorGenerationState(ctx, id, 1, ConnectorGenerationStatePrimary))
 	second := testConnectorWithDefinition(id, "root", "", 2)
 	require.NoError(t, db.UpsertConnectorGeneration(ctx, second))
-	require.Equal(t, ConnectorStateActive, second.ConnectorState)
+	require.Equal(t, ConnectorStateActive, second.State)
 
 	// Retiring the primary reveals the draft. Retiring that draft leaves
 	// an active generation for pinned connections but no available connector.
@@ -223,7 +223,7 @@ func TestConnectorGenerationLifecyclePreservesName(t *testing.T) {
 			projected, err := db.GetConnectorGeneration(ctx, id, generation)
 			require.NoError(t, err)
 			require.Equal(t, scommon.ResourceName("lifecycle"), projected.Name)
-			require.Equal(t, want, projected.ConnectorState)
+			require.Equal(t, want, projected.State)
 		}
 	}
 	require.NoError(t, db.SetConnectorGenerationState(ctx, id, 1, ConnectorGenerationStateActive))
@@ -242,7 +242,7 @@ func TestConnectorGenerationLifecyclePreservesName(t *testing.T) {
 	deleted := db.ListConnectorsBuilder().IncludeDeleted().ForState(ConnectorStateDestroyed).FetchPage(ctx)
 	require.NoError(t, deleted.Error)
 	require.Len(t, deleted.Results, 1)
-	require.Equal(t, ConnectorStateDestroyed, deleted.Results[0].ConnectorState)
+	require.Equal(t, ConnectorStateDestroyed, deleted.Results[0].State)
 	require.Equal(t, ConnectorGenerationStateArchived, deleted.Results[0].GenerationState)
 	require.NotNil(t, deleted.Results[0].DeletedAt)
 }
@@ -356,7 +356,7 @@ func TestConnectorMigrationBackfillsDeterministically(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "root.live", projected.Namespace)
 	require.Equal(t, scommon.ResourceName(liveID.String()), projected.Name)
-	require.Equal(t, ConnectorStateActive, projected.ConnectorState)
+	require.Equal(t, ConnectorStateActive, projected.State)
 
 	// A connector that was already soft-deleted before the table split must
 	// release its backfilled name after the upgrade. Reusing the name creates a

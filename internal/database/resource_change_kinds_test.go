@@ -268,10 +268,10 @@ func TestEveryResourceKindRecordsChanges(t *testing.T) {
 		// Publish it with an upsert and confirm both changes are reported.
 		next := testConnectorWithDefinition(id, "root.team", "", 3)
 		require.NoError(t, f.s.UpsertConnectorGeneration(f.ctx, next))
-		require.Equal(t, ConnectorStateDraft, next.ConnectorState)
+		require.Equal(t, ConnectorStateDraft, next.State)
 		next.GenerationState = ConnectorGenerationStatePrimary
 		require.NoError(t, f.s.UpsertConnectorGeneration(f.ctx, next))
-		require.Equal(t, ConnectorStateActive, next.ConnectorState)
+		require.Equal(t, ConnectorStateActive, next.State)
 		require.Equal(t, []ResourceChangeRecord{at(aSpec | aState), at(aSpec | aState)}, drain())
 
 		// Deleting records the deletion.

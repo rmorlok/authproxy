@@ -155,7 +155,7 @@ func TestResolveConnectorReferenceHydratesDefinitionGeneration(t *testing.T) {
 				Namespace:           logicalConnector.Namespace,
 				Name:                logicalConnector.Name,
 				Generation:          2,
-				ConnectorState:      database.ConnectorStateActive,
+				State:               database.ConnectorStateActive,
 				GenerationState:     database.ConnectorGenerationStatePrimary,
 				EncryptedDefinition: encryptedDefinition,
 			},

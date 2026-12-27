@@ -200,6 +200,6 @@ func requireConnectorGenerationState(
 	t.Helper()
 	connectorGeneration, err := db.GetConnectorGeneration(context.Background(), connectorID, generation)
 	require.NoError(t, err)
-	require.Equal(t, database.ConnectorStateArchived, connectorGeneration.ConnectorState)
+	require.Equal(t, database.ConnectorStateArchived, connectorGeneration.State)
 	require.Equal(t, expected, connectorGeneration.GenerationState)
 }

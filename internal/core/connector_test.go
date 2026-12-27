@@ -48,7 +48,7 @@ func TestWrapConnector(t *testing.T) {
 		Id:                  connectorId,
 		Generation:          1,
 		Labels:              map[string]string{"type": "test-connector"},
-		ConnectorState:      database.ConnectorStateDraft,
+		State:               database.ConnectorStateDraft,
 		GenerationState:     database.ConnectorGenerationStateDraft,
 		EncryptedDefinition: encfield.EncryptedField{ID: "dek_test", Data: "encrypted-data"},
 	}
@@ -78,7 +78,7 @@ func TestConnector_GetDefinition(t *testing.T) {
 		Id:                  connectorId,
 		Generation:          1,
 		Labels:              map[string]string{"type": "test-connector"},
-		ConnectorState:      database.ConnectorStateDraft,
+		State:               database.ConnectorStateDraft,
 		GenerationState:     database.ConnectorGenerationStateDraft,
 		EncryptedDefinition: encfield.EncryptedField{ID: "dek_test", Data: "encrypted-data"},
 	}
@@ -128,7 +128,7 @@ func TestConnector_GetResource(t *testing.T) {
 			Name:            "test-connector",
 			Namespace:       "root.acme",
 			Generation:      3,
-			ConnectorState:  database.ConnectorStateDestroying,
+			State:           database.ConnectorStateDestroying,
 			GenerationState: database.ConnectorGenerationStateArchived,
 			Labels:          labels,
 			Annotations:     annotations,
@@ -171,7 +171,7 @@ func TestConnector_SetGenerationState(t *testing.T) {
 	id := apid.New(apid.PrefixConnector)
 	c := wrapConnector(database.ConnectorWithDefinition{
 		Id: id, Generation: 2,
-		ConnectorState:  database.ConnectorStateActive,
+		State:           database.ConnectorStateActive,
 		GenerationState: database.ConnectorGenerationStatePrimary,
 	}, s)
 	c.def = &cschema.ConnectorDefinition{DisplayName: "Cached"}
@@ -193,7 +193,7 @@ func TestConnector_SetGenerationState(t *testing.T) {
 
 	// A retry reads the complete joined result without decrypting an unchanged definition.
 	stored := c.ConnectorWithDefinition
-	stored.ConnectorState = database.ConnectorStateDraft
+	stored.State = database.ConnectorStateDraft
 	stored.GenerationState = archived
 	stored.UpdatedAt = time.Date(2026, 10, 30, 12, 0, 0, 123456000, time.UTC)
 	stored.DefinitionUpdatedAt = stored.UpdatedAt
@@ -218,7 +218,7 @@ func TestConnector_SetGenerationStateDraftEdit(t *testing.T) {
 	// Prime the caches from a draft before another writer edits its definition.
 	c := wrapConnector(database.ConnectorWithDefinition{
 		Id: id, Generation: 1,
-		ConnectorState:  database.ConnectorStateDraft,
+		State:           database.ConnectorStateDraft,
 		GenerationState: database.ConnectorGenerationStateDraft,
 	}, s)
 	c.def = &cschema.ConnectorDefinition{DisplayName: "Old"}
@@ -229,7 +229,7 @@ func TestConnector_SetGenerationStateDraftEdit(t *testing.T) {
 
 	// The persisted row contains the intervening edit and the new release state.
 	stored := c.ConnectorWithDefinition
-	stored.ConnectorState = database.ConnectorStateActive
+	stored.State = database.ConnectorStateActive
 	stored.GenerationState = database.ConnectorGenerationStatePrimary
 	stored.EncryptedDefinition = encfield.EncryptedField{ID: "dek_test", Data: "new-definition"}
 	db.EXPECT().SetConnectorGenerationState(ctx, id, uint64(1), stored.GenerationState).Return(nil)
@@ -282,7 +282,7 @@ func TestConnector_SetDefinition(t *testing.T) {
 		Id:                  connectorId,
 		Generation:          1,
 		Labels:              map[string]string{"type": "test-connector"},
-		ConnectorState:      database.ConnectorStateDraft,
+		State:               database.ConnectorStateDraft,
 		GenerationState:     database.ConnectorGenerationStateDraft,
 		EncryptedDefinition: encfield.EncryptedField{ID: "dek_test", Data: "encrypted-data"},
 	}
@@ -485,7 +485,7 @@ func NewTestConnector(c cschema.ConnectorDefinition) *Connector {
 		Id:                  connectorId,
 		Generation:          1,
 		Labels:              map[string]string{"type": "test-connector"},
-		ConnectorState:      database.ConnectorStateActive,
+		State:               database.ConnectorStateActive,
 		GenerationState:     database.ConnectorGenerationStatePrimary,
 		EncryptedDefinition: encryptedDefinition,
 	}

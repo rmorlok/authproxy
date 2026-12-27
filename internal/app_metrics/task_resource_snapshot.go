@@ -211,7 +211,7 @@ func (h *ResourceSnapshotTaskHandler) snapshotConnectors(ctx context.Context, sa
 					ResourceID:          connector.Id,
 					Namespace:           connector.Namespace,
 					Labels:              connector.Labels,
-					State:               connector.ConnectorState,
+					State:               connector.State,
 					ConnectorGeneration: connector.Generation,
 					ResourceCreatedAt:   connector.CreatedAt,
 					ResourceUpdatedAt:   connector.UpdatedAt,

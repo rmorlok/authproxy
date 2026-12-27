@@ -28,7 +28,7 @@ type ConnectorWithDefinition struct {
 	Id                     apid.ID
 	Namespace              string
 	Name                   scommon.ResourceName
-	ConnectorState         ConnectorState
+	State                  ConnectorState
 	DefinitionGenerationId apid.ID
 	Generation             uint64
 	GenerationState        ConnectorGenerationState
@@ -72,7 +72,7 @@ func (cv *ConnectorWithDefinition) fields() []any {
 		&cv.Id,
 		&cv.Namespace,
 		&cv.Name,
-		&cv.ConnectorState,
+		&cv.State,
 		&cv.DefinitionGenerationId,
 		&cv.Generation,
 		&cv.GenerationState,

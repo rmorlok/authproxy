@@ -37,7 +37,7 @@ func MockConnectionRetrieval(ctx context.Context, dbMock *mockDb.MockDB, e *mock
 	mockConnectorDefinitionRetrieval(ctx, dbMock, e, database.ConnectorWithDefinition{
 		Id:              connectorID,
 		Generation:      generation,
-		ConnectorState:  database.ConnectorStateActive,
+		State:           database.ConnectorStateActive,
 		GenerationState: database.ConnectorGenerationStatePrimary,
 	}, definition)
 }
@@ -61,9 +61,9 @@ func MockConnectorRetrival(ctx context.Context, dbMock *mockDb.MockDB, e *mockE.
 	// A fixture without explicit status describes a single generation. Supply
 	// status.state when other generations also determine availability.
 	if c.Status != nil && c.Status.State != "" {
-		row.ConnectorState = database.ConnectorState(c.Status.State)
+		row.State = database.ConnectorState(c.Status.State)
 	} else {
-		row.ConnectorState = singleGenerationConnectorState(row.GenerationState)
+		row.State = singleGenerationConnectorState(row.GenerationState)
 	}
 	mockConnectorDefinitionRetrieval(ctx, dbMock, e, row, &c.Spec.Definition)
 }
