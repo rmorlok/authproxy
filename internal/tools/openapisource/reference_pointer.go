@@ -18,6 +18,14 @@ var ErrUnsupportedReferenceFragment = errors.New("unsupported OpenAPI reference 
 // ErrReferenceTargetNotFound indicates that a pointer did not select a value.
 var ErrReferenceTargetNotFound = errors.New("OpenAPI reference target not found")
 
+var referencePointerTokenEscaper = strings.NewReplacer("~", "~0", "/", "~1")
+
+// EscapeReferencePointerToken encodes one key for the JSON Pointer string
+// form. The caller adds the separating slash and handles any URI encoding.
+func EscapeReferencePointerToken(token string) string {
+	return referencePointerTokenEscaper.Replace(token)
+}
+
 // referencePointer selects a value in a decoded document. The URI fragment
 // has already been percent-decoded. A nil result without an error represents
 // JSON null, including when the root document is null.
