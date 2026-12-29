@@ -159,9 +159,10 @@ func (f resourceEventFilters) permitted(
 	query database.ResourceEventQuery,
 	grants []apauthcore.ResourceGrant,
 ) bool {
-	// If nothing was requested, it's always permitted
+	// Without a resource filter, any remaining grant covers something. There are
+	// none when the namespace filter is outside the caller's permissions.
 	if len(query.ResourceIds) == 0 && len(query.NamespacePaths) == 0 {
-		return true
+		return len(grants) > 0
 	}
 
 	for _, grant := range grants {

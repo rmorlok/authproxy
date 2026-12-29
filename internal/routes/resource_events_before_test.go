@@ -127,6 +127,8 @@ func TestResourceEventsPermitted(t *testing.T) {
 		permitted  bool
 	}{
 		{"no filters", url.Values{}, eventPermission("root.a"), true},
+		// The namespace filter alone can leave nothing the caller may see.
+		{"only another namespace", url.Values{"namespace": {"root.b"}}, eventPermission("root.a"), false},
 		{"resource inside the grant", url.Values{"namespace": {"root.a"}, "resourceId": {a}}, eventPermission("root.a"), true},
 		// Nothing was recorded, but the caller could see it if it were.
 		{"resource with no events", url.Values{"namespace": {"root.a"}, "resourceId": {missing}}, eventPermission("root.a"), true},
