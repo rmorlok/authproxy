@@ -277,10 +277,16 @@ func (s *service) CreateConnection(ctx context.Context, c *Connection) error {
 		if err != nil {
 			return err
 		}
-		nsLabels, err := s.fetchLabelsForCarryForward(ctx, tx, NamespacesTable, sq.Eq{
-			"path":       c.Namespace,
-			"deleted_at": nil,
-		})
+
+		nsLabels, err := s.fetchLabelsForCarryForward(
+			ctx,
+			tx,
+			NamespacesTable,
+			sq.Eq{
+				"path":       c.Namespace,
+				"deleted_at": nil,
+			},
+		)
 		if err != nil {
 			return err
 		}
@@ -291,10 +297,21 @@ func (s *service) CreateConnection(ctx context.Context, c *Connection) error {
 		// Then InjectSelfImplicitLabels writes apxy/cxn/-/* on top.
 		cpy.Labels = ApplyParentCarryForward(
 			cpy.Labels,
-			ParentCarryForward{Rt: ApidPrefixToLabelToken(apid.PrefixConnector), Labels: cvLabels},
-			ParentCarryForward{Rt: NamespaceLabelToken, Labels: nsLabels},
+			ParentCarryForward{
+				Rt:     ApidPrefixToLabelToken(apid.PrefixConnector),
+				Labels: cvLabels,
+			},
+			ParentCarryForward{
+				Rt:     NamespaceLabelToken,
+				Labels: nsLabels,
+			},
 		)
-		cpy.Labels = InjectSelfImplicitLabels(cpy.Id, cpy.Name, cpy.Namespace, cpy.Labels)
+		cpy.Labels = InjectSelfImplicitLabels(
+			cpy.Id,
+			cpy.Name,
+			cpy.Namespace,
+			cpy.Labels,
+		)
 
 		now := apctx.GetClock(ctx).Now()
 		cpy.CreatedAt = now
@@ -464,18 +481,39 @@ func (s *service) SetConnectionState(
 	return s.transactionWithResourceChanges(ctx, func(tx *sql.Tx, changes *resourceChangeRecorder) error {
 		// A delayed setup completion or force-state request must not bring a
 		// connection back into service after the disconnect scan has begun.
-		if state != ConnectionStateDisconnecting && state != ConnectionStateDisconnected {
+		if state != ConnectionStateDisconnecting &&
+			state != ConnectionStateDisconnected {
 			var connectorID apid.ID
-			if err := s.lockConnectionForAdmission(ctx, tx, id, []string{"connector_id"}, &connectorID); err != nil {
+			if err := s.lockConnectionForAdmission(
+				ctx,
+				tx,
+				id,
+				[]string{"connector_id"},
+				&connectorID,
+			); err != nil {
 				return err
 			}
-			if _, err := s.connectorLabelsForAdmission(ctx, tx, connectorID); err != nil {
+			if _, err := s.connectorLabelsForAdmission(
+				ctx,
+				tx,
+				connectorID,
+			); err != nil {
 				return err
 			}
 		}
 		return s.setStateAndRecordTx(
-			changes, ConnectionsTable, sq.Eq{"id": id, "deleted_at": nil}, "state", state,
-			resourceChangeTarget{Kind: ResourceChangeKindConnection, ResourceId: id},
+			changes,
+			ConnectionsTable,
+			sq.Eq{
+				"id":         id,
+				"deleted_at": nil,
+			},
+			"state", // column
+			state,
+			resourceChangeTarget{
+				Kind:       ResourceChangeKindConnection,
+				ResourceId: id,
+			},
 		)
 	})
 }
@@ -552,7 +590,11 @@ func (s *service) SetConnectionSetupError(ctx context.Context, id apid.ID, setup
 
 // SetConnectionEncryptedConfiguration sets a live connection's configuration and records a spec change.
 // It returns ErrNotFound when no live connection has id.
-func (s *service) SetConnectionEncryptedConfiguration(ctx context.Context, id apid.ID, encryptedConfig *encfield.EncryptedField) error {
+func (s *service) SetConnectionEncryptedConfiguration(
+	ctx context.Context,
+	id apid.ID,
+	encryptedConfig *encfield.EncryptedField,
+) error {
 	if id == apid.Nil {
 		return errors.New("connection id is required")
 	}
@@ -629,16 +671,28 @@ func (s *service) lockConnectionForAdmission(
 	ctx context.Context, tx *sql.Tx, id apid.ID, columns []string, fields ...any,
 ) error {
 	live := sq.Eq{"id": id, "deleted_at": nil}
-	err := s.lockRow(ctx, tx, ConnectionsTable, live, rowLockForNoKeyUpdate, columns...).Scan(fields...)
+	err := s.lockRow(
+		ctx,
+		tx,
+		ConnectionsTable,
+		live,
+		rowLockForNoKeyUpdate,
+		columns...,
+	).
+		Scan(fields...)
 	if errors.Is(err, sql.ErrNoRows) {
 		return ErrNotFound
 	}
+
 	return err
 }
 
 // UpdateConnectionForGenerationMigration checks both ends of a connector
 // reassignment so a late migration cannot enter or escape a retiring connector.
-func (s *service) UpdateConnectionForGenerationMigration(ctx context.Context, update ConnectionGenerationMigrationUpdate) (*Connection, error) {
+func (s *service) UpdateConnectionForGenerationMigration(
+	ctx context.Context,
+	update ConnectionGenerationMigrationUpdate,
+) (*Connection, error) {
 	if err := update.validate(); err != nil {
 		return nil, err
 	}
@@ -646,32 +700,61 @@ func (s *service) UpdateConnectionForGenerationMigration(ctx context.Context, up
 	var result *Connection
 	err := s.transactionWithResourceChanges(ctx, func(tx *sql.Tx, changes *resourceChangeRecorder) error {
 		var existing Connection
-		if err := s.lockConnectionForAdmission(ctx, tx, update.Id, existing.cols(), existing.fields()...); err != nil {
+		if err := s.lockConnectionForAdmission(
+			ctx,
+			tx,
+			update.Id,
+			existing.cols(),
+			existing.fields()...,
+		); err != nil {
 			return err
 		}
+
 		if existing.ConnectorId != update.ConnectorId {
-			if _, err := s.connectorLabelsForAdmission(ctx, tx, existing.ConnectorId); err != nil {
+			if _, err := s.connectorLabelsForAdmission(
+				ctx,
+				tx,
+				existing.ConnectorId,
+			); err != nil {
 				return err
 			}
 		}
+
 		cvLabels, err := s.connectorLabelsForAdmission(ctx, tx, update.ConnectorId)
 		if err != nil {
 			return err
 		}
-		nsLabels, err := s.fetchLabelsForCarryForward(ctx, tx, NamespacesTable, sq.Eq{
-			"path":       existing.Namespace,
-			"deleted_at": nil,
-		})
+
+		nsLabels, err := s.fetchLabelsForCarryForward(
+			ctx,
+			tx,
+			NamespacesTable,
+			sq.Eq{
+				"path":       existing.Namespace,
+				"deleted_at": nil,
+			},
+		)
 		if err != nil {
 			return err
 		}
 
 		newLabels := ApplyParentCarryForward(
 			Labels(update.UserLabels),
-			ParentCarryForward{Rt: ApidPrefixToLabelToken(apid.PrefixConnector), Labels: cvLabels},
-			ParentCarryForward{Rt: NamespaceLabelToken, Labels: nsLabels},
+			ParentCarryForward{
+				Rt:     ApidPrefixToLabelToken(apid.PrefixConnector),
+				Labels: cvLabels,
+			},
+			ParentCarryForward{
+				Rt:     NamespaceLabelToken,
+				Labels: nsLabels,
+			},
 		)
-		newLabels = InjectSelfImplicitLabels(update.Id, existing.Name, existing.Namespace, newLabels)
+		newLabels = InjectSelfImplicitLabels(
+			update.Id,
+			existing.Name,
+			existing.Namespace,
+			newLabels,
+		)
 
 		now := apctx.GetNowUtcMicrosecond(ctx)
 		healthState := existing.HealthState
