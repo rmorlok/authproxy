@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"path/filepath"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/cschleiden/go-workflows/backend/history"
@@ -170,8 +171,14 @@ func TestMigrateToolSetBindingTimeoutLimit(t *testing.T) {
 	require.True(t, now.Add(maximum).Equal(input.Deadline))
 }
 
-// TestMigrateToolSetBindingWorkflowRetries measures delivery times with the
-// workflow tester's virtual clock so backoff needs no wall-clock sleeps.
+// TestMigrateToolSetBindingWorkflowRetries checks when each retry is delivered.
+//
+// The workflow tester normally jumps its virtual clock to the next timer. An
+// activity goroutine publishes its result before it stops counting as running,
+// though, so the tester can still see it as running when the backoff timer is
+// scheduled. The tester then waits out that backoff on the wall clock and leaves
+// its virtual clock unchanged. A synctest bubble makes that wait instantaneous
+// and exact, so the test can read each backoff from whichever clock carried it.
 func TestMigrateToolSetBindingWorkflowRetries(t *testing.T) {
 	transient := errors.New("temporary database failure")
 	terminal := wflib.NewPermanentError(errors.New("stale capture"))
@@ -188,35 +195,47 @@ func TestMigrateToolSetBindingWorkflowRetries(t *testing.T) {
 		{"permanent failure stops immediately", time.Minute, []error{terminal}, []time.Duration{0}, terminal},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			start := time.Date(2026, 11, 28, 17, 0, 0, 0, time.UTC)
-			wf := tester.NewWorkflowTester[any](migrateToolSetBindingWorkflowV1,
-				tester.WithInitialTime(start), tester.WithLogger(slog.New(slog.DiscardHandler)))
-			input := migrateToolSetBindingWorkflowInputV1{
-				BindingID: apid.New(apid.PrefixToolSetBinding), OperationID: "retry-operation",
-				ExpectedEpoch: 2, AppliedGeneration: 1, SelectorRevision: 1, TargetGeneration: 2,
-				Deadline: start.Add(tc.deadline),
-			}
-			var deliveries []time.Duration
-			for _, response := range tc.responses {
-				wf.OnActivityByName(ActivityNameMigrateToolSetBindingApplyV1,
-					func(context.Context, migrateToolSetBindingWorkflowInputV1) error { return nil },
-					testifymock.Anything, input).
-					Return(response).Once().Run(func(testifymock.Arguments) {
-					deliveries = append(deliveries, wf.Now().Sub(start))
-				})
-			}
+			synctest.Test(t, func(t *testing.T) {
+				start := time.Date(2026, 11, 28, 17, 0, 0, 0, time.UTC)
+				wf := tester.NewWorkflowTester[any](migrateToolSetBindingWorkflowV1,
+					tester.WithInitialTime(start), tester.WithLogger(slog.New(slog.DiscardHandler)))
+				input := migrateToolSetBindingWorkflowInputV1{
+					BindingID: apid.New(apid.PrefixToolSetBinding), OperationID: "retry-operation",
+					ExpectedEpoch: 2, AppliedGeneration: 1, SelectorRevision: 1, TargetGeneration: 2,
+					Deadline: start.Add(tc.deadline),
+				}
 
-			// All retries use the exact persisted capture and the recovery
-			// case succeeds after three increasingly spaced failures.
-			wf.Execute(context.Background(), input)
-			_, err := wf.WorkflowResult()
-			if tc.wantErr == nil {
-				require.NoError(t, err)
-			} else {
-				require.EqualError(t, err, tc.wantErr.Error())
-			}
-			wf.AssertExpectations(t)
-			require.Equal(t, tc.deliveries, deliveries)
+				// Only one clock carries a given backoff, so the larger gap
+				// since the previous delivery is that backoff. Do not add the
+				// gaps: moving the virtual clock also sleeps for 1ms.
+				var deliveries []time.Duration
+				var elapsed time.Duration
+				lastVirtual, lastBubble := wf.Now(), time.Now()
+				recordDelivery := func(testifymock.Arguments) {
+					virtual, bubble := wf.Now(), time.Now()
+					elapsed += max(virtual.Sub(lastVirtual), bubble.Sub(lastBubble))
+					lastVirtual, lastBubble = virtual, bubble
+					deliveries = append(deliveries, elapsed)
+				}
+				for _, response := range tc.responses {
+					wf.OnActivityByName(ActivityNameMigrateToolSetBindingApplyV1,
+						func(context.Context, migrateToolSetBindingWorkflowInputV1) error { return nil },
+						testifymock.Anything, input).
+						Return(response).Once().Run(recordDelivery)
+				}
+
+				// All retries use the exact persisted capture and the recovery
+				// case succeeds after three increasingly spaced failures.
+				wf.Execute(context.Background(), input)
+				_, err := wf.WorkflowResult()
+				if tc.wantErr == nil {
+					require.NoError(t, err)
+				} else {
+					require.EqualError(t, err, tc.wantErr.Error())
+				}
+				wf.AssertExpectations(t)
+				require.Equal(t, tc.deliveries, deliveries)
+			})
 		})
 	}
 }

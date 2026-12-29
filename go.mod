@@ -37,7 +37,7 @@ require (
 	github.com/hashicorp/vault/api v1.22.0
 	github.com/hibiken/asynq v0.25.1
 	github.com/invopop/jsonschema v0.12.0
-	github.com/jackc/pgx/v5 v5.9.0
+	github.com/jackc/pgx/v5 v5.9.2
 	github.com/joho/godotenv v1.5.1
 	github.com/lmittmann/tint v1.0.7
 	github.com/mattn/go-sqlite3 v1.14.32
@@ -243,4 +243,4 @@ require (
 replace github.com/Masterminds/squirrel v1.5.4 => github.com/jack-t/squirrel v1.6.0
 
 // The fork adds WithTablePrefix to the SQLite and PostgreSQL backends.
-replace github.com/cschleiden/go-workflows => github.com/rmorlok/go-workflows v0.0.0-20260703150245-93ea81a47add
+replace github.com/cschleiden/go-workflows => github.com/rmorlok/go-workflows v0.0.0-20261229021342-8d9ef8aa87d5

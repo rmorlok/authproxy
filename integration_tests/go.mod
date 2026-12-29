@@ -9,7 +9,7 @@ replace github.com/rmorlok/authproxy/terraform/provider => ../terraform/provider
 replace github.com/Masterminds/squirrel v1.5.4 => github.com/jack-t/squirrel v1.6.0
 
 // Keep the workflow backend's table prefix support in sync with the root module.
-replace github.com/cschleiden/go-workflows => github.com/rmorlok/go-workflows v0.0.0-20260703150245-93ea81a47add
+replace github.com/cschleiden/go-workflows => github.com/rmorlok/go-workflows v0.0.0-20261229021342-8d9ef8aa87d5
 
 require (
 	cloud.google.com/go/secretmanager v1.16.0
@@ -167,7 +167,7 @@ require (
 	github.com/invopop/jsonschema v0.12.0 // indirect
 	github.com/jackc/pgpassfile v1.0.0 // indirect
 	github.com/jackc/pgservicefile v0.0.0-20240606120523-5a60cdf6a761 // indirect
-	github.com/jackc/pgx/v5 v5.9.0 // indirect
+	github.com/jackc/pgx/v5 v5.9.2 // indirect
 	github.com/jackc/puddle/v2 v2.2.2 // indirect
 	github.com/jellydator/ttlcache/v3 v3.0.0 // indirect
 	github.com/joho/godotenv v1.5.1 // indirect
