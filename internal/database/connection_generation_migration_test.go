@@ -12,11 +12,14 @@ import (
 	clock "k8s.io/utils/clock/testing"
 )
 
+// TestUpdateConnectionForGenerationMigration checks that an admitted migration
+// returns the metadata and timestamps persisted under the new generation.
 func TestUpdateConnectionForGenerationMigration(t *testing.T) {
 	_, db := MustApplyBlankTestDbConfig(t, nil)
-	now := time.Date(2026, time.July, 3, 12, 0, 0, 0, time.UTC)
+	now := time.Date(2026, time.July, 3, 12, 0, 0, 123456789, time.UTC)
 	ctx := apctx.NewBuilderBackground().WithClock(clock.NewFakeClock(now)).Build()
 
+	// Each generation supplies a different label for the connection to inherit.
 	require.NoError(t, db.CreateNamespace(ctx, &Namespace{
 		Path:   "root.tenant",
 		State:  NamespaceStateActive,
@@ -41,6 +44,7 @@ func TestUpdateConnectionForGenerationMigration(t *testing.T) {
 		EncryptedDefinition: encfield.EncryptedField{ID: apid.MustParse("dek_test000000000002"), Data: "d2"},
 	}))
 
+	// Keep the original connection pinned to the first generation.
 	connID := apid.New(apid.PrefixConnection)
 	require.NoError(t, db.CreateConnection(ctx, &Connection{
 		Id:                  connID,
@@ -52,6 +56,7 @@ func TestUpdateConnectionForGenerationMigration(t *testing.T) {
 		Annotations:         Annotations{"note": "old"},
 	}))
 
+	// Replace the configuration and setup state during migration.
 	step := cschema.MustNewSetupStep("configure-team")
 	health := ConnectionHealthStateUnhealthy
 	updated, err := db.UpdateConnectionForGenerationMigration(ctx, ConnectionGenerationMigrationUpdate{
@@ -66,6 +71,11 @@ func TestUpdateConnectionForGenerationMigration(t *testing.T) {
 	})
 	require.NoError(t, err)
 
+	// The returned replacement must match a later database read.
+	stored, err := db.GetConnection(ctx, connID)
+	require.NoError(t, err)
+	require.True(t, stored.UpdatedAt.Equal(updated.UpdatedAt))
+	require.True(t, stored.EncryptedAt.Equal(*updated.EncryptedAt))
 	require.Equal(t, uint64(2), updated.ConnectorGeneration)
 	require.Equal(t, "platinum", updated.Labels["subscription"])
 	require.Equal(t, "v2", updated.Labels["apxy/cxr/type"])

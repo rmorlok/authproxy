@@ -20,8 +20,8 @@ func TestMigrationStatusAndDirectionsSQLite(t *testing.T) {
 	}}
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 
-	// The bundled migrations include the logical connector lifecycle.
-	const latestVersion = uint(36)
+	// The bundled migrations include the live connection lookup for destruction.
+	const latestVersion = uint(37)
 	missing := MigrationStatus(ctx, cfg)
 	require.Equal(t, migration.StateMissing, missing.State)
 	require.Equal(t, latestVersion, missing.AvailableVersion)

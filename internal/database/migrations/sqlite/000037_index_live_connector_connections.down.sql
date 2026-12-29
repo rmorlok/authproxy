@@ -1,0 +1,1 @@
+drop index idx_connections_live_connector_id;

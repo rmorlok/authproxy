@@ -391,51 +391,65 @@ func (s *service) setStateAndRecord(
 	state any,
 	target resourceChangeTarget,
 ) error {
-	target.Aspects = ResourceChangeAspectState
-	return s.transactionWithResourceChanges(ctx, func(tx *sql.Tx, changes *resourceChangeRecorder) error {
-		now := apctx.GetClock(ctx).Now()
-
-		// Update only a row whose state differs, recording a state change only
-		// when it did.
-		changed, err := changes.updateOneAndRecord(
-			s.sq.Update(table).
-				Set("updated_at", now).
-				Set(column, state).
-				Where(live).
-				Where(s.distinctFrom(column, state)),
-			target,
-		)
-		if err != nil {
-			return fmt.Errorf("failed to set %s %s: %w", target.Kind, column, err)
-		}
-		if changed {
-			return nil
-		}
-
-		// The state was already current, or the row is missing.
-		dbResult, err := s.sq.
-			Update(table).
-			Set("updated_at", now).
-			Where(live).
-			RunWith(tx).
-			ExecContext(ctx)
-		if err != nil {
-			return fmt.Errorf("failed to set %s %s: %w", target.Kind, column, err)
-		}
-
-		affected, err := dbResult.RowsAffected()
-		if err != nil {
-			return fmt.Errorf("failed to set %s %s: %w", target.Kind, column, err)
-		}
-		if affected == 0 {
-			return ErrNotFound
-		}
-		if affected > 1 {
-			return fmt.Errorf("multiple %s rows had %s updated: %w", target.Kind, column, ErrViolation)
-		}
-
-		return nil
+	return s.transactionWithResourceChanges(ctx, func(_ *sql.Tx, changes *resourceChangeRecorder) error {
+		return s.setStateAndRecordTx(changes, table, live, column, state, target)
 	})
+}
+
+// setStateAndRecordTx shares the lifecycle write with callers that must
+// validate admission and update state under the same transaction locks.
+func (s *service) setStateAndRecordTx(
+	changes *resourceChangeRecorder,
+	table string,
+	live sq.Eq,
+	column string,
+	state any,
+	target resourceChangeTarget,
+) error {
+	ctx, tx := changes.ctx, changes.tx
+	target.Aspects = ResourceChangeAspectState
+	now := apctx.GetClock(ctx).Now()
+
+	// Update only a row whose state differs, recording a state change only
+	// when it did.
+	changed, err := changes.updateOneAndRecord(
+		s.sq.Update(table).
+			Set("updated_at", now).
+			Set(column, state).
+			Where(live).
+			Where(s.distinctFrom(column, state)),
+		target,
+	)
+	if err != nil {
+		return fmt.Errorf("failed to set %s %s: %w", target.Kind, column, err)
+	}
+	if changed {
+		return nil
+	}
+
+	// The state was already current, or the row is missing.
+	dbResult, err := s.sq.
+		Update(table).
+		Set("updated_at", now).
+		Where(live).
+		RunWith(tx).
+		ExecContext(ctx)
+	if err != nil {
+		return fmt.Errorf("failed to set %s %s: %w", target.Kind, column, err)
+	}
+
+	affected, err := dbResult.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("failed to set %s %s: %w", target.Kind, column, err)
+	}
+	if affected == 0 {
+		return ErrNotFound
+	}
+	if affected > 1 {
+		return fmt.Errorf("multiple %s rows had %s updated: %w", target.Kind, column, ErrViolation)
+	}
+
+	return nil
 }
 
 // updateLiveRowAndRecord runs update, which must match at most one live row,
