@@ -315,8 +315,6 @@ GET /api/v1/resource-events?before=latest&kind=Connection&resourceId=cxn_AiAySgW
   returns an empty page with `caughtUp: true`. A position past the head is still
   `410 Gone`.
 - `wait` is an error, because new events are only added at the other end.
-- Its `continue` token has its own version. A server from before `before`
-  existed rejects one, rather than reading it as the start of the stream.
 
 This direction is for display. Use the forward direction to process events.
 

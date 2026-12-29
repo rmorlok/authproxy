@@ -27,18 +27,9 @@ import (
 // accepts, which bounds the query and the continue token.
 const resourceEventMaxFilterIds = 100
 
-// Continue token formats. Tokens are saved by clients for a long time, so an
-// incompatible change needs a new version.
-const (
-	// resourceEventTokenForward is a position for reading in stream order.
-	resourceEventTokenForward = 1
-
-	// resourceEventTokenBackward is a position for reading newest first. It is a
-	// separate version so that a server that only knows forward tokens, such as
-	// during a rolling upgrade, rejects one instead of reading it as the start
-	// of the stream.
-	resourceEventTokenBackward = 2
-)
+// resourceEventTokenVersion is the continue token format. Tokens are saved by
+// clients for a long time, so an incompatible change needs a new version.
+const resourceEventTokenVersion = 1
 
 // resourceEventKinds maps the kind recorded with a change to its public kind.
 var resourceEventKinds = map[database.ResourceChangeKind]meta.Kind{
@@ -218,10 +209,7 @@ func (p resourceEventPosition) backward() bool {
 
 // encode returns the position as a URL-safe continue token.
 func (p resourceEventPosition) encode() (string, error) {
-	p.Version = resourceEventTokenForward
-	if p.backward() {
-		p.Version = resourceEventTokenBackward
-	}
+	p.Version = resourceEventTokenVersion
 	data, err := json.Marshal(p)
 	if err != nil {
 		return "", fmt.Errorf("failed to encode resource event position: %w", err)
@@ -240,17 +228,14 @@ func decodeResourceEventPosition(token string) (resourceEventPosition, error) {
 	if err := json.Unmarshal(data, &p); err != nil {
 		return p, fmt.Errorf("failed to decode continue token: %w", err)
 	}
-	switch p.Version {
-	case resourceEventTokenForward:
-		if p.After < 0 || p.Before != 0 {
-			return p, errors.New("continue token has an invalid forward position")
-		}
-	case resourceEventTokenBackward:
-		if p.Before < 1 || p.After != 0 {
-			return p, errors.New("continue token has an invalid backward position")
-		}
-	default:
+	if p.Version != resourceEventTokenVersion {
 		return p, fmt.Errorf("unsupported continue token version %d", p.Version)
+	}
+	if p.After < 0 || p.Before < 0 {
+		return p, errors.New("continue token has a negative position")
+	}
+	if p.After > 0 && p.Before > 0 {
+		return p, errors.New("continue token has positions in both directions")
 	}
 	return p, nil
 }
