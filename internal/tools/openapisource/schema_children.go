@@ -1,12 +1,6 @@
 package openapisource
 
-import (
-	"strconv"
-	"strings"
-)
-
-// schemaPointerTokenEscaper escapes property names for the JSON Pointer string form.
-var schemaPointerTokenEscaper = strings.NewReplacer("~", "~0", "/", "~1")
+import "strconv"
 
 // visitSchemaChildren visits the immediate child positions defined by the
 // JSON Schema 2020-12 vocabularies, in unspecified order. Each suffix is a
@@ -42,7 +36,7 @@ func visitSchemaChildren(
 			return ErrInvalidSchemaLocation
 		}
 		for name, child := range children {
-			if err := visitChild("/"+keyword+"/"+schemaPointerTokenEscaper.Replace(name), child); err != nil {
+			if err := visitChild("/"+keyword+"/"+EscapeReferencePointerToken(name), child); err != nil {
 				return err
 			}
 		}

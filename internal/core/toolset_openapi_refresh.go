@@ -75,7 +75,7 @@ func (s *service) RefreshToolSetSource(
 	if sourceErr != nil && diagnosticCode == "" {
 		return nil, sourceErr
 	}
-	
+
 	// The fetch deadline can expire before the overall refresh deadline. Record
 	// its report only while the request still has time to commit.
 	if err := ctx.Err(); err != nil {
