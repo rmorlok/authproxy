@@ -43,9 +43,15 @@ const (
 // fixedMethods maps the exact wire method to the version that introduced it.
 // Its lowercase spelling is the fixed field name on a Path Item Object.
 var fixedMethods = map[string]operationVersion{
-	"DELETE": swagger2, "GET": swagger2, "HEAD": swagger2, "OPTIONS": swagger2,
-	"PATCH": swagger2, "POST": swagger2, "PUT": swagger2,
-	"TRACE": openAPI30, "QUERY": openAPI32,
+	"DELETE":  swagger2,
+	"GET":     swagger2,
+	"HEAD":    swagger2,
+	"OPTIONS": swagger2,
+	"PATCH":   swagger2,
+	"POST":    swagger2,
+	"PUT":     swagger2,
+	"TRACE":   openAPI30,
+	"QUERY":   openAPI32,
 }
 
 // orderedFixedMethods makes validation deterministic when multiple fixed fields
@@ -66,10 +72,12 @@ func DiscoverOperations(
 	if err != nil {
 		return nil, err
 	}
+
 	version, err := operationDocumentVersion(source.Version)
 	if err != nil {
 		return nil, err
 	}
+
 	pathsLocation, err := resolver.Resolve(ctx, "", "#/paths")
 	if errors.Is(err, openapisource.ErrReferenceTargetNotFound) && version >= openAPI31 {
 		return nil, nil // Components-only and webhook-only descriptions may omit paths.
@@ -92,24 +100,43 @@ func DiscoverOperations(
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
+
 		if strings.HasPrefix(path, "x-") {
 			continue
 		}
+
 		if !strings.HasPrefix(path, "/") {
 			return nil, errors.New("OpenAPI paths keys must start with /")
 		}
+
 		pathItem := openapisource.ReferenceTarget{
 			DocumentURI: pathsLocation.DocumentURI,
 			BaseURI:     pathsLocation.BaseURI,
 			JSONPointer: pathsLocation.JSONPointer + "/" + openapisource.EscapeReferencePointerToken(path),
 			Value:       paths[path],
 		}
-		pathItem, object, err := resolvePathItem(ctx, resolver, pathItem, limits.JSON, &remainingBytes)
+		pathItem, object, err := resolvePathItem(
+			ctx,
+			resolver,
+			pathItem,
+			limits.JSON,
+			&remainingBytes,
+		)
 		if err != nil {
 			// The ordinal is stable and keeps authored paths and URIs private.
 			return nil, fmt.Errorf("OpenAPI path item %d: %w", i+1, err)
 		}
-		operations, err = appendPathOperations(ctx, operations, ids, path, pathItem, object, version, &remainingBytes)
+
+		operations, err = appendPathOperations(
+			ctx,
+			operations,
+			ids,
+			path,
+			pathItem,
+			object,
+			version,
+			&remainingBytes,
+		)
 		if err != nil {
 			return nil, fmt.Errorf("OpenAPI path item %d: %w", i+1, err)
 		}
@@ -117,6 +144,7 @@ func DiscoverOperations(
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
+
 	return operations, nil
 }
 
@@ -190,13 +218,23 @@ func appendPathOperations(
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
+
 		entry := entries[method]
-		operation, err := newOperation(method, path, pathItem, entry, ids, remainingBytes)
+		operation, err := newOperation(
+			method,
+			path,
+			pathItem,
+			entry,
+			ids,
+			remainingBytes,
+		)
 		if err != nil {
 			return nil, err
 		}
+
 		operations = append(operations, operation)
 	}
+
 	return operations, nil
 }
 
@@ -207,21 +245,26 @@ func addAdditionalOperations(ctx context.Context, entries map[string]pathOperati
 	if !ok {
 		return errors.New("OpenAPI additionalOperations must be an object")
 	}
+
 	for _, method := range slices.Sorted(maps.Keys(additional)) {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
+
 		if !tools.IsHTTPToken(method) {
 			return errors.New("OpenAPI additionalOperations keys must be HTTP method tokens")
 		}
+
 		if _, reserved := fixedMethods[method]; reserved {
 			return errors.New("OpenAPI additionalOperations cannot contain a fixed method")
 		}
+
 		entries[method] = pathOperation{
 			value:         additional[method],
 			pointerSuffix: "/additionalOperations/" + openapisource.EscapeReferencePointerToken(method),
 		}
 	}
+
 	return nil
 }
 
@@ -239,22 +282,27 @@ func newOperation(
 	if !ok {
 		return Operation{}, errors.New("OpenAPI operation must be an object")
 	}
+
 	var operationID string
 	if value, present := object["operationId"]; present {
 		operationID, ok = value.(string)
 		if !ok || strings.TrimSpace(operationID) == "" {
 			return Operation{}, errors.New("OpenAPI operationId must be a nonblank string")
 		}
+
 		if _, duplicate := ids[operationID]; duplicate {
 			return Operation{}, errors.New("duplicate OpenAPI operationId")
 		}
+
 		ids[operationID] = struct{}{}
 	}
+
 	// Each operation owns its full pointer. Charge both parts before copying
 	// the shared prefix so a long Path Item cannot multiply across methods.
 	if err := chargeDiscoveryBytes(remainingBytes, len(pathItem.JSONPointer), len(entry.pointerSuffix)); err != nil {
 		return Operation{}, err
 	}
+
 	raw, err := json.Marshal(object)
 	if err != nil {
 		return Operation{}, errors.New("OpenAPI operation could not be encoded as JSON")
@@ -262,6 +310,7 @@ func newOperation(
 	if err := chargeDiscoveryBytes(remainingBytes, len(raw)); err != nil {
 		return Operation{}, err
 	}
+
 	location := pathItem
 	location.JSONPointer += entry.pointerSuffix
 	location.Value = common.RawJSON(raw)
