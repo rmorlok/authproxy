@@ -534,12 +534,8 @@ func TestToolMetadataRepairLockOrder(t *testing.T) {
 	parentTx, err := s.db.BeginTx(ctx, nil)
 	require.NoError(t, err)
 	defer parentTx.Rollback()
-	_, err = s.sq.Update(ConnectionsTable).
-		Set("id", tool.ConnectionId).
-		Where(sq.Eq{"id": tool.ConnectionId}).
-		RunWith(parentTx).
-		ExecContext(ctx)
-	require.NoError(t, err)
+	// Hold the same connection lock as a competing Tool authoring transaction.
+	require.NoError(t, s.lockToolConnections(ctx, parentTx, tool.ConnectionId))
 
 	repairTx, err := s.db.BeginTx(ctx, nil)
 	require.NoError(t, err)

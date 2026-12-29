@@ -15,7 +15,6 @@ import (
 	"github.com/rmorlok/authproxy/internal/apctx"
 	"github.com/rmorlok/authproxy/internal/apid"
 	"github.com/rmorlok/authproxy/internal/schema/common"
-	sconfig "github.com/rmorlok/authproxy/internal/schema/config"
 	smeta "github.com/rmorlok/authproxy/internal/schema/resources/meta"
 	"github.com/rmorlok/authproxy/internal/schema/resources/namespace"
 	toolsetschema "github.com/rmorlok/authproxy/internal/schema/resources/toolsets"
@@ -351,10 +350,8 @@ func (s *service) UpdateToolSetMetadata(
 		query := s.sq.
 			Select(new(ToolSet).cols()...).
 			From(ToolSetsTable).
-			Where(sq.Eq{"id": id, "deleted_at": nil})
-		if s.cfg.GetProvider() == sconfig.DatabaseProviderPostgres {
-			query = query.Suffix("FOR UPDATE")
-		}
+			Where(sq.Eq{"id": id, "deleted_at": nil}).
+			Suffix(s.optionalRowLockClause(rowLockForUpdate))
 
 		var current ToolSet
 		if err := query.RunWith(tx).QueryRowContext(ctx).Scan(current.fields()...); err != nil {

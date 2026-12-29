@@ -92,23 +92,6 @@ func (l Labels) Has(key string) bool {
 	return ok
 }
 
-// rowWriteLock returns the clause that locks the rows a SELECT reads until the
-// transaction ends, for a read-modify-write such as a label merge. Without it,
-// on PostgreSQL's read committed isolation, two writers can read the same
-// labels and the later commit overwrites the earlier one; a writer that then
-// compares the labels it read with the ones it wrote can also miss a change
-// and skip recording it in the resource change outbox. FOR NO KEY UPDATE
-// blocks other writers of the row but not inserts of rows that reference it.
-// SQLite needs no clause: a transaction that read before another committed
-// fails when it tries to write, rather than overwriting. Pass the result to
-// Suffix; an empty suffix adds nothing.
-func (s *service) rowWriteLock() string {
-	if s.cfg.GetProvider() == sconfig.DatabaseProviderPostgres {
-		return "FOR NO KEY UPDATE"
-	}
-	return ""
-}
-
 // distinctFrom returns a predicate that holds when column's stored value differs
 // from value, treating NULL as an ordinary value: NULL differs from any non-null
 // value and equals NULL. Plain <> is unknown whenever either side is NULL, so it
@@ -136,7 +119,7 @@ func (l Labels) Copy() Labels {
 
 // putLabelsInTableTx merges newLabels into current, the row's labels as the
 // caller read them, and writes the result with a new updated_at, within tx.
-// The caller must have read current with rowWriteLock, so no concurrent write
+// The caller must have read current under a write lock, so no concurrent write
 // lands between that read and this write; the caller can then compare current
 // with the result to decide whether the labels changed. Returns the merged
 // labels and the new updated_at time. current is not modified.
@@ -182,7 +165,7 @@ func (s *service) putLabelsInTableTx(
 
 // deleteLabelsInTableTx removes keys from current, the row's labels as the
 // caller read them, and writes the result with a new updated_at, within tx.
-// The caller must have read current with rowWriteLock, as for
+// The caller must have read current under a write lock, as for
 // putLabelsInTableTx. Returns the remaining labels and the new updated_at
 // time. current is not modified.
 func (s *service) deleteLabelsInTableTx(
@@ -229,7 +212,7 @@ func (s *service) deleteLabelsInTableTx(
 // as the caller read them. Used by UpdateXLabels endpoints (which expose a
 // full-replace semantic to users over the user-managed portion only — system
 // labels are untouchable from user input). The caller must have read current
-// with rowWriteLock, as for putLabelsInTableTx.
+// under a write lock, as for putLabelsInTableTx.
 //
 // Returns the merged final label set written and the new updated_at time.
 func (s *service) replaceUserLabelsInTableTx(
@@ -425,10 +408,8 @@ func (s *service) updateResourceNameAndSelfLabels(
 		query := s.sq.
 			Select("namespace", "labels").
 			From(table).
-			Where(sq.Eq{"id": id, "deleted_at": nil})
-		if s.cfg.GetProvider() == sconfig.DatabaseProviderPostgres {
-			query = query.Suffix("FOR UPDATE")
-		}
+			Where(sq.Eq{"id": id, "deleted_at": nil}).
+			Suffix(s.optionalRowLockClause(rowLockForUpdate))
 		if err := query.RunWith(tx).QueryRowContext(ctx).Scan(&namespacePath, &labels); err != nil {
 			if errors.Is(err, sql.ErrNoRows) {
 				return ErrNotFound

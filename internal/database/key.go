@@ -500,7 +500,7 @@ func (s *service) UpdateKeyLabels(
 			Select(ek.cols()...).
 			From(KeysTable).
 			Where(sq.Eq{"id": id, "deleted_at": nil}).
-			Suffix(s.rowWriteLock()).
+			Suffix(s.optionalRowLockClause(rowLockForNoKeyUpdate)).
 			RunWith(tx).QueryRow().
 			Scan(ek.fields()...)
 		if err != nil {
@@ -575,7 +575,7 @@ func (s *service) PutKeyLabels(
 			Select(ek.cols()...).
 			From(KeysTable).
 			Where(sq.Eq{"id": id, "deleted_at": nil}).
-			Suffix(s.rowWriteLock()).
+			Suffix(s.optionalRowLockClause(rowLockForNoKeyUpdate)).
 			RunWith(tx).QueryRow().
 			Scan(ek.fields()...)
 		if err != nil {
@@ -650,7 +650,7 @@ func (s *service) DeleteKeyLabels(
 			Select(ek.cols()...).
 			From(KeysTable).
 			Where(sq.Eq{"id": id, "deleted_at": nil}).
-			Suffix(s.rowWriteLock()).
+			Suffix(s.optionalRowLockClause(rowLockForNoKeyUpdate)).
 			RunWith(tx).QueryRow().
 			Scan(ek.fields()...)
 		if err != nil {
@@ -718,7 +718,7 @@ func (s *service) UpdateKeyAnnotations(ctx context.Context, id apid.ID, annotati
 			Select(ek.cols()...).
 			From(KeysTable).
 			Where(sq.Eq{"id": id, "deleted_at": nil}).
-			Suffix(s.rowWriteLock()).
+			Suffix(s.optionalRowLockClause(rowLockForNoKeyUpdate)).
 			RunWith(tx).QueryRow().
 			Scan(ek.fields()...)
 		if err != nil {
@@ -791,7 +791,7 @@ func (s *service) PutKeyAnnotations(
 			Select(ek.cols()...).
 			From(KeysTable).
 			Where(sq.Eq{"id": id, "deleted_at": nil}).
-			Suffix(s.rowWriteLock()).
+			Suffix(s.optionalRowLockClause(rowLockForNoKeyUpdate)).
 			RunWith(tx).QueryRow().
 			Scan(ek.fields()...)
 		if err != nil {
@@ -862,7 +862,7 @@ func (s *service) DeleteKeyAnnotations(
 			Select(ek.cols()...).
 			From(KeysTable).
 			Where(sq.Eq{"id": id, "deleted_at": nil}).
-			Suffix(s.rowWriteLock()).
+			Suffix(s.optionalRowLockClause(rowLockForNoKeyUpdate)).
 			RunWith(tx).QueryRow().
 			Scan(ek.fields()...)
 		if err != nil {

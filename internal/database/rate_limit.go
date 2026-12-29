@@ -336,7 +336,7 @@ func (s *service) UpdateRateLimitLabels(ctx context.Context, id apid.ID, labels 
 			Select(rl.cols()...).
 			From(RateLimitsTable).
 			Where(sq.Eq{"id": id, "deleted_at": nil}).
-			Suffix(s.rowWriteLock()).
+			Suffix(s.optionalRowLockClause(rowLockForNoKeyUpdate)).
 			RunWith(tx).QueryRow().
 			Scan(rl.fields()...)
 		if err != nil {
@@ -407,7 +407,7 @@ func (s *service) PutRateLimitLabels(
 			Select(rl.cols()...).
 			From(RateLimitsTable).
 			Where(sq.Eq{"id": id, "deleted_at": nil}).
-			Suffix(s.rowWriteLock()).
+			Suffix(s.optionalRowLockClause(rowLockForNoKeyUpdate)).
 			RunWith(tx).QueryRow().
 			Scan(rl.fields()...)
 		if err != nil {
@@ -478,7 +478,7 @@ func (s *service) DeleteRateLimitLabels(
 			Select(rl.cols()...).
 			From(RateLimitsTable).
 			Where(sq.Eq{"id": id, "deleted_at": nil}).
-			Suffix(s.rowWriteLock()).
+			Suffix(s.optionalRowLockClause(rowLockForNoKeyUpdate)).
 			RunWith(tx).QueryRow().
 			Scan(rl.fields()...)
 		if err != nil {
@@ -548,7 +548,7 @@ func (s *service) UpdateRateLimitAnnotations(
 			Select(rl.cols()...).
 			From(RateLimitsTable).
 			Where(sq.Eq{"id": id, "deleted_at": nil}).
-			Suffix(s.rowWriteLock()).
+			Suffix(s.optionalRowLockClause(rowLockForNoKeyUpdate)).
 			RunWith(tx).QueryRow().
 			Scan(rl.fields()...)
 		if err != nil {
@@ -618,7 +618,7 @@ func (s *service) PutRateLimitAnnotations(
 			Select(rl.cols()...).
 			From(RateLimitsTable).
 			Where(sq.Eq{"id": id, "deleted_at": nil}).
-			Suffix(s.rowWriteLock()).
+			Suffix(s.optionalRowLockClause(rowLockForNoKeyUpdate)).
 			RunWith(tx).QueryRow().
 			Scan(rl.fields()...)
 		if err != nil {
@@ -684,7 +684,7 @@ func (s *service) DeleteRateLimitAnnotations(
 			Select(rl.cols()...).
 			From(RateLimitsTable).
 			Where(sq.Eq{"id": id, "deleted_at": nil}).
-			Suffix(s.rowWriteLock()).
+			Suffix(s.optionalRowLockClause(rowLockForNoKeyUpdate)).
 			RunWith(tx).QueryRow().
 			Scan(rl.fields()...)
 		if err != nil {

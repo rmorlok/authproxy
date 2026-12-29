@@ -15,7 +15,6 @@ import (
 	"github.com/rmorlok/authproxy/internal/apid"
 	"github.com/rmorlok/authproxy/internal/encfield"
 	"github.com/rmorlok/authproxy/internal/schema/common"
-	"github.com/rmorlok/authproxy/internal/schema/config"
 	toolsetschema "github.com/rmorlok/authproxy/internal/schema/resources/toolsets"
 )
 
@@ -221,10 +220,8 @@ func (s *service) toolSetInventoryNamespace(
 			"t.deleted_at":  nil,
 			"cn.deleted_at": nil,
 			"tn.deleted_at": nil,
-		})
-	if s.cfg.GetProvider() == config.DatabaseProviderPostgres {
-		query = query.Suffix("FOR SHARE OF cn, tn")
-	}
+		}).
+		Suffix(s.optionalRowLockClause(rowLockForShare, "cn", "tn"))
 
 	var namespace string
 	var state ConnectionState
@@ -270,19 +267,15 @@ func (s *service) checkToolSetInventoryConnector(
 ) error {
 	// Connector mutations acquire the logical row before its generation. Take
 	// these locks in explicit reads rather than relying on joined row-lock order.
-	connectorQuery := s.sq.
+	var connectorID apid.ID
+	err := s.sq.
 		Select("id").
 		From(ConnectorsTable).
 		Where(sq.Eq{
 			"id":         expected.Id,
 			"deleted_at": nil,
-		})
-	if s.cfg.GetProvider() == config.DatabaseProviderPostgres {
-		connectorQuery = connectorQuery.Suffix("FOR SHARE")
-	}
-
-	var connectorID apid.ID
-	err := connectorQuery.
+		}).
+		Suffix(s.optionalRowLockClause(rowLockForShare)).
 		RunWith(tx).
 		QueryRowContext(ctx).
 		Scan(&connectorID)
@@ -293,19 +286,15 @@ func (s *service) checkToolSetInventoryConnector(
 		return err
 	}
 
-	query := s.sq.Select("generation").
+	var generation uint64
+	err = s.sq.Select("generation").
 		From(ConnectorGenerationsTable).
 		Where(sq.Eq{
 			"connector_id": expected.Id,
 			"generation":   expected.Generation,
 			"deleted_at":   nil,
-		})
-	if s.cfg.GetProvider() == config.DatabaseProviderPostgres {
-		query = query.Suffix("FOR SHARE")
-	}
-
-	var generation uint64
-	err = query.
+		}).
+		Suffix(s.optionalRowLockClause(rowLockForShare)).
 		RunWith(tx).
 		QueryRowContext(ctx).
 		Scan(&generation)

@@ -344,7 +344,7 @@ func (s *service) loadToolSetDraftCloneDefinition(
 		Where(sq.Eq{"tool_set_id": id, "deleted_at": nil}).
 		OrderBy("generation DESC").
 		Limit(1).
-		Suffix(s.rowWriteLock()).
+		Suffix(s.optionalRowLockClause(rowLockForNoKeyUpdate)).
 		RunWith(tx).
 		QueryRowContext(ctx).
 		Scan(&version.Generation, &version.Revision, &state, &definition)
