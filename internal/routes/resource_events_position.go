@@ -159,19 +159,23 @@ func (f resourceEventFilters) permitted(
 	query database.ResourceEventQuery,
 	grants []apauthcore.ResourceGrant,
 ) bool {
+	// If nothing was requested, it's always permitted
+	if len(query.ResourceIds) == 0 && len(query.NamespacePaths) == 0 {
+		return true
+	}
+
 	for _, grant := range grants {
-		if len(query.ResourceIds) == 0 && len(query.NamespacePaths) == 0 {
-			return true
-		}
 		for _, id := range query.ResourceIds {
-			if len(grant.ResourceIds) == 0 || slices.Contains(grant.ResourceIds, string(id)) {
+			if len(grant.ResourceIds) == 0 ||
+				slices.Contains(grant.ResourceIds, string(id)) {
 				return true
 			}
 		}
 		for _, path := range query.NamespacePaths {
 			// A namespace's events have no id, so a grant limited to ids never
 			// covers them.
-			if len(grant.ResourceIds) == 0 && namespaceschema.Matches(grant.NamespaceMatcher, path) {
+			if len(grant.ResourceIds) == 0 &&
+				namespaceschema.Matches(grant.NamespaceMatcher, path) {
 				return true
 			}
 		}
