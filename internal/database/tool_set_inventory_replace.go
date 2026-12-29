@@ -10,7 +10,6 @@ import (
 	sq "github.com/Masterminds/squirrel"
 	"github.com/rmorlok/authproxy/internal/apid"
 	"github.com/rmorlok/authproxy/internal/schema/common"
-	"github.com/rmorlok/authproxy/internal/schema/config"
 )
 
 // ErrToolSetBindingGenerationConflict means replacement did not observe the
@@ -104,16 +103,12 @@ func (s *service) lockToolSetInventory(
 	bindingID apid.ID,
 ) (map[string]Tool, error) {
 	var record Tool
-	query := s.sq.
+	rows, err := s.sq.
 		Select(record.cols()...).
 		From(ToolsTable).
 		Where(sq.Eq{"binding_id": bindingID}).
-		OrderBy("id")
-	if s.cfg.GetProvider() == config.DatabaseProviderPostgres {
-		query = query.Suffix("FOR UPDATE")
-	}
-
-	rows, err := query.
+		OrderBy("id").
+		Suffix(s.optionalRowLockClause(rowLockForUpdate)).
 		RunWith(tx).
 		QueryContext(ctx)
 	if err != nil {

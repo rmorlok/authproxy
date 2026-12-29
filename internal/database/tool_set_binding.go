@@ -232,83 +232,55 @@ type toolSetBindingMembership struct {
 	connectionNamespace string
 }
 
-// lockToolSetBindingMembership locks both parents, in ToolSet then Connection
-// order, before any transaction reads. The neutral writes preserve metadata and
-// avoid SQLite read-to-write upgrades. Current persisted labels and selector
-// policy remain stable until commit, even if a label update is queued elsewhere.
-// Deleted parents are included so cleanup remains possible; in that case no
-// selector is compiled and parentsLive is false. No credential/config data is read.
-// A missing parent row returns ErrNotFound.
+// lockToolSetBindingMembership reads and locks the ToolSet first, then the
+// Connection. The persisted selector and labels remain stable until commit.
+// Deleted parents are included so cleanup remains possible. In that case no
+// selector is compiled and parentsLive is false. A missing parent row returns
+// ErrNotFound. Neither lookup reads credentials or configuration.
 func (s *service) lockToolSetBindingMembership(
 	ctx context.Context,
 	tx *sql.Tx,
 	toolSetId apid.ID,
 	connectionId apid.ID,
 ) (toolSetBindingMembership, error) {
-	for _, parent := range []struct {
-		table string
-		id    apid.ID
-	}{
-		{ToolSetsTable, toolSetId},
-		{ConnectionsTable, connectionId},
-	} {
-		result, err := s.sq.
-			Update(parent.table).
-			Set("id", parent.id).
-			Where(sq.Eq{"id": parent.id}).
-			RunWith(tx).
-			ExecContext(ctx)
-		if err != nil {
-			return toolSetBindingMembership{}, err
-		}
-
-		count, err := result.RowsAffected()
-		if err != nil {
-			return toolSetBindingMembership{}, err
-		}
-		if count == 0 {
-			return toolSetBindingMembership{}, ErrNotFound
-		}
-	}
-
 	var toolSet ToolSet
-	err := s.sq.
-		Select(
-			"namespace",
-			"connection_selector",
-			"selector_revision",
-			"deleted_at",
-		).
-		From(ToolSetsTable).
-		Where(sq.Eq{"id": toolSetId}).
-		RunWith(tx).
-		QueryRowContext(ctx).
-		Scan(
-			&toolSet.Namespace,
-			(*toolSetSelectorDB)(&toolSet.ConnectionSelector),
-			&toolSet.SelectorRevision,
-			&toolSet.DeletedAt,
-		)
+	err := s.lockRow(
+		ctx,
+		tx,
+		ToolSetsTable,
+		sq.Eq{"id": toolSetId},
+		rowLockForUpdate,
+		"namespace",
+		"connection_selector",
+		"selector_revision",
+		"deleted_at",
+	).Scan(
+		&toolSet.Namespace,
+		(*toolSetSelectorDB)(&toolSet.ConnectionSelector),
+		&toolSet.SelectorRevision,
+		&toolSet.DeletedAt,
+	)
+	if errors.Is(err, sql.ErrNoRows) {
+		return toolSetBindingMembership{}, ErrNotFound
+	}
 	if err != nil {
 		return toolSetBindingMembership{}, err
 	}
 
 	var connection Connection
-	err = s.sq.
-		Select(
-			"namespace",
-			"labels",
-			"deleted_at",
-		).
-		From(ConnectionsTable).
-		Where(sq.Eq{"id": connectionId}).
-		RunWith(tx).
-		QueryRowContext(ctx).
-		Scan(
-			&connection.Namespace,
-			&connection.Labels,
-			&connection.DeletedAt,
-		)
+	err = s.lockRow(
+		ctx,
+		tx,
+		ConnectionsTable,
+		sq.Eq{"id": connectionId},
+		rowLockForUpdate,
+		"namespace",
+		"labels",
+		"deleted_at",
+	).Scan(&connection.Namespace, &connection.Labels, &connection.DeletedAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return toolSetBindingMembership{}, ErrNotFound
+	}
 	if err != nil {
 		return toolSetBindingMembership{}, err
 	}

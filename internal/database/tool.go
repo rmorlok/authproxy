@@ -16,7 +16,6 @@ import (
 	"github.com/rmorlok/authproxy/internal/apid"
 	"github.com/rmorlok/authproxy/internal/encfield"
 	"github.com/rmorlok/authproxy/internal/schema/common"
-	"github.com/rmorlok/authproxy/internal/schema/config"
 	"github.com/rmorlok/authproxy/internal/schema/resources/meta"
 	"github.com/rmorlok/authproxy/internal/schema/resources/namespace"
 	"github.com/rmorlok/authproxy/internal/util"
@@ -215,7 +214,7 @@ func validateToolConnectionID(id apid.ID) error {
 
 // lockToolConnections serializes writes with connection deletion and purge.
 // Lock all captured parents in ID order before the Tool, matching the cascade
-// direction used by purge. Neutral writes also avoid SQLite snapshot upgrades.
+// direction used by purge.
 // Deleted connections are locked too so a Tool can be retargeted for recovery.
 func (s *service) lockToolConnections(
 	ctx context.Context,
@@ -224,21 +223,8 @@ func (s *service) lockToolConnections(
 ) error {
 	slices.Sort(ids)
 	for _, id := range slices.Compact(ids) {
-		result, err := s.sq.Update(ConnectionsTable).
-			Set("id", id).
-			Where(sq.Eq{"id": id}).
-			RunWith(tx).
-			ExecContext(ctx)
-		if err != nil {
+		if err := s.lockExistingRow(ctx, tx, ConnectionsTable, sq.Eq{"id": id}, rowLockForUpdate); err != nil {
 			return err
-		}
-
-		count, err := result.RowsAffected()
-		if err != nil {
-			return err
-		}
-		if count == 0 {
-			return ErrNotFound
 		}
 	}
 
@@ -327,56 +313,15 @@ func (s *service) populateToolLabels(
 
 // lockToolForWrite protects a live Tool before reading its current binding and
 // metadata. Authoring takes connection locks first. Label reconciliation takes
-// only this lock and reads parents without locking them. PostgreSQL uses a row
-// lock: a neutral UPDATE followed by a label UPDATE would force foreign-key
-// rechecks against parents and could reverse authoring's connection-to-Tool lock
-// order. SQLite needs an initial write to avoid upgrading a read snapshot.
+// only this lock and reads parents without locking them. On PostgreSQL a
+// neutral UPDATE followed by a label UPDATE would force foreign-key rechecks
+// against parents and could reverse authoring's connection-to-Tool lock order.
 func (s *service) lockToolForWrite(
 	ctx context.Context,
 	tx *sql.Tx,
 	id apid.ID,
 ) error {
-	if s.cfg.GetProvider() == config.DatabaseProviderPostgres {
-		var lockedID apid.ID
-		err := s.sq.Select("id").
-			From(ToolsTable).
-			Where(sq.Eq{
-				"id":         id,
-				"deleted_at": nil,
-			}).
-			Suffix("FOR UPDATE").
-			RunWith(tx).
-			QueryRowContext(ctx).
-			Scan(&lockedID)
-		if errors.Is(err, sql.ErrNoRows) {
-			return ErrNotFound
-		}
-
-		return err
-	}
-
-	result, err := s.sq.Update(ToolsTable).
-		Set("id", id).
-		Where(sq.Eq{
-			"id":         id,
-			"deleted_at": nil,
-		}).
-		RunWith(tx).
-		ExecContext(ctx)
-	if err != nil {
-		return err
-	}
-
-	count, err := result.RowsAffected()
-	if err != nil {
-		return err
-	}
-
-	if count == 0 {
-		return ErrNotFound
-	}
-
-	return nil
+	return s.lockExistingRow(ctx, tx, ToolsTable, sq.Eq{"id": id, "deleted_at": nil}, rowLockForUpdate)
 }
 
 // CreateStandaloneTool stores a new identity and its active revision together.

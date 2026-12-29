@@ -96,9 +96,12 @@ When you add a resource:
    (`resource_change_kinds_test.go`), covering each write method, and run it on
    both providers.
 
-Writes that read a row and then decide what to record compare against a row
-they locked with `Suffix(s.rowWriteLock())`, so a concurrent writer can't make
-them skip or double-record a change.
+Use `Suffix(s.optionalRowLockClause(rowLockForNoKeyUpdate))` on read-modify-write
+queries so a concurrent PostgreSQL writer can't cause a missed or duplicate
+change. This suffix is empty on SQLite. If writers must serialize before the
+first read on both providers, start the transaction with `lockRow` or
+`lockExistingRow` from `row_lock.go`. Supply a unique predicate and include
+`deleted_at IS NULL` unless the operation also needs to lock tombstones.
 
 ## Encrypted Fields
 

@@ -152,7 +152,7 @@ func (s *service) ensureConnectorForDefinition(
 		Where(sq.Eq{"id": cv.Id, "deleted_at": nil}).
 		// Lock the row so a concurrent label write can't change it between this
 		// read and the comparison that decides whether to record.
-		Suffix(s.rowWriteLock()).
+		Suffix(s.optionalRowLockClause(rowLockForNoKeyUpdate)).
 		QueryRowContext(ctx).
 		Scan(existing.fields()...)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
@@ -320,7 +320,7 @@ func (s *service) UpdateConnectorLabels(
 			Select(connector.cols()...).
 			From(ConnectorsTable).
 			Where(sq.Eq{"id": id, "deleted_at": nil}).
-			Suffix(s.rowWriteLock()).
+			Suffix(s.optionalRowLockClause(rowLockForNoKeyUpdate)).
 			RunWith(tx).
 			QueryRowContext(ctx).
 			Scan(connector.fields()...)
@@ -388,7 +388,7 @@ func (s *service) UpdateConnectorAnnotations(
 			Select(connector.cols()...).
 			From(ConnectorsTable).
 			Where(sq.Eq{"id": id, "deleted_at": nil}).
-			Suffix(s.rowWriteLock()).
+			Suffix(s.optionalRowLockClause(rowLockForNoKeyUpdate)).
 			RunWith(tx).
 			QueryRowContext(ctx).
 			Scan(connector.fields()...)

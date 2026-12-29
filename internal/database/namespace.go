@@ -221,14 +221,14 @@ func (s *service) getNamespaceByPath(
 	return s.readNamespaceByPath(ctx, tx, path, "")
 }
 
-// getNamespaceByPathForWrite reads a namespace like getNamespaceByPath, locking
-// its row with rowWriteLock until tx ends, for a read-modify-write of the row.
+// getNamespaceByPathForWrite reads a namespace like getNamespaceByPath, adding
+// a PostgreSQL row lock until tx ends for a read-modify-write of the row.
 func (s *service) getNamespaceByPathForWrite(
 	ctx context.Context,
 	tx sq.BaseRunner,
 	path string,
 ) (*Namespace, error) {
-	return s.readNamespaceByPath(ctx, tx, path, s.rowWriteLock())
+	return s.readNamespaceByPath(ctx, tx, path, s.optionalRowLockClause(rowLockForNoKeyUpdate))
 }
 
 // readNamespaceByPath reads the live namespace at path through tx, appending

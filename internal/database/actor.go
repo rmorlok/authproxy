@@ -510,7 +510,7 @@ func (s *service) UpsertActor(ctx context.Context, d IActorData) (*Actor, error)
 			// Lock the row so a concurrent label or annotation write can't land
 			// between this read and the full-row rewrite below, which would
 			// overwrite it and compare against a stale snapshot.
-			Suffix(s.rowWriteLock()).
+			Suffix(s.optionalRowLockClause(rowLockForNoKeyUpdate)).
 			RunWith(tx).
 			QueryRow().
 			Scan(existingActor.fields()...)
@@ -1025,7 +1025,7 @@ func (s *service) PutActorLabels(ctx context.Context, id apid.ID, labels map[str
 			Select(actor.cols()...).
 			From(ActorTable).
 			Where(sq.Eq{"id": id, "deleted_at": nil}).
-			Suffix(s.rowWriteLock()).
+			Suffix(s.optionalRowLockClause(rowLockForNoKeyUpdate)).
 			RunWith(tx).
 			QueryRow().
 			Scan(actor.fields()...)
@@ -1101,7 +1101,7 @@ func (s *service) PutActorAnnotations(
 			Select(actor.cols()...).
 			From(ActorTable).
 			Where(sq.Eq{"id": id, "deleted_at": nil}).
-			Suffix(s.rowWriteLock()).
+			Suffix(s.optionalRowLockClause(rowLockForNoKeyUpdate)).
 			RunWith(tx).
 			QueryRow().
 			Scan(actor.fields()...)
@@ -1173,7 +1173,7 @@ func (s *service) DeleteActorAnnotations(
 			Select(actor.cols()...).
 			From(ActorTable).
 			Where(sq.Eq{"id": id, "deleted_at": nil}).
-			Suffix(s.rowWriteLock()).
+			Suffix(s.optionalRowLockClause(rowLockForNoKeyUpdate)).
 			RunWith(tx).
 			QueryRow().
 			Scan(actor.fields()...)
@@ -1244,7 +1244,7 @@ func (s *service) DeleteActorLabels(ctx context.Context, id apid.ID, keys []stri
 			Select(actor.cols()...).
 			From(ActorTable).
 			Where(sq.Eq{"id": id, "deleted_at": nil}).
-			Suffix(s.rowWriteLock()).
+			Suffix(s.optionalRowLockClause(rowLockForNoKeyUpdate)).
 			RunWith(tx).
 			QueryRow().
 			Scan(actor.fields()...)

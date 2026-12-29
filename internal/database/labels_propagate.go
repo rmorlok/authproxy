@@ -363,7 +363,7 @@ func (s *service) recomputeConnectionLabelsTx(ctx context.Context, id apid.ID) (
 			Where(sq.Eq{"id": id, "deleted_at": nil}).
 			// Lock the row so a concurrent label write can't change it between
 			// this read and the comparison that decides whether to record.
-			Suffix(s.rowWriteLock()).
+			Suffix(s.optionalRowLockClause(rowLockForNoKeyUpdate)).
 			RunWith(tx).
 			QueryRow().
 			Scan(conn.fields()...)
@@ -436,7 +436,7 @@ func (s *service) recomputeActorLabelsTx(
 			Where(sq.Eq{"id": id, "deleted_at": nil}).
 			// Lock the row so a concurrent label write can't change it between
 			// this read and the comparison that decides whether to record.
-			Suffix(s.rowWriteLock()).
+			Suffix(s.optionalRowLockClause(rowLockForNoKeyUpdate)).
 			RunWith(tx).
 			QueryRow().
 			Scan(a.fields()...)
@@ -497,7 +497,7 @@ func (s *service) recomputeEncryptionKeyLabelsTx(
 			Where(sq.Eq{"id": id, "deleted_at": nil}).
 			// Lock the row so a concurrent label write can't change it between
 			// this read and the comparison that decides whether to record.
-			Suffix(s.rowWriteLock()).
+			Suffix(s.optionalRowLockClause(rowLockForNoKeyUpdate)).
 			RunWith(tx).
 			QueryRow().
 			Scan(ek.fields()...)
@@ -559,7 +559,7 @@ func (s *service) recomputeRateLimitLabelsTx(
 			Where(sq.Eq{"id": id, "deleted_at": nil}).
 			// Lock the row so a concurrent label write can't change it between
 			// this read and the comparison that decides whether to record.
-			Suffix(s.rowWriteLock()).
+			Suffix(s.optionalRowLockClause(rowLockForNoKeyUpdate)).
 			RunWith(tx).
 			QueryRow().
 			Scan(rl.fields()...)
@@ -618,7 +618,7 @@ func (s *service) recomputeConnectorLabelsTx(ctx context.Context, id apid.ID) (b
 			Where(sq.Eq{"id": id, "deleted_at": nil}).
 			// Lock the row so a concurrent label write can't change it between
 			// this read and the comparison that decides whether to record.
-			Suffix(s.rowWriteLock()).
+			Suffix(s.optionalRowLockClause(rowLockForNoKeyUpdate)).
 			RunWith(tx).
 			QueryRow().
 			Scan(connector.fields()...)
@@ -802,7 +802,7 @@ func (s *service) recomputeNamespaceLabelsTx(ctx context.Context, path string) (
 			Where(sq.Eq{"path": path, "deleted_at": nil}).
 			// Lock the row so a concurrent label write can't change it between
 			// this read and the comparison that decides whether to record.
-			Suffix(s.rowWriteLock()).
+			Suffix(s.optionalRowLockClause(rowLockForNoKeyUpdate)).
 			RunWith(tx).
 			QueryRow().
 			Scan(ns.fields()...)

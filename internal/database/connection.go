@@ -384,23 +384,12 @@ func (s *service) UpdateConnectionName(ctx context.Context, id apid.ID, name sco
 // without a snapshot upgrade, and PostgreSQL rechecks the live-row predicate
 // after waiting for a concurrent deletion.
 func (s *service) lockLiveConnectionForCredentialWrite(ctx context.Context, tx *sql.Tx, id apid.ID) error {
-	result, err := s.sq.Update(ConnectionsTable).
-		Set("updated_at", sq.Expr("updated_at")).
-		Where(sq.Eq{"id": id, "deleted_at": nil}).
-		RunWith(tx).
-		ExecContext(ctx)
-	if err != nil {
+	live := sq.Eq{"id": id, "deleted_at": nil}
+	err := s.lockExistingRow(ctx, tx, ConnectionsTable, live, rowLockForNoKeyUpdate)
+	if err != nil && !errors.Is(err, ErrNotFound) {
 		return fmt.Errorf("failed to lock live connection: %w", err)
 	}
-
-	matched, err := result.RowsAffected()
-	if err != nil {
-		return fmt.Errorf("failed to count locked connections: %w", err)
-	}
-	if matched == 0 {
-		return ErrNotFound
-	}
-	return nil
+	return err
 }
 
 // DeleteConnection soft-deletes a connection, its active credentials, and its
@@ -641,7 +630,7 @@ func (s *service) UpdateConnectionForGenerationMigration(ctx context.Context, up
 			Select(existing.cols()...).
 			From(ConnectionsTable).
 			Where(sq.Eq{"id": update.Id, "deleted_at": nil}).
-			Suffix(s.rowWriteLock()).
+			Suffix(s.optionalRowLockClause(rowLockForNoKeyUpdate)).
 			RunWith(tx).
 			QueryRow().
 			Scan(existing.fields()...)
@@ -1071,7 +1060,7 @@ func (s *service) UpdateConnectionLabels(ctx context.Context, id apid.ID, labels
 			Select(conn.cols()...).
 			From(ConnectionsTable).
 			Where(sq.Eq{"id": id, "deleted_at": nil}).
-			Suffix(s.rowWriteLock()).
+			Suffix(s.optionalRowLockClause(rowLockForNoKeyUpdate)).
 			RunWith(tx).
 			QueryRow().
 			Scan(conn.fields()...)
@@ -1145,7 +1134,7 @@ func (s *service) PutConnectionLabels(ctx context.Context, id apid.ID, labels ma
 			Select(conn.cols()...).
 			From(ConnectionsTable).
 			Where(sq.Eq{"id": id, "deleted_at": nil}).
-			Suffix(s.rowWriteLock()).
+			Suffix(s.optionalRowLockClause(rowLockForNoKeyUpdate)).
 			RunWith(tx).
 			QueryRow().
 			Scan(conn.fields()...)
@@ -1219,7 +1208,7 @@ func (s *service) UpdateConnectionAnnotations(
 			Select(conn.cols()...).
 			From(ConnectionsTable).
 			Where(sq.Eq{"id": id, "deleted_at": nil}).
-			Suffix(s.rowWriteLock()).
+			Suffix(s.optionalRowLockClause(rowLockForNoKeyUpdate)).
 			RunWith(tx).
 			QueryRow().
 			Scan(conn.fields()...)

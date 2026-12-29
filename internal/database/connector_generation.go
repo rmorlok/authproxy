@@ -458,22 +458,9 @@ func (s *service) SetConnectorGenerationState(
 	}
 
 	return s.transactionWithResourceChanges(ctx, func(tx *sql.Tx, changes *resourceChangeRecorder) error {
-		// Acquire the parent lock before reading the target. A neutral write
-		// works on both providers and leaves retries' timestamps untouched.
-		var locked apid.ID
-		err := s.sq.Update(ConnectorsTable).
-			Set("updated_at", sq.Expr("updated_at")).
-			Where(sq.Eq{
-				"id":         id,
-				"deleted_at": nil,
-			}).
-			Suffix("RETURNING id").
-			RunWith(tx).
-			QueryRowContext(ctx).
-			Scan(&locked)
-		if errors.Is(err, sql.ErrNoRows) {
-			return ErrNotFound
-		}
+		// Lock the parent before reading the target, preserving timestamps on retries.
+		live := sq.Eq{"id": id, "deleted_at": nil}
+		err := s.lockExistingRow(ctx, tx, ConnectorsTable, live, rowLockForNoKeyUpdate)
 		if err != nil {
 			return err
 		}

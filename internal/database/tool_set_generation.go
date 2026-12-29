@@ -223,17 +223,14 @@ func (s *service) lockToolSetForGenerationWrite(
 	id apid.ID,
 ) (string, error) {
 	var namespace string
-	err := s.sq.
-		Update(ToolSetsTable).
-		Set("id", id).
-		Where(sq.Eq{
-			"id":         id,
-			"deleted_at": nil,
-		}).
-		Suffix("RETURNING namespace").
-		RunWith(tx).
-		QueryRowContext(ctx).
-		Scan(&namespace)
+	err := s.lockRow(
+		ctx,
+		tx,
+		ToolSetsTable,
+		sq.Eq{"id": id, "deleted_at": nil},
+		rowLockForUpdate,
+		"namespace",
+	).Scan(&namespace)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", ErrNotFound
 	}
