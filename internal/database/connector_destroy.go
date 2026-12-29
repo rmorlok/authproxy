@@ -21,16 +21,32 @@ var ErrConnectorNotRetired = errors.New("connector still has live connections or
 // lockConnector reads the logical connector under a lock held until tx ends.
 // Admission shares the row, while lifecycle changes need a write lock. Include
 // tombstones so callers can distinguish a completed delete from an unknown ID.
-func (s *service) lockConnector(ctx context.Context, tx *sql.Tx, id apid.ID, lock rowLockMode) (*Connector, error) {
+func (s *service) lockConnector(
+	ctx context.Context,
+	tx *sql.Tx,
+	id apid.ID,
+	lock rowLockMode,
+) (*Connector, error) {
 	if id.IsNil() {
 		return nil, errors.New("connector id is required")
 	}
+
 	var c Connector
 	read := func() error {
-		return s.lockRow(ctx, tx, ConnectorsTable, sq.Eq{"id": id}, lock, c.cols()...).Scan(c.fields()...)
+		return s.lockRow(
+			ctx,
+			tx,
+			ConnectorsTable,
+			sq.Eq{"id": id},
+			lock,
+			c.cols()...,
+		).
+			Scan(c.fields()...)
 	}
+
 	err := read()
-	if errors.Is(err, sql.ErrNoRows) && s.cfg.GetProvider() == config.DatabaseProviderPostgres {
+	if errors.Is(err, sql.ErrNoRows) && s.
+		cfg.GetProvider() == config.DatabaseProviderPostgres {
 		// Connections may precede provisioning. With no row to lock,
 		// coordinate readers and the first insert on this ID, then read
 		// again in case provisioning committed while we waited.
@@ -38,8 +54,11 @@ func (s *service) lockConnector(ctx context.Context, tx *sql.Tx, id apid.ID, loc
 		if lock == rowLockForShare {
 			fn = "pg_advisory_xact_lock_shared"
 		}
-		if _, err := s.sq.Select().Column(sq.Expr(fn+"(hashtextextended(?, 0))", "connector:"+id.String())).
-			RunWith(tx).ExecContext(ctx); err != nil {
+		if _, err := s.sq.
+			Select().
+			Column(sq.Expr(fn+"(hashtextextended(?, 0))", "connector:"+id.String())).
+			RunWith(tx).
+			ExecContext(ctx); err != nil {
 			return nil, err
 		}
 		err = read()
@@ -50,19 +69,26 @@ func (s *service) lockConnector(ctx context.Context, tx *sql.Tx, id apid.ID, loc
 	if err != nil {
 		return nil, err
 	}
+
 	return &c, nil
 }
 
 // lockWritableConnector acquires the logical row before a user mutation and
 // rejects missing, deleted and retiring connectors.
-func (s *service) lockWritableConnector(ctx context.Context, tx *sql.Tx, id apid.ID) (*Connector, error) {
+func (s *service) lockWritableConnector(
+	ctx context.Context,
+	tx *sql.Tx,
+	id apid.ID,
+) (*Connector, error) {
 	c, err := s.lockConnector(ctx, tx, id, rowLockForNoKeyUpdate)
 	if err != nil {
 		return nil, err
 	}
+
 	if err := c.checkWritable(); err != nil {
 		return nil, err
 	}
+
 	return c, nil
 }
 
@@ -72,8 +98,11 @@ func (c *Connector) checkWritable() error {
 	if c.DeletedAt != nil {
 		return ErrNotFound
 	}
+
 	switch c.State {
-	case ConnectorStateDraft, ConnectorStateActive, ConnectorStateArchived:
+	case ConnectorStateDraft,
+		ConnectorStateActive,
+		ConnectorStateArchived:
 		return nil
 	case ConnectorStateDestroying:
 		return ErrConnectorDestroying
@@ -86,7 +115,11 @@ func (c *Connector) checkWritable() error {
 // write, including when the caller pinned a generation before preparation.
 // Historically a connection may precede provisioning of its connector. Only
 // a genuinely absent parent has that behavior, never a tombstone.
-func (s *service) connectorLabelsForAdmission(ctx context.Context, tx *sql.Tx, id apid.ID) (Labels, error) {
+func (s *service) connectorLabelsForAdmission(
+	ctx context.Context,
+	tx *sql.Tx,
+	id apid.ID,
+) (Labels, error) {
 	c, err := s.lockConnector(ctx, tx, id, rowLockForShare)
 	if errors.Is(err, ErrNotFound) {
 		return nil, nil
@@ -94,27 +127,35 @@ func (s *service) connectorLabelsForAdmission(ctx context.Context, tx *sql.Tx, i
 	if err != nil {
 		return nil, err
 	}
+
 	if err := c.checkWritable(); err != nil {
 		return nil, err
 	}
+
 	return c.Labels, nil
 }
 
 // PrepareConnectorDestroy closes admission across all generations and records
 // one State change for the logical connector. Both lifecycle and release
 // changes commit together, so a retry never repeats the transition.
-func (s *service) PrepareConnectorDestroy(ctx context.Context, id apid.ID) error {
+func (s *service) PrepareConnectorDestroy(
+	ctx context.Context,
+	id apid.ID,
+) error {
 	if err := id.ValidatePrefix(apid.PrefixConnector); err != nil {
 		return err
 	}
+
 	return s.transactionWithResourceChanges(ctx, func(tx *sql.Tx, changes *resourceChangeRecorder) error {
 		c, err := s.lockConnector(ctx, tx, id, rowLockForNoKeyUpdate)
 		if err != nil {
 			return err
 		}
+
 		if c.DeletedAt == nil && c.State == ConnectorStateDestroying {
 			return nil
 		}
+
 		if err := c.checkWritable(); err != nil {
 			return err
 		}
@@ -123,24 +164,43 @@ func (s *service) PrepareConnectorDestroy(ctx context.Context, id apid.ID) error
 		// finish disconnecting. Drafts can be archived immediately.
 		now := apctx.GetNowUtcMicrosecond(ctx)
 		_, err = s.sq.Update(ConnectorGenerationsTable).
-			Set("state", sq.Expr("CASE WHEN state = ? THEN ? ELSE ? END",
-				ConnectorGenerationStateDraft, ConnectorGenerationStateArchived, ConnectorGenerationStateActive)).
+			Set(
+				"state",
+				sq.Expr(
+					"CASE WHEN state = ? THEN ? ELSE ? END",
+					ConnectorGenerationStateDraft,
+					ConnectorGenerationStateArchived,
+					ConnectorGenerationStateActive,
+				),
+			).
 			Set("updated_at", now).
 			Where(sq.Eq{
 				"connector_id": id,
 				"deleted_at":   nil,
-				"state":        []ConnectorGenerationState{ConnectorGenerationStateDraft, ConnectorGenerationStatePrimary},
+				"state": []ConnectorGenerationState{
+					ConnectorGenerationStateDraft,
+					ConnectorGenerationStatePrimary,
+				},
 			}).
-			RunWith(tx).ExecContext(ctx)
+			RunWith(tx).
+			ExecContext(ctx)
 		if err != nil {
 			return err
 		}
 
 		_, err = changes.updateOneAndRecord(
 			s.sq.Update(ConnectorsTable).
-				Set("state", ConnectorStateDestroying).Set("updated_at", now).
-				Where(sq.Eq{"id": id, "deleted_at": nil}),
-			resourceChangeTarget{Kind: ResourceChangeKindConnector, ResourceId: id, Aspects: ResourceChangeAspectState},
+				Set("state", ConnectorStateDestroying).
+				Set("updated_at", now).
+				Where(sq.Eq{
+					"id":         id,
+					"deleted_at": nil,
+				}),
+			resourceChangeTarget{
+				Kind:       ResourceChangeKindConnector,
+				ResourceId: id,
+				Aspects:    ResourceChangeAspectState,
+			},
 		)
 		return err
 	})
@@ -153,15 +213,18 @@ func (s *service) FinalizeConnectorDestroy(ctx context.Context, id apid.ID) erro
 	if err := id.ValidatePrefix(apid.PrefixConnector); err != nil {
 		return err
 	}
+
 	return s.transactionWithResourceChanges(ctx, func(tx *sql.Tx, changes *resourceChangeRecorder) error {
 		c, err := s.lockConnector(ctx, tx, id, rowLockForNoKeyUpdate)
 		if err != nil {
 			return err
 		}
+
 		// Older direct deletes also have state destroyed. Accept a retry
 		// only if the stored rows satisfy the destroy postconditions.
 		deleted := c.DeletedAt != nil
-		if (deleted && c.State != ConnectorStateDestroyed) || (!deleted && c.State != ConnectorStateDestroying) {
+		if (deleted && c.State != ConnectorStateDestroyed) ||
+			(!deleted && c.State != ConnectorStateDestroying) {
 			return ErrProtected
 		}
 
@@ -170,35 +233,61 @@ func (s *service) FinalizeConnectorDestroy(ctx context.Context, id apid.ID) erro
 		// Check rows directly, including disconnected survivors in other
 		// namespaces that ordinary discovery or generation joins could hide.
 		live := sq.Eq{"connector_id": id, "deleted_at": nil}
-		connections := s.sq.Select("1").From(ConnectionsTable).Where(live)
-		generations := s.sq.Select("1").From(ConnectorGenerationsTable).Where(sq.Eq{"connector_id": id})
+		connections := s.sq.
+			Select("1").
+			From(ConnectionsTable).
+			Where(live)
+		generations := s.sq.
+			Select("1").
+			From(ConnectorGenerationsTable).
+			Where(sq.Eq{"connector_id": id})
+
 		unarchived := sq.NotEq{"state": ConnectorGenerationStateArchived}
+
 		if deleted {
 			// Every generation retired by a successful finalization must
 			// have been archived and soft-deleted in that transaction.
 			generations = generations.Where(sq.Or{
 				sq.Eq{"deleted_at": nil},
-				sq.And{sq.Eq{"deleted_at": *c.DeletedAt}, unarchived},
+				sq.And{
+					sq.Eq{"deleted_at": *c.DeletedAt},
+					unarchived,
+				},
 			})
 		} else {
-			generations = generations.Where(sq.Eq{"deleted_at": nil}).Where(unarchived)
+			generations = generations.
+				Where(sq.Eq{"deleted_at": nil}).
+				Where(unarchived)
 		}
+
 		var blocked bool
-		err = s.sq.Select().Column(sq.Expr("EXISTS (?) OR EXISTS (?)",
-			connections.PlaceholderFormat(sq.Question), generations.PlaceholderFormat(sq.Question))).
-			RunWith(tx).QueryRowContext(ctx).Scan(&blocked)
+		err = s.sq.
+			Select().
+			Column(
+				sq.Expr(
+					"EXISTS (?) OR EXISTS (?)",
+					connections.PlaceholderFormat(sq.Question),
+					generations.PlaceholderFormat(sq.Question),
+				),
+			).
+			RunWith(tx).
+			QueryRowContext(ctx).
+			Scan(&blocked)
 		if err != nil {
 			return err
 		}
+
 		if deleted {
 			if blocked {
 				return ErrProtected
 			}
 			return nil
 		}
+
 		if blocked {
 			return ErrConnectorNotRetired
 		}
+
 		return s.deleteConnectorTx(ctx, changes, id)
 	})
 }
