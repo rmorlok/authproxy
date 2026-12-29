@@ -415,14 +415,24 @@ func (s *service) updateResourceNameAndSelfLabels(
 			namespacePath, labels = c.Namespace, c.Labels
 		} else {
 			query := s.sq.
-				Select("namespace", "labels").
+				Select(
+					"namespace",
+					"labels",
+				).
 				From(table).
-				Where(sq.Eq{"id": id, "deleted_at": nil}).
+				Where(sq.Eq{
+					"id":         id,
+					"deleted_at": nil,
+				}).
 				Suffix(s.optionalRowLockClause(rowLockForUpdate))
-			if err := query.RunWith(tx).QueryRowContext(ctx).Scan(&namespacePath, &labels); err != nil {
+			if err := query.
+				RunWith(tx).
+				QueryRowContext(ctx).
+				Scan(&namespacePath, &labels); err != nil {
 				if errors.Is(err, sql.ErrNoRows) {
 					return ErrNotFound
 				}
+				
 				return fmt.Errorf("failed to read %s before rename: %w", table, err)
 			}
 		}
