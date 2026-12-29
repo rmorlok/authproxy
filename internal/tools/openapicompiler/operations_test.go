@@ -281,3 +281,29 @@ func TestDiscoverOperationsHonorsLimits(t *testing.T) {
 	require.ErrorIs(t, err, context.Canceled)
 	require.Empty(t, operations)
 }
+
+// TestDiscoverOperationsBoundsOperationPointers checks that one Path Item's
+// operations share the byte budget for their individual source pointers.
+func TestDiscoverOperationsBoundsOperationPointers(t *testing.T) {
+	path := "/" + strings.Repeat("a", 96)
+	const pathItem = `{"additionalOperations":{"COPY":{},"LINK":{},"PURGE":{},"UNLINK":{}}}`
+	source := normalizeOperationsForTest(t, openapisource.Acquired{
+		Document: []byte(`{"openapi":"3.2.1","paths":{"` + path + `":` + pathItem + `}}`),
+	})
+
+	// The capture and the first operation fit, but copying the full pointer for
+	// every operation exceeds the budget. Discovery must return no partial results.
+	limits := operationReferenceLimitsForTest()
+	limits.JSON.MaxBytes = len(source.Document) + 2*len(path)
+	operations, err := DiscoverOperations(t.Context(), source, limits)
+	require.ErrorIs(t, err, openapisource.ErrReferenceResolutionLimit)
+	require.Empty(t, operations)
+
+	// With room for the pointers, all four operations retain their path.
+	operations, err = DiscoverOperations(t.Context(), source, operationReferenceLimitsForTest())
+	require.NoError(t, err)
+	require.Len(t, operations, 4)
+	for _, operation := range operations {
+		require.Equal(t, path, operation.Path)
+	}
+}

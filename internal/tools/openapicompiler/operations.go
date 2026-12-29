@@ -55,8 +55,8 @@ var orderedFixedMethods = slices.Sorted(maps.Keys(fixedMethods))
 // DiscoverOperations enumerates the entry document's paths in path and wire
 // method order. It follows Path Item references within the supplied capture
 // and validates the operation identities before any later selection. A failure
-// returns no partial inventory. The JSON byte limit also bounds Path Item
-// visits, so a small capture cannot expand into an unbounded inventory.
+// returns no partial inventory. Path Item visits, copied source locations,
+// and operation JSON share the JSON byte limit.
 func DiscoverOperations(
 	ctx context.Context,
 	source *openapisource.Normalized,
@@ -109,7 +109,7 @@ func DiscoverOperations(
 			// The ordinal is stable and keeps authored paths and URIs private.
 			return nil, fmt.Errorf("OpenAPI path item %d: %w", i+1, err)
 		}
-		operations, err = appendPathOperations(ctx, operations, ids, path, pathItem, object, version)
+		operations, err = appendPathOperations(ctx, operations, ids, path, pathItem, object, version, &remainingBytes)
 		if err != nil {
 			return nil, fmt.Errorf("OpenAPI path item %d: %w", i+1, err)
 		}
@@ -118,6 +118,18 @@ func DiscoverOperations(
 		return nil, err
 	}
 	return operations, nil
+}
+
+// chargeDiscoveryBytes accounts for each copied value in the shared byte
+// allowance. Checking lengths separately avoids overflowing their sum.
+func chargeDiscoveryBytes(remaining *int, sizes ...int) error {
+	for _, size := range sizes {
+		if size > *remaining {
+			return openapisource.ErrReferenceResolutionLimit
+		}
+		*remaining -= size
+	}
+	return nil
 }
 
 // operationDocumentVersion selects the operation semantics for a version
@@ -153,6 +165,7 @@ func appendPathOperations(
 	pathItem openapisource.ReferenceTarget,
 	object map[string]any,
 	version operationVersion,
+	remainingBytes *int,
 ) ([]Operation, error) {
 	entries := make(map[string]pathOperation)
 	for _, method := range orderedFixedMethods {
@@ -178,7 +191,7 @@ func appendPathOperations(
 			return nil, err
 		}
 		entry := entries[method]
-		operation, err := newOperation(method, path, pathItem, entry, ids)
+		operation, err := newOperation(method, path, pathItem, entry, ids, remainingBytes)
 		if err != nil {
 			return nil, err
 		}
@@ -213,12 +226,14 @@ func addAdditionalOperations(ctx context.Context, entries map[string]pathOperati
 }
 
 // newOperation preserves the authored fields and validates the name before
-// storing the physical location in the inventory. Errors avoid authored text.
+// storing the physical location within the byte allowance. Errors avoid
+// authored text.
 func newOperation(
 	method, path string,
 	pathItem openapisource.ReferenceTarget,
 	entry pathOperation,
 	ids map[string]struct{},
+	remainingBytes *int,
 ) (Operation, error) {
 	object, ok := entry.value.(map[string]any)
 	if !ok {
@@ -235,9 +250,17 @@ func newOperation(
 		}
 		ids[operationID] = struct{}{}
 	}
+	// Each operation owns its full pointer. Charge both parts before copying
+	// the shared prefix so a long Path Item cannot multiply across methods.
+	if err := chargeDiscoveryBytes(remainingBytes, len(pathItem.JSONPointer), len(entry.pointerSuffix)); err != nil {
+		return Operation{}, err
+	}
 	raw, err := json.Marshal(object)
 	if err != nil {
 		return Operation{}, errors.New("OpenAPI operation could not be encoded as JSON")
+	}
+	if err := chargeDiscoveryBytes(remainingBytes, len(raw)); err != nil {
+		return Operation{}, err
 	}
 	location := pathItem
 	location.JSONPointer += entry.pointerSuffix

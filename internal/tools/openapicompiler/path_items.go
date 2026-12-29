@@ -20,8 +20,8 @@ type pathItemLocation struct {
 // resolvePathItem follows a chain of Path Item references inside the source
 // capture. It keeps the final object's physical location so later compiler
 // stages can interpret relative references and inherited parameters there.
-// Each visited object consumes the shared byte allowance, including objects
-// reached again through another route. The depth limit bounds reference hops.
+// Each visited object's JSON and copied location consume the shared byte
+// allowance. The depth limit bounds reference hops.
 func resolvePathItem(
 	ctx context.Context,
 	resolver *openapisource.ReferenceResolver,
@@ -31,10 +31,9 @@ func resolvePathItem(
 ) (openapisource.ReferenceTarget, map[string]any, error) {
 	var visited map[pathItemLocation]struct{}
 	for hops := 0; ; hops++ {
-		if len(pathItem.Value) > *remainingBytes {
-			return openapisource.ReferenceTarget{}, nil, openapisource.ErrReferenceResolutionLimit
+		if err := chargeDiscoveryBytes(remainingBytes, len(pathItem.Value), len(pathItem.JSONPointer)); err != nil {
+			return openapisource.ReferenceTarget{}, nil, err
 		}
-		*remainingBytes -= len(pathItem.Value)
 		value, err := common.DecodeBoundedJSON(ctx, pathItem.Value, limits)
 		if err != nil {
 			switch {
@@ -85,6 +84,11 @@ func resolvePathItem(
 		target, err := resolver.Resolve(ctx, pathItem.DocumentURI, uri)
 		if err != nil {
 			return openapisource.ReferenceTarget{}, nil, fmt.Errorf("resolve OpenAPI Path Item reference: %w", err)
+		}
+		// Resolve renders a new base URI string even when another route uses
+		// the same captured document. Charge each copy before the next hop.
+		if err := chargeDiscoveryBytes(remainingBytes, len(target.BaseURI)); err != nil {
+			return openapisource.ReferenceTarget{}, nil, err
 		}
 		pathItem = *target
 	}

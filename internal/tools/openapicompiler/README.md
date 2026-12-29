@@ -45,9 +45,11 @@ siblings. Other sibling fields return an error because they would require
 combining details from multiple source locations.
 
 Discovery rejects cycles and applies the capture's depth and byte limits to
-Path Item traversal. Error messages use fixed field names and path entry
-ordinals so raw paths, operation IDs, reference URIs, and document content stay
-private. The inventory feeds operation selection and typed request compilation.
+Path Item traversal. Copied source pointers, resolved base URIs, and operation
+JSON also count toward the shared byte allowance. Error messages use fixed
+field names and path entry ordinals so raw paths, operation IDs, reference URIs,
+and document content stay private. The inventory feeds operation selection and
+typed request compilation.
 
 [Swagger 2.0 Path Item](https://spec.openapis.org/oas/v2.0.html#path-item-object)
 · [OpenAPI 3.2.1 Path Item](https://spec.openapis.org/oas/v3.2.1.html#path-item-object)
