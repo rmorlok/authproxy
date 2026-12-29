@@ -31,13 +31,19 @@ func resolvePathItem(
 ) (openapisource.ReferenceTarget, map[string]any, error) {
 	var visited map[pathItemLocation]struct{}
 	for hops := 0; ; hops++ {
-		if err := chargeDiscoveryBytes(remainingBytes, len(pathItem.Value), len(pathItem.JSONPointer)); err != nil {
+		if err := chargeDiscoveryBytes(
+			remainingBytes,
+			len(pathItem.Value),
+			len(pathItem.JSONPointer),
+		); err != nil {
 			return openapisource.ReferenceTarget{}, nil, err
 		}
+
 		value, err := common.DecodeBoundedJSON(ctx, pathItem.Value, limits)
 		if err != nil {
 			switch {
-			case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
+			case errors.Is(err, context.Canceled),
+				errors.Is(err, context.DeadlineExceeded):
 				return openapisource.ReferenceTarget{}, nil, err
 			case errors.Is(err, common.ErrJSONDecodeLimit):
 				return openapisource.ReferenceTarget{}, nil, openapisource.ErrReferenceResolutionLimit
@@ -45,14 +51,17 @@ func resolvePathItem(
 				return openapisource.ReferenceTarget{}, nil, errors.New("invalid OpenAPI Path Item JSON")
 			}
 		}
+
 		object, ok := value.(map[string]any)
 		if !ok {
 			return openapisource.ReferenceTarget{}, nil, errors.New("OpenAPI Path Item must be an object")
 		}
+
 		reference, present := object["$ref"]
 		if !present {
 			return pathItem, object, nil
 		}
+
 		uri, ok := reference.(string)
 		if !ok {
 			return openapisource.ReferenceTarget{}, nil, errors.New("OpenAPI Path Item $ref must be a string")
@@ -67,16 +76,23 @@ func resolvePathItem(
 			}
 		}
 
-		location := pathItemLocation{documentURI: pathItem.DocumentURI, pointer: pathItem.JSONPointer}
+		location := pathItemLocation{
+			documentURI: pathItem.DocumentURI,
+			pointer:     pathItem.JSONPointer,
+		}
+
 		if _, repeated := visited[location]; repeated {
 			return openapisource.ReferenceTarget{}, nil, errors.New("OpenAPI Path Item reference cycle")
 		}
+
 		if hops >= limits.MaxDepth {
 			return openapisource.ReferenceTarget{}, nil, openapisource.ErrReferenceResolutionLimit
 		}
+
 		if visited == nil {
 			visited = make(map[pathItemLocation]struct{})
 		}
+
 		visited[location] = struct{}{}
 
 		// Resolve from the referring document's base. The resolver uses only
@@ -85,11 +101,13 @@ func resolvePathItem(
 		if err != nil {
 			return openapisource.ReferenceTarget{}, nil, fmt.Errorf("resolve OpenAPI Path Item reference: %w", err)
 		}
+
 		// Resolve renders a new base URI string even when another route uses
 		// the same captured document. Charge each copy before the next hop.
 		if err := chargeDiscoveryBytes(remainingBytes, len(target.BaseURI)); err != nil {
 			return openapisource.ReferenceTarget{}, nil, err
 		}
+
 		pathItem = *target
 	}
 }
