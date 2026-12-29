@@ -281,17 +281,18 @@ The acquisition service must check administrative authority before using it and
 keep its credentials out of snapshots and unrelated reference requests.
 
 `operations.includeOperationIds` and `excludeOperationIds` select exact document
-`operationId` values. Omitted inclusion is unrestricted; supplied inclusion must
-be nonempty. Exclusions take precedence, and an empty exclusion list is valid.
-Blank/duplicate IDs and null fields or elements are rejected. These filters do
-not treat method/path fallback source keys as operation IDs. The importer will
-check document identity, unsupported features, and actual operation membership.
+`operationId` values. Omit the include list to allow all operations, including
+those without an ID. If supplied, the include list must be nonempty. Exclusions
+take precedence, and an empty exclude list is valid. Blank or duplicate IDs and
+null fields or elements are rejected. Both lists must use IDs that appear in the
+document. The importer also checks which selected operations it can compile.
 
 ### Stable operation identities
 
 OpenAPI identifies an operation by its HTTP method and path. It can also supply
 an `operationId`, such as `listCalendars`. AuthProxy uses that ID as the generated
-tool's source key, or a deterministic method/path key when the ID is absent.
+tool's source key, or the method and path separated by a space when the ID is
+absent, such as `GET /calendars`.
 The source key contributes to the tool's identity and canonical permission verb.
 Changing it creates a different generated tool.
 
@@ -323,9 +324,9 @@ No method uppercasing, path cleaning, percent-decoding, or template substitution
 is performed. See the [OpenAPI Path Item rules](https://spec.openapis.org/oas/v3.2.1.html#path-item-object).
 
 Duplicate method/path targets and duplicate override source keys are rejected.
-The importer must also check that each override identifies an operation and
-that the final keys do not collide with other operations' IDs or fallback keys.
-Overrides do not repair duplicate `operationId` values in an invalid document.
+Every override must identify an operation, and the final keys must be unique
+across the document, including operations excluded by the filter. Duplicate
+`operationId` values are still a document error when overrides are supplied.
 Omitting the list or supplying `sourceKeyOverrides: []` applies no overrides;
 null fields, null entries, and unknown fields are invalid.
 

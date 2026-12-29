@@ -31,7 +31,7 @@ func resolvePathItem(
 ) (openapisource.ReferenceTarget, map[string]any, error) {
 	var visited map[pathItemLocation]struct{}
 	for hops := 0; ; hops++ {
-		if err := chargeDiscoveryBytes(
+		if err := chargeCompilerBytes(
 			remainingBytes,
 			len(pathItem.Value),
 			len(pathItem.JSONPointer),
@@ -104,7 +104,7 @@ func resolvePathItem(
 
 		// Resolve renders a new base URI string even when another route uses
 		// the same captured document. Charge each copy before the next hop.
-		if err := chargeDiscoveryBytes(remainingBytes, len(target.BaseURI)); err != nil {
+		if err := chargeCompilerBytes(remainingBytes, len(target.BaseURI)); err != nil {
 			return openapisource.ReferenceTarget{}, nil, err
 		}
 
