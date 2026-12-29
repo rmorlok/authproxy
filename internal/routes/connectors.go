@@ -954,7 +954,7 @@ func (r *ConnectorsRoutes) writeLifecycleTaskResponse(
 }
 
 // @Summary		Disconnect all connector connections
-// @Description	Start a workflow that disconnects all connections for a connector
+// @Description	Start or join the active workflow that disconnects all connections for a connector
 // @Tags			connectors
 // @Accept			json
 // @Produce		json
@@ -965,6 +965,7 @@ func (r *ConnectorsRoutes) writeLifecycleTaskResponse(
 // @Failure		401		{object}	ErrorResponse
 // @Failure		403		{object}	ErrorResponse
 // @Failure		404		{object}	ErrorResponse
+// @Failure		409		{object}	ErrorResponse
 // @Failure		500		{object}	ErrorResponse
 // @Failure		501		{object}	ErrorResponse
 // @Security		BearerAuth

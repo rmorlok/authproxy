@@ -11,8 +11,8 @@ import (
 	apworkflows "github.com/rmorlok/authproxy/internal/workflows"
 )
 
-// DisconnectConnectorConnections disconnects all connections for a connector but leaves
-// the state of the connector intact.
+// DisconnectConnectorConnections starts or joins the connector's disconnect
+// workflow. It leaves the state of the connector intact.
 func (s *service) DisconnectConnectorConnections(
 	ctx context.Context,
 	id apid.ID,
@@ -21,16 +21,7 @@ func (s *service) DisconnectConnectorConnections(
 	if id == apid.Nil {
 		return nil, httperr.BadRequest("connector id is required")
 	}
-	if s.wc == nil {
-		return nil, fmt.Errorf("workflow client is not configured")
-	}
-
-	instance, err := s.startDisconnectConnectorConnectionsWorkflow(ctx, id, opts)
-	if err != nil {
-		return nil, err
-	}
-
-	return tasks.FromWorkflowInstance(instance, WorkflowNameDisconnectConnectorConnectionsV1, string(apworkflows.DefaultQueue)), nil
+	return s.startOrObserveWorkflowTask(ctx, disconnectConnectorConnectionsStart(id, opts))
 }
 
 // ArchiveConnector archives a connector. First it disconnects all connections for the

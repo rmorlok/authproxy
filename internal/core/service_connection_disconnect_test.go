@@ -11,6 +11,7 @@ import (
 	"github.com/golang/mock/gomock"
 	"github.com/rmorlok/authproxy/internal/database"
 	"github.com/rmorlok/authproxy/internal/tasks"
+	apworkflows "github.com/rmorlok/authproxy/internal/workflows"
 	"github.com/stretchr/testify/require"
 
 	mockAsynq "github.com/rmorlok/authproxy/internal/apasynq/mock"
@@ -36,6 +37,17 @@ func (f *fakeDisconnectWorkflowClient) CreateWorkflowInstance(ctx context.Contex
 	f.workflow = workflow
 	f.args = args
 	return f.instance, f.err
+}
+
+// StartOrObserveWorkflowInstance records a joinable start using the same
+// fields as a create-only workflow.
+func (f *fakeDisconnectWorkflowClient) StartOrObserveWorkflowInstance(
+	ctx context.Context, start apworkflows.WorkflowStart,
+) (*wflib.Instance, error) {
+	return f.CreateWorkflowInstance(ctx, client.WorkflowInstanceOptions{
+		InstanceID: start.InstanceID,
+		Queue:      apworkflows.DefaultQueue,
+	}, start.Name, start.Input())
 }
 
 func TestDisconnectConnection(t *testing.T) {

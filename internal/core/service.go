@@ -1,13 +1,10 @@
 package core
 
 import (
-	"context"
 	"fmt"
 	"log/slog"
 	"sync/atomic"
 
-	"github.com/cschleiden/go-workflows/client"
-	wflib "github.com/cschleiden/go-workflows/workflow"
 	"github.com/rmorlok/authproxy/internal/apasynq"
 	"github.com/rmorlok/authproxy/internal/apredis"
 	"github.com/rmorlok/authproxy/internal/aptelemetry"
@@ -23,6 +20,7 @@ import (
 	"github.com/rmorlok/authproxy/internal/ratelimit"
 	sconfig "github.com/rmorlok/authproxy/internal/schema/config"
 	cschema "github.com/rmorlok/authproxy/internal/schema/resources/connectors"
+	apworkflows "github.com/rmorlok/authproxy/internal/workflows"
 )
 
 type service struct {
@@ -32,7 +30,7 @@ type service struct {
 	r       apredis.Client
 	httpf   httpf.F
 	ac      apasynq.Client
-	wc      workflowClient
+	wc      apworkflows.Starter
 	logger  *slog.Logger
 
 	// rlCache is the enforcer-shared rate-limit cache. Optional —
@@ -67,15 +65,6 @@ type service struct {
 // need the new dependency change.
 type Option func(*service)
 
-type workflowClient interface {
-	CreateWorkflowInstance(
-		ctx context.Context,
-		options client.WorkflowInstanceOptions,
-		workflow wflib.Workflow,
-		args ...any,
-	) (*wflib.Instance, error)
-}
-
 // WithRateLimitCache wires the in-memory rate-limit rule cache the
 // enforcer reads. Required by C.DryRunRateLimit; harmless to omit when
 // the dry-run path isn't exercised.
@@ -97,7 +86,8 @@ func WithTelemetry(
 	}
 }
 
-func WithWorkflowClient(c workflowClient) Option {
+// WithWorkflowClient wires the workflow starter used for durable operations.
+func WithWorkflowClient(c apworkflows.Starter) Option {
 	return func(s *service) { s.wc = c }
 }
 

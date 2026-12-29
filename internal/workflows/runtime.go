@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"embed"
+	"errors"
 	"fmt"
 	"log/slog"
 	"time"
@@ -23,6 +24,7 @@ import (
 	migratepostgres "github.com/golang-migrate/migrate/v4/database/postgres"
 	migratesqlite "github.com/golang-migrate/migrate/v4/database/sqlite3"
 	"github.com/golang-migrate/migrate/v4/source/iofs"
+	"github.com/jackc/pgx/v5/pgconn"
 	_ "github.com/jackc/pgx/v5/stdlib"
 	_ "github.com/mattn/go-sqlite3"
 	"github.com/rmorlok/authproxy/internal/aptelemetry"
@@ -44,21 +46,28 @@ var migrationsFS embed.FS
 
 // Runtime owns the go-workflows backend and client used by AuthProxy.
 type Runtime struct {
-	backend wfbackend.Backend
-	client  *client.Client
-	db      *sql.DB
+	backend  wfbackend.Backend
+	client   *client.Client
+	db       *sql.DB
+	provider sconfig.DatabaseProvider
 	// closeDB is true when db was opened by the runtime (SQLite) and must be
 	// closed with it. It is false when db is borrowed (PostgreSQL).
 	closeDB bool
 }
 
-type Client interface {
+// Starter is the part of the workflow client used by core to submit work.
+type Starter interface {
 	CreateWorkflowInstance(
 		ctx context.Context,
 		options client.WorkflowInstanceOptions,
 		workflow wflib.Workflow,
 		args ...any,
 	) (*wflib.Instance, error)
+	StartOrObserveWorkflowInstance(ctx context.Context, start WorkflowStart) (*wflib.Instance, error)
+}
+
+// TaskReader resolves an execution-specific task without access to its target.
+type TaskReader interface {
 	GetWorkflowInstanceState(
 		ctx context.Context,
 		instance *wflib.Instance,
@@ -68,6 +77,12 @@ type Client interface {
 		instance *wflib.Instance,
 		lastSequenceID *int64,
 	) ([]*history.Event, error)
+}
+
+// Client combines workflow submission and execution-specific polling.
+type Client interface {
+	Starter
+	TaskReader
 }
 
 type RuntimeOption func(*runtimeOptions)
@@ -190,10 +205,11 @@ func NewRuntime(
 	}
 
 	return &Runtime{
-		backend: b,
-		client:  client.New(b),
-		db:      db,
-		closeDB: closeDB,
+		backend:  b,
+		client:   client.New(b),
+		db:       db,
+		provider: root.Database.GetProvider(),
+		closeDB:  closeDB,
 	}, nil
 }
 
@@ -359,8 +375,20 @@ func (r *Runtime) Client() Client {
 	return r
 }
 
-func (r *Runtime) CreateWorkflowInstance(ctx context.Context, options client.WorkflowInstanceOptions, workflow wflib.Workflow, args ...any) (*wflib.Instance, error) {
-	return r.client.CreateWorkflowInstance(ctx, options, workflow, args...)
+// CreateWorkflowInstance preserves the backend's duplicate-start error when two
+// PostgreSQL transactions both pass its active-instance check before inserting.
+func (r *Runtime) CreateWorkflowInstance(
+	ctx context.Context,
+	options client.WorkflowInstanceOptions,
+	workflow wflib.Workflow,
+	args ...any,
+) (*wflib.Instance, error) {
+	instance, err := r.client.CreateWorkflowInstance(ctx, options, workflow, args...)
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) && pgErr.Code == "23505" && pgErr.ConstraintName == "idx_workflows_one_active_instance" {
+		return nil, wfbackend.ErrInstanceAlreadyExists
+	}
+	return instance, err
 }
 
 func (r *Runtime) GetWorkflowInstanceState(ctx context.Context, instance *wflib.Instance) (wfcore.WorkflowInstanceState, error) {

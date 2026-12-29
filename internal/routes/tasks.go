@@ -24,12 +24,14 @@ import (
 	apworkflows "github.com/rmorlok/authproxy/internal/workflows"
 )
 
+// TaskRoutes polls actor-bound task tokens independently of the resource that
+// started the task. The workflow reader is scoped to the token's execution.
 type TaskRoutes struct {
 	cfg            config.C
 	auth           auth.A
 	encrypt        encrypt.E
 	asynqInspector apasynq.Inspector
-	workflowClient apworkflows.Client
+	workflowClient apworkflows.TaskReader
 }
 
 // Keep the OpenAPI adapter visible to the compiler; swaggo resolves it from
@@ -205,6 +207,12 @@ func (r *TaskRoutes) get(gctx *gin.Context) {
 		var historyEvents []*wfhistory.Event
 		if state == wfcore.WorkflowInstanceStateFinished {
 			historyEvents, err = r.workflowClient.GetWorkflowInstanceHistory(ctx, instance, nil)
+			// Retention can remove a finished execution between the two reads.
+			// Both backends then return an empty history. Verify the execution
+			// still exists before interpreting an absent failure as success.
+			if err == nil && len(historyEvents) == 0 {
+				_, err = r.workflowClient.GetWorkflowInstanceState(ctx, instance)
+			}
 			if err != nil {
 				if errors.Is(err, wfbackend.ErrInstanceNotFound) {
 					apgin.WriteError(gctx, nil, httperr.NotFound("task not found"))
@@ -254,12 +262,13 @@ func (r *TaskRoutes) Register(g gin.IRouter) {
 	) // Not covered by permissions because of encrypted field-based permission checking
 }
 
+// NewTaskRoutes wires task polling to Asynq and the workflow history reader.
 func NewTaskRoutes(
 	cfg config.C,
 	authService auth.A,
 	encrypt encrypt.E,
 	asynqInspector apasynq.Inspector,
-	workflowClient apworkflows.Client,
+	workflowClient apworkflows.TaskReader,
 ) *TaskRoutes {
 	return &TaskRoutes{
 		cfg:            cfg,

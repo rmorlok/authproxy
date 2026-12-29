@@ -208,8 +208,8 @@ type C interface {
 		id apid.ID,
 	) (Connector, error)
 
-	// DisconnectConnectorConnections starts a workflow that disconnects all
-	// connections for a connector.
+	// DisconnectConnectorConnections starts or joins the workflow that
+	// disconnects all connections for a connector. Authorize every request.
 	DisconnectConnectorConnections(
 		ctx context.Context,
 		id apid.ID,

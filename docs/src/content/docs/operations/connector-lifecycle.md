@@ -87,11 +87,15 @@ under status:
 }
 ```
 
-Poll it with:
+Poll on the API or Admin API as the same actor that received the task ID.
 
 ```http
-GET /tasks/{taskId}
+GET /api/v1/tasks/{taskId}
 ```
+
+The task ID tracks one execution. You can still poll after the connector
+disappears, provided the actor can authenticate. Another actor gets `403`
+with that task ID. After retention removes the execution, polling returns `404`.
 
 Workflow-backed connector lifecycle tasks usually report these states:
 
@@ -120,6 +124,12 @@ Connector lifecycle workflow instance ids are deterministic:
 - `core.connector.archive.v1:<connectorId>`
 
 This prevents duplicate disconnect-all or archive workflows from running for the same connector at the same time. After a workflow completes, AuthProxy can start a new execution with the same workflow instance id, which allows a connector to be disconnected again after new connections are created.
+
+If you lose the response to `_disconnectAll`, repeat the request while the
+workflow is active. AuthProxy checks your permission again and issues a task
+ID bound to you for the same execution. The original timeout still applies.
+If AuthProxy cannot safely identify a single matching execution, it returns
+`409`. A request after completion starts a new execution.
 
 Archive invokes disconnect-all with the same connector-specific disconnect-all instance id. If a disconnect-all workflow for the connector is already active, starting archive for that connector will fail instead of creating a competing cleanup workflow.
 

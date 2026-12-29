@@ -27,8 +27,14 @@ dimension. Prefer the explicit values below for least-privilege grants.
 | `secrets` | `replay` | Unredacted replay of secret-tagged fields in an otherwise authorized API response |
 | `tools` | `create`, `delete`, `get`, `list`, `update` | Management of standalone Tool definitions under `/tools`. Generated Tools are readable here and updated through their ToolSet |
 | `toolsets` | `create`, `delete`, `get`, `list`, `list/generations`, `update` | ToolSet definitions and generations under `/toolsets`. `create` also gates direct creation of draft generations. `update` gates logical metadata and selector changes, draft edits, publication, and OpenAPI source refresh (`POST /toolsets/{id}/_refreshSource`). `get` limits which ToolSets `GET /connections/{id}/toolsets` returns. `list/generations` also gates the target of a binding migration |
-| `task_monitoring` | `get`, `list`, `manage` | Asynq queue, server, scheduler, and task inspection or mutation |
+| `task_monitoring` | `get`, `list`, `manage` | Asynq queue, server, scheduler, and task inspection or mutation. Polling an actor's own action uses the encrypted task ID. |
 | `workflow_monitoring` | `get`, `list`, `manage` | Workflow instance inspection, cancellation, and removal |
+
+On both the API and Admin API, `GET /api/v1/tasks/{taskId}` requires
+authentication. For [connector lifecycle actions](/operations/connector-lifecycle/#task-polling),
+the authenticated actor must match the actor in the encrypted task ID.
+Polling requires no monitoring grant. Retrying the action checks its resource
+permission again, even when the workflow is already running.
 
 For [paginated lists](/reference/api/#list-order-and-pagination), the
 continuation token is valid only for the same collection path, actor, and

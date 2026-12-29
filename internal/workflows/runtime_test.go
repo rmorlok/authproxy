@@ -41,8 +41,8 @@ func TestMigrateSqliteAndRuntimePing(t *testing.T) {
 	))
 	status := MigrationStatus(context.Background(), root)
 	require.Equal(t, migration.StateCurrent, status.State)
-	require.Equal(t, uint(4), status.AvailableVersion)
-	require.Equal(t, uint(4), *status.CurrentVersion)
+	require.Equal(t, uint(5), status.AvailableVersion)
+	require.Equal(t, uint(5), *status.CurrentVersion)
 
 	// Ping reads statistics from the prefixed workflow tables.
 	runtime, err := NewRuntime(root, nil, logger)

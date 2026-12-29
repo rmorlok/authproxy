@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/cschleiden/go-workflows/client"
 	"github.com/cschleiden/go-workflows/registry"
 	wflib "github.com/cschleiden/go-workflows/workflow"
 	"github.com/rmorlok/authproxy/internal/apid"
@@ -30,24 +29,24 @@ type disconnectConnectorConnectionsWorkflowInputV1 struct {
 	Timeout     time.Duration `json:"timeout"`     // Maximum time before remaining child disconnects are forced terminal.
 }
 
-func (s *service) startDisconnectConnectorConnectionsWorkflow(
-	ctx context.Context,
+// disconnectConnectorConnectionsStart identifies a single connector across
+// retries. The first caller's timeout remains part of the persisted input.
+func disconnectConnectorConnectionsStart(
 	connectorID apid.ID,
 	opts iface.ConnectorLifecycleOptions,
-) (*wflib.Instance, error) {
-	return s.wc.CreateWorkflowInstance(ctx, client.WorkflowInstanceOptions{
-		InstanceID: disconnectConnectorConnectionsWorkflowInstanceID(connectorID),
-		Queue:      apworkflows.DefaultQueue,
-	}, WorkflowNameDisconnectConnectorConnectionsV1, disconnectConnectorConnectionsWorkflowInputV1{
-		ConnectorID: connectorID,
-		Timeout:     opts.Timeout,
-	})
+) apworkflows.WorkflowStart {
+	return apworkflows.NewWorkflowStart(
+		disconnectConnectorConnectionsWorkflowInstanceID(connectorID),
+		WorkflowNameDisconnectConnectorConnectionsV1,
+		disconnectConnectorConnectionsWorkflowInputV1{ConnectorID: connectorID, Timeout: opts.Timeout},
+		func(original, requested disconnectConnectorConnectionsWorkflowInputV1) bool {
+			return original.ConnectorID == requested.ConnectorID
+		},
+	)
 }
 
-// disconnectConnectorConnectionsWorkflowInstanceID computes the id used for the disconnect connector
-// connections workflow. This is specific to the connector id, so multiple invocations will result in
-// same id. If the workflow is already running, this will return an error. If the workflow had finished
-// previously and is then re-run, that will be allowed and be a new execution id.
+// disconnectConnectorConnectionsWorkflowInstanceID is stable across requests
+// and child workflow starts. Each new run gets a distinct execution ID.
 func disconnectConnectorConnectionsWorkflowInstanceID(connectorID apid.ID) string {
 	return fmt.Sprintf("%s:%s", WorkflowNameDisconnectConnectorConnectionsV1, connectorID)
 }
