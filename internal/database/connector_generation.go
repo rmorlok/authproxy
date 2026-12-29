@@ -464,7 +464,8 @@ func (s *service) SetConnectorGenerationState(
 		}
 		// Archiving is the only release change permitted during destruction.
 		if err := c.checkWritable(); err != nil {
-			if !errors.Is(err, ErrConnectorDestroying) || state != ConnectorGenerationStateArchived {
+			if !errors.Is(err, ErrConnectorDestroying) ||
+				state != ConnectorGenerationStateArchived {
 				return err
 			}
 		}
@@ -570,7 +571,11 @@ func (s *service) DeleteConnector(ctx context.Context, id apid.ID) error {
 // deleteConnectorTx marks the logical connector and its live generations
 // deleted at one instant. The caller holds the connector lock and has checked
 // any lifecycle prerequisites in the recorder's transaction.
-func (s *service) deleteConnectorTx(ctx context.Context, changes *resourceChangeRecorder, id apid.ID) error {
+func (s *service) deleteConnectorTx(
+	ctx context.Context,
+	changes *resourceChangeRecorder,
+	id apid.ID,
+) error {
 	now := apctx.GetNowUtcMicrosecond(ctx)
 	deleted, err := changes.updateOneAndRecord(
 		s.sq.Update(ConnectorsTable).
@@ -598,7 +603,10 @@ func (s *service) deleteConnectorTx(ctx context.Context, changes *resourceChange
 		Update(ConnectorGenerationsTable).
 		Set("updated_at", now).
 		Set("deleted_at", now).
-		Where(sq.Eq{"connector_id": id, "deleted_at": nil}).
+		Where(sq.Eq{
+			"connector_id": id,
+			"deleted_at":   nil,
+		}).
 		ExecContext(ctx)
 	if err != nil {
 		return fmt.Errorf("failed to soft delete connector definition generations: %w", err)
