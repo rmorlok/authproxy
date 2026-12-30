@@ -148,9 +148,9 @@ func DiscoverOperations(
 	return operations, nil
 }
 
-// chargeDiscoveryBytes accounts for each copied value in the shared byte
+// chargeCompilerBytes accounts for each copied value in the shared byte
 // allowance. Checking lengths separately avoids overflowing their sum.
-func chargeDiscoveryBytes(remaining *int, sizes ...int) error {
+func chargeCompilerBytes(remaining *int, sizes ...int) error {
 	for _, size := range sizes {
 		if size > *remaining {
 			return openapisource.ErrReferenceResolutionLimit
@@ -299,7 +299,7 @@ func newOperation(
 
 	// Each operation owns its full pointer. Charge both parts before copying
 	// the shared prefix so a long Path Item cannot multiply across methods.
-	if err := chargeDiscoveryBytes(remainingBytes, len(pathItem.JSONPointer), len(entry.pointerSuffix)); err != nil {
+	if err := chargeCompilerBytes(remainingBytes, len(pathItem.JSONPointer), len(entry.pointerSuffix)); err != nil {
 		return Operation{}, err
 	}
 
@@ -307,7 +307,7 @@ func newOperation(
 	if err != nil {
 		return Operation{}, errors.New("OpenAPI operation could not be encoded as JSON")
 	}
-	if err := chargeDiscoveryBytes(remainingBytes, len(raw)); err != nil {
+	if err := chargeCompilerBytes(remainingBytes, len(raw)); err != nil {
 		return Operation{}, err
 	}
 
