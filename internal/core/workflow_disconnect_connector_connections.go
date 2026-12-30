@@ -38,7 +38,10 @@ func disconnectConnectorConnectionsStart(
 	return apworkflows.NewWorkflowStart(
 		disconnectConnectorConnectionsWorkflowInstanceID(connectorID),
 		WorkflowNameDisconnectConnectorConnectionsV1,
-		disconnectConnectorConnectionsWorkflowInputV1{ConnectorID: connectorID, Timeout: opts.Timeout},
+		disconnectConnectorConnectionsWorkflowInputV1{
+			ConnectorID: connectorID,
+			Timeout:     opts.Timeout,
+		},
 		func(original, requested disconnectConnectorConnectionsWorkflowInputV1) bool {
 			return original.ConnectorID == requested.ConnectorID
 		},
@@ -51,7 +54,10 @@ func disconnectConnectorConnectionsWorkflowInstanceID(connectorID apid.ID) strin
 	return fmt.Sprintf("%s:%s", WorkflowNameDisconnectConnectorConnectionsV1, connectorID)
 }
 
-func disconnectConnectorConnectionsWorkflowV1(ctx wflib.Context, input disconnectConnectorConnectionsWorkflowInputV1) error {
+func disconnectConnectorConnectionsWorkflowV1(
+	ctx wflib.Context,
+	input disconnectConnectorConnectionsWorkflowInputV1,
+) error {
 	connectionIDs, err := wflib.ExecuteActivity[[]apid.ID](
 		ctx,
 		wflib.DefaultActivityOptions,
@@ -153,7 +159,10 @@ func disconnectConnectorConnectionChildTimeout(parentTimeout time.Duration) time
 
 // listDisconnectConnectorConnectionsV1 is the activity to list all connections that are relevant to
 // disconnecting a connector
-func (s *service) listDisconnectConnectorConnectionsV1(ctx context.Context, connectorID apid.ID) ([]apid.ID, error) {
+func (s *service) listDisconnectConnectorConnectionsV1(
+	ctx context.Context,
+	connectorID apid.ID,
+) ([]apid.ID, error) {
 	log := s.logger.With(
 		"workflow", WorkflowNameDisconnectConnectorConnectionsV1,
 		"activity", ActivityNameDisconnectConnectorConnectionsListConnectionsV1,
@@ -186,15 +195,20 @@ func (s *service) listDisconnectConnectorConnectionsV1(ctx context.Context, conn
 			}
 			return pagination.Continue, nil
 		})
+
 	if err != nil {
 		return nil, err
 	}
+
 	return connectionIDs, nil
 }
 
 // forceRemainingDisconnectConnectorConnectionsV1 is the activity to force connections to the disconnected state
 // if they failed to disconnect within the time allowed.
-func (s *service) forceRemainingDisconnectConnectorConnectionsV1(ctx context.Context, connectionIDs []apid.ID) error {
+func (s *service) forceRemainingDisconnectConnectorConnectionsV1(
+	ctx context.Context,
+	connectionIDs []apid.ID,
+) error {
 	log := s.logger.With(
 		"workflow", WorkflowNameDisconnectConnectorConnectionsV1,
 		"activity", ActivityNameDisconnectConnectorConnectionsForceRemainingV1,
@@ -212,11 +226,16 @@ func (s *service) forceRemainingDisconnectConnectorConnectionsV1(ctx context.Con
 			return err
 		}
 
-		if err := s.db.SetConnectionState(ctx, id, database.ConnectionStateDisconnected); err != nil && !errors.Is(err, database.ErrNotFound) {
+		if err := s.db.SetConnectionState(
+			ctx,
+			id,
+			database.ConnectionStateDisconnected,
+		); err != nil && !errors.Is(err, database.ErrNotFound) {
 			log.Error("failed to set connection state to disconnected", "connectionID", id, "error", err)
 			return err
 		}
-		if err := s.db.DeleteConnection(ctx, id); err != nil && !errors.Is(err, database.ErrNotFound) {
+		if err := s.db.DeleteConnection(ctx, id); err != nil &&
+			!errors.Is(err, database.ErrNotFound) {
 			log.Error("failed to delete connection", "connectionID", id, "error", err)
 			return err
 		}
