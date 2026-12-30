@@ -119,8 +119,14 @@ type ResourceEventQuery struct {
 	Through int64
 
 	// Limit is the most events returned, between 1 and
-	// MaxResourceEventListLimit.
+	// MaxResourceEventListLimit. When more match, the ones nearest the end the
+	// read starts from are returned: the lowest sequences, or the highest when
+	// Descending is set.
 	Limit int
+
+	// Descending returns the newest events first, for showing history. The
+	// zero value reads in stream order.
+	Descending bool
 
 	// Grants limits the events to resources at least one grant covers, by the
 	// namespace and resource id recorded on the event. Empty matches nothing,
@@ -318,9 +324,10 @@ func (s *service) publishResourceChangesTx(
 }
 
 // ListResourceEvents returns events after q.After, up to q.Through when set,
-// that q.Grants covers and q's filters match, in increasing sequence order and
-// at most q.Limit of them. Sequences become visible in order, so a caller that
-// resumes after the last sequence returned never skips an event.
+// that q.Grants covers and q's filters match, at most q.Limit of them. They are
+// in increasing sequence order, or decreasing when q.Descending is set.
+// Sequences become visible in order, so a caller reading forward that resumes
+// after the last sequence returned never skips an event.
 func (s *service) ListResourceEvents(
 	ctx context.Context,
 	q ResourceEventQuery,
@@ -332,13 +339,18 @@ func (s *service) ListResourceEvents(
 		return nil, errors.New("resource event sequences must not be negative")
 	}
 
+	order := "sequence"
+	if q.Descending {
+		order = "sequence DESC"
+	}
+
 	query := s.sq.
 		Select(new(ResourceEvent).cols()...).
 		From(ResourceEventsTable).
 		Where(sq.Gt{"sequence": q.After}).
 		Where(resourceGrantsCondition("namespace", "resource_id", q.Grants)).
 		Where(q.filterCondition()).
-		OrderBy("sequence").
+		OrderBy(order).
 		Limit(uint64(q.Limit))
 	if q.Through > 0 {
 		query = query.Where(sq.LtOrEq{"sequence": q.Through})

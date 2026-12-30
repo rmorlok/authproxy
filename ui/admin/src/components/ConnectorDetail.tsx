@@ -38,6 +38,7 @@ import ResourceMetadataMenuItems from './ResourceMetadataMenuItems';
 import AnnotationsEditor from "./AnnotationsEditor";
 import ResourceNameEditor from './ResourceNameEditor';
 import {ResourceLabels, ResourceNamespace} from './ResourceMetadataFields';
+import ResourceHistory from './ResourceHistory';
 
 const CONNECTOR_LIFECYCLE_TIMEOUT_SECONDS = 600;
 
@@ -454,6 +455,8 @@ export default function ConnectorDetail({connectorId, initialGeneration}: { conn
           )}
         </Stack>
       </Box>
+
+      <ResourceHistory kind="Connector" id={conn.metadata.id} namespace={conn.metadata.namespace}/>
 
       <Drawer anchor="right" open={drawerOpen} onClose={closeDrawer} sx={{'& .MuiDrawer-paper': { width: { xs: '100%', sm: 800 }}}}>
           {(selected && <ConnectorGenerationDetail connectorGeneration={selected} />)}

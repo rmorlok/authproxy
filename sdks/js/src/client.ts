@@ -45,6 +45,8 @@ const resolveRequestUrl = (config: any): string => {
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const logRequestError = (error: any): void => {
   if (typeof console === 'undefined') return;
+  // The caller aborted the request, so nothing failed.
+  if (axios.isCancel(error)) return;
   const config = error?.config ?? {};
   const method = (config.method ?? 'request').toString().toUpperCase();
   const url = resolveRequestUrl(config);

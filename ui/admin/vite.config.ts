@@ -1,4 +1,5 @@
-import { defineConfig, loadEnv } from 'vite';
+import { loadEnv } from 'vite';
+import { defineConfig } from 'vitest/config';
 import react from '@vitejs/plugin-react';
 import { fileURLToPath } from 'node:url';
 import { dirname, resolve } from 'node:path';
@@ -34,6 +35,11 @@ export default defineConfig(({ mode }) => {
     server: {
       port,
       strictPort: true,
+    },
+    test: {
+      // Tests that type into large MUI dialogs take several seconds on CI
+      // runners, too close to the default limit of 5 seconds.
+      testTimeout: 15_000,
     },
     build: {
       // Output into embed/dist so the Go //go:embed directive in embed/embed.go

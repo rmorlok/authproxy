@@ -1,7 +1,6 @@
 package api
 
 import (
-	"strconv"
 	"time"
 
 	"github.com/rmorlok/authproxy/internal/schema/resources/meta"
@@ -75,44 +74,47 @@ type ResourceEventJson struct {
 // ResourceEventListMetaJson tells a reader where to resume.
 type ResourceEventListMetaJson struct {
 	// Continue resumes after everything this response covered, with the same
-	// filters. It is always present, because the stream has no end.
+	// filters and in the same direction. It is always present, because the
+	// stream has no end.
 	Continue string `json:"continue" yaml:"continue"`
 
 	// Head is the newest sequence in the stream when the request ran, as a
 	// decimal string, whether or not the caller may see that event.
 	Head string `json:"head" yaml:"head"`
 
-	// CaughtUp reports whether Continue is at Head. While it is false there may
-	// be more events, even if this response has none.
+	// CaughtUp reports whether Continue is at the end of the stream in the
+	// direction being read: at Head, or at the oldest retained event when reading
+	// newest first. While it is false there may be more events, even if this
+	// response has none.
 	CaughtUp bool `json:"caughtUp" yaml:"caughtUp"`
+
+	// Permitted reports whether the caller's permissions cover any resource the
+	// namespace and resourceId filters select. When it is false no event can
+	// ever match, which an empty page alone doesn't show.
+	Permitted bool `json:"permitted" yaml:"permitted"`
 }
 
-// ListResourceEventsResponseJson is one page of the event stream in increasing
-// sequence order.
+// ListResourceEventsResponseJson is one page of the event stream, in increasing
+// sequence order unless the reader asked for the newest first.
 type ListResourceEventsResponseJson struct {
 	meta.TypeMeta `json:",inline" yaml:",inline"`
 	Metadata      ResourceEventListMetaJson `json:"metadata" yaml:"metadata"`
 	Items         []ResourceEventJson       `json:"items" yaml:"items"`
 }
 
-// NewListResourceEventsResponseJson builds a page that ends at position, in a
-// stream whose newest sequence is head.
+// NewListResourceEventsResponseJson builds a page from its events and where the
+// reader stands after it.
 func NewListResourceEventsResponseJson(
 	items []ResourceEventJson,
-	continueToken string,
-	position, head int64,
+	metadata ResourceEventListMetaJson,
 ) ListResourceEventsResponseJson {
 	if items == nil {
 		items = make([]ResourceEventJson, 0)
 	}
 	return ListResourceEventsResponseJson{
 		TypeMeta: meta.NewTypeMeta(meta.Kind(string(ResourceEventKind) + "List")),
-		Metadata: ResourceEventListMetaJson{
-			Continue: continueToken,
-			Head:     strconv.FormatInt(head, 10),
-			CaughtUp: position >= head,
-		},
-		Items: items,
+		Metadata: metadata,
+		Items:    items,
 	}
 }
 

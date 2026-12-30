@@ -6,6 +6,9 @@ import {MemoryRouter} from 'react-router-dom';
 import ConnectorDetail from './ConnectorDetail';
 import {ConnectorReleaseState, connectors} from '@authproxy/api';
 
+// The history section has its own tests.
+vi.mock('./ResourceHistory', () => ({default: () => null}));
+
 vi.mock('@authproxy/api', () => {
   const connectorApi = {
     archive: vi.fn(),

@@ -5787,7 +5787,7 @@ const docTemplateApi = `{
         },
         "/resource-events": {
             "get": {
-                "description": "Read published resource changes in order. Save metadata.continue and pass it back as continue to resume after this page. A page can be short or empty while metadata.caughtUp is false; keep reading until it is true, then pass wait to be answered as soon as there is more.",
+                "description": "Read published resource changes in order. Save metadata.continue and pass it back as continue to resume after this page. A page can be short or empty while metadata.caughtUp is false; keep reading until it is true, then pass wait to be answered as soon as there is more. With before, events are returned newest first instead, to show history, and caughtUp means the oldest retained event was reached.",
                 "produces": [
                     "application/json"
                 ],
@@ -5812,6 +5812,12 @@ const docTemplateApi = `{
                         "type": "string",
                         "description": "Start at 'latest', for only events published from now on, or at an RFC 3339 time: the lowest retained sequence published at or after it, or the current head if there is none. The time only sets the starting position. Events then follow sequence order, so later ones can have earlier publication times, and a future time does not delay delivery. Cannot be combined with after",
                         "name": "from",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Read newest first, starting below this sequence, or at the newest event with 'latest'. Cannot be combined with after, from or wait",
+                        "name": "before",
                         "in": "query"
                     },
                     {
@@ -8975,7 +8981,7 @@ const docTemplateApi = `{
             }
         },
         "openapi.ListResourceEventsResponseJson": {
-            "description": "Page of the resource event stream, in increasing sequence order",
+            "description": "Page of the resource event stream, in increasing sequence order, or decreasing when requested with before",
             "type": "object",
             "required": [
                 "apiVersion",
@@ -10219,7 +10225,8 @@ const docTemplateApi = `{
             "required": [
                 "caughtUp",
                 "continue",
-                "head"
+                "head",
+                "permitted"
             ],
             "properties": {
                 "caughtUp": {
@@ -10231,6 +10238,10 @@ const docTemplateApi = `{
                 "head": {
                     "type": "string",
                     "example": "12502"
+                },
+                "permitted": {
+                    "description": "Permitted is false when the caller's permissions cover none of the\nresources the namespace and resourceId filters select.",
+                    "type": "boolean"
                 }
             }
         },

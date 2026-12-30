@@ -7,6 +7,9 @@ import {MemoryRouter} from 'react-router-dom';
 import ActorDetail from './ActorDetail';
 import {actors} from '@authproxy/api';
 
+// The history section has its own tests.
+vi.mock('./ResourceHistory', () => ({default: () => null}));
+
 vi.mock('@authproxy/api', () => ({
   API_VERSION: 'authproxy.net/v1alpha1',
   ACTOR_KIND: 'Actor',

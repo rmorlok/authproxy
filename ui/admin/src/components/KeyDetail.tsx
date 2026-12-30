@@ -43,6 +43,7 @@ import KeyValueRowsEditor, {
   SYSTEM_LABEL_PREFIX,
 } from './KeyValueRowsEditor';
 import {ResourceLabels, ResourceNamespace} from './ResourceMetadataFields';
+import ResourceHistory from './ResourceHistory';
 
 function StateChip({state}: { state: KeyState }) {
   const colors: Record<KeyState, "default" | "success" | "error" | "info" | "warning" | "primary" | "secondary"> = {
@@ -285,6 +286,8 @@ export default function KeyDetail({keyId}: { keyId: string }) {
       <ResourceLabels labels={ek.metadata.labels}/>
 
       <AnnotationsEditor annotations={ek.metadata.annotations} readOnly onPut={async () => {}} onDelete={async () => {}}/>
+
+      <ResourceHistory kind="Key" id={ek.metadata.id} namespace={ek.metadata.namespace}/>
 
       <Dialog open={editOpen} onClose={closeEditDialog} fullWidth maxWidth="md">
         <DialogTitle>Edit key</DialogTitle>

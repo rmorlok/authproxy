@@ -172,7 +172,8 @@ GET /api/v1/resource-events
 ```
 
 The endpoint is on the API service (port 8081) and the admin API, like other
-resource lists. It returns events in ascending sequence order.
+resource lists. It returns events in ascending sequence order, or newest first
+with [`before`](#reading-newest-first).
 
 ### Response
 
@@ -183,6 +184,7 @@ metadata:
   continue: "eyJ2IjoxLCJhZnRlciI6MTI0NTcsImZpbHRlcnMiOnt9fQ"
   head: "12502"
   caughtUp: false
+  permitted: true
 items:
   - apiVersion: authproxy.net/v1alpha1
     kind: ResourceEvent
@@ -222,6 +224,11 @@ items:
   ran.
 - **`metadata.caughtUp`** is `true` when `continue` is at `head`. A consumer
   can't compare the two itself, because `continue` is opaque.
+- **`metadata.permitted`** is `false` when the caller's grants cover none of the
+  resources that `namespace` and `resourceId` select. Such a request returns
+  empty pages, as other lists do, and this tells it apart from a resource with
+  no changes. It is worked out from the grants and filters alone, so it doesn't
+  say whether a resource exists.
 
 ### Parameters
 
@@ -230,6 +237,7 @@ items:
 | `continue` | Resume from a previous response. All other parameters except `limit` and `wait` are taken from it and must not be repeated. |
 | `after` | Start after this sequence. `0` means the oldest retained event. |
 | `from` | Start at `latest` (only events published after this request) or at a timestamp: the lowest retained sequence published at or after it, or the current head if no event qualifies. |
+| `before` | Read newest first, below this sequence, or from the newest event with `latest`. See [Reading newest first](#reading-newest-first). |
 | `kind` | Resource kinds to include, repeatable: `Connection`, `Connector`, `ToolSet` and so on, as in `resource.kind`, ignoring case. |
 | `changes` | Include only events with at least one of these aspects, repeatable. |
 | `namespace` | A namespace matcher, intersected with the caller's allowed namespaces, as on other lists. |
@@ -238,8 +246,8 @@ items:
 | `limit` | Maximum events per response, 1–500, default 100. |
 | `wait` | Hold the request up to this long (at most 30 seconds) when no matching events are available yet. |
 
-`after` and `from` are mutually exclusive, and a request without either
-starts at the oldest retained event.
+`after`, `from` and `before` are mutually exclusive, and a request without any
+of them starts at the oldest retained event.
 
 A `from` timestamp sets the starting position once; it is not a filter. Events
 then follow sequence order, so later events can have earlier publication times,
@@ -287,6 +295,33 @@ select ... from resource_events
 - The `kind` and `resource_id` indexes let the planner use a narrower path
   when those filters are selective. The window keeps the worst case bounded
   either way.
+
+### Reading newest first
+
+A page that shows a resource's history wants its latest changes first, and
+older ones only on request. `before` reads the stream in that direction:
+
+```http
+GET /api/v1/resource-events?before=latest&kind=Connection&resourceId=cxn_AiAySgWtkxYy6Uuq&limit=20
+```
+
+- Each request scans one window below its position, so pages can be short or
+  empty just as when reading forward. A quiet resource on a busy server can take
+  several requests to find, and the reader chooses when to stop.
+- `continue` keeps going back with the same filters. Events published meanwhile
+  don't shift the pages, because the position is a sequence.
+- `caughtUp` means the reader has reached the oldest retained event.
+- Retention only shortens the history, so an old position isn't `410 Gone`. It
+  returns an empty page with `caughtUp: true`. A position past the head is still
+  `410 Gone`.
+- `wait` is an error, because new events are only added at the other end.
+
+This direction is for display. Use the forward direction to process events.
+
+The Admin UI's **History** section on resource detail pages uses it, with the
+signed-in actor's own permissions. The section is hidden when that actor has no
+`resource-events:list` grant that covers the resource, which `permitted` tells
+it.
 
 ### Waiting for events
 
@@ -469,6 +504,8 @@ guide, with a consumer that forwards to Kafka.
 4. **Waiting.** The publish notification and `wait`.
 5. **Client and docs.** `resource-events tail` in the CLI, and an
    integration guide that shows forwarding to a queue.
+6. **Resource history.** `before` and `permitted` on the list endpoint, and the
+   Admin UI section that uses them.
 
 ## Open questions
 

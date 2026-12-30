@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 
+	apauthcore "github.com/rmorlok/authproxy/internal/apauth/core"
 	"github.com/rmorlok/authproxy/internal/apid"
 	"github.com/rmorlok/authproxy/internal/database"
 	schemaapi "github.com/rmorlok/authproxy/internal/schema/api"
@@ -150,6 +151,39 @@ func (f resourceEventFilters) query() (database.ResourceEventQuery, error) {
 	return q, nil
 }
 
+// permitted reports whether grants could cover any event that these filters
+// select by resource. grants must already be narrowed by the namespace filter,
+// and query must be the converted form of f. It doesn't say whether such events
+// exist, so it reveals only what the caller's own permissions are.
+func (f resourceEventFilters) permitted(
+	query database.ResourceEventQuery,
+	grants []apauthcore.ResourceGrant,
+) bool {
+	// Without a resource filter, any remaining grant covers something. There are
+	// none when the namespace filter is outside the caller's permissions.
+	if len(query.ResourceIds) == 0 && len(query.NamespacePaths) == 0 {
+		return len(grants) > 0
+	}
+
+	for _, grant := range grants {
+		for _, id := range query.ResourceIds {
+			if len(grant.ResourceIds) == 0 ||
+				slices.Contains(grant.ResourceIds, string(id)) {
+				return true
+			}
+		}
+		for _, path := range query.NamespacePaths {
+			// A namespace's events have no id, so a grant limited to ids never
+			// covers them.
+			if len(grant.ResourceIds) == 0 &&
+				namespaceschema.Matches(grant.NamespaceMatcher, path) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // resourceEventPosition is the content of a continue token: how far a reader
 // has got, and its filters.
 //
@@ -161,10 +195,21 @@ func (f resourceEventFilters) query() (database.ResourceEventQuery, error) {
 type resourceEventPosition struct {
 	Version int `json:"v"`
 
-	// After is the last sequence the reader has covered.
+	// After is the last sequence a reader going forward has covered. It is
+	// unused when Before is set.
 	After int64 `json:"after"`
 
+	// Before is the lowest sequence a reader going backward, newest first, has
+	// covered: the next page holds events below it. 0 means the reader is going
+	// forward, since sequences start at 1.
+	Before int64 `json:"before,omitempty"`
+
 	Filters resourceEventFilters `json:"filters"`
+}
+
+// backward reports whether the reader is going from newest to oldest.
+func (p resourceEventPosition) backward() bool {
+	return p.Before > 0
 }
 
 // encode returns the position as a URL-safe continue token.
@@ -191,8 +236,11 @@ func decodeResourceEventPosition(token string) (resourceEventPosition, error) {
 	if p.Version != resourceEventTokenVersion {
 		return p, fmt.Errorf("unsupported continue token version %d", p.Version)
 	}
-	if p.After < 0 {
+	if p.After < 0 || p.Before < 0 {
 		return p, errors.New("continue token has a negative position")
+	}
+	if p.After > 0 && p.Before > 0 {
+		return p, errors.New("continue token has positions in both directions")
 	}
 	return p, nil
 }

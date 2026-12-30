@@ -7,6 +7,9 @@ import {MemoryRouter} from 'react-router-dom';
 import KeyDetail from './KeyDetail';
 import {KeyState, keys} from '@authproxy/api';
 
+// The history section has its own tests.
+vi.mock('./ResourceHistory', () => ({default: () => null}));
+
 vi.mock('@authproxy/api', () => {
   const apiKeys = {
     delete: vi.fn(),

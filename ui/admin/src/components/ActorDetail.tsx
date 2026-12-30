@@ -15,6 +15,7 @@ import ResourceNameEditor from './ResourceNameEditor';
 import ResourceIdentifier from './ResourceIdentifier';
 import ResourceMetadataMenuItems from './ResourceMetadataMenuItems';
 import {ResourceLabels, ResourceNamespace} from './ResourceMetadataFields';
+import ResourceHistory from './ResourceHistory';
 
 export default function ActorDetail({actorId}: { actorId: string }) {
   const [loading, setLoading] = useState(true);
@@ -141,6 +142,8 @@ export default function ActorDetail({actorId}: { actorId: string }) {
         onPut={async () => {}}
         onDelete={async () => {}}
       />
+
+      <ResourceHistory kind="Actor" id={actor.metadata.id} namespace={actor.metadata.namespace}/>
     </Stack>
   );
 }
