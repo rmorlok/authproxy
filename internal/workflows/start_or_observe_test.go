@@ -13,7 +13,6 @@ import (
 	"github.com/cschleiden/go-workflows/registry"
 	wfworker "github.com/cschleiden/go-workflows/worker"
 	wflib "github.com/cschleiden/go-workflows/workflow"
-	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/rmorlok/authproxy/internal/database"
 	"github.com/rmorlok/authproxy/internal/migration"
 	"github.com/rmorlok/authproxy/internal/schema/config"
@@ -80,50 +79,22 @@ func TestStartOrObserveConcurrent(t *testing.T) {
 	require.Equal(t, instances[0], rows[0].Instance)
 }
 
-// TestStartOrObservePostgresUpgrade recreates an active-ID collision allowed
-// by the original PostgreSQL schema. An upgrade must preserve both executions.
-func TestStartOrObservePostgresUpgrade(t *testing.T) {
-	cfg, _, db := database.MustApplyBlankTestDbConfigRaw(t, nil)
-	root := cfg.GetRoot()
-	if root.Database.GetProvider() != config.DatabaseProviderPostgres {
-		t.Skip("SQLite already serialized starts before the upgrade")
-	}
+// TestStartOrObserveQueueMismatch ensures a stable ID alone never lets an
+// authorized caller join work on a different queue.
+func TestStartOrObserveQueueMismatch(t *testing.T) {
+	r := newStartTestDatabase(t)()
 	ctx := t.Context()
-	logger := slog.New(slog.DiscardHandler)
-	v1 := uint(1)
-	require.NoError(t, RunMigrations(ctx, root, logger, migration.DirectionUp, &v1))
-	r, err := NewRuntime(root, nil, logger, WithPostgresDB(db))
-	require.NoError(t, err)
-	defer r.Close()
+	start := NewWorkflowStart("test.destroy.v1:queued", "test.destroy.v1", "one", func(a, b string) bool { return a == b })
 
-	// Only one execution has a readable start event. Joining it would hide
-	// the competing owner if the lookup counted only complete start records.
-	start := NewWorkflowStart("test.destroy.v1:old", "test.destroy.v1", "old", func(a, b string) bool { return a == b })
-	first, err := r.CreateWorkflowInstance(ctx, client.WorkflowInstanceOptions{InstanceID: start.InstanceID}, start.Name, start.Input())
+	// Match the workflow and original target, changing only the queue.
+	_, err := r.CreateWorkflowInstance(ctx, client.WorkflowInstanceOptions{
+		InstanceID: start.InstanceID, Queue: "other",
+	}, start.Name, start.Input())
 	require.NoError(t, err)
-	const insert = "INSERT INTO workflows_instances (instance_id, execution_id, state) VALUES ($1, $2, 0)"
-	_, err = db.ExecContext(ctx, insert, start.InstanceID, "competing")
-	require.NoError(t, err)
-	require.NoError(t, RunMigrations(ctx, root, logger, migration.DirectionUp, nil))
 
-	// Neither legacy execution can be chosen or retired by a retry.
+	// The backend reports a duplicate, but joining it would be incorrect.
 	_, err = r.StartOrObserveWorkflowInstance(ctx, start)
 	require.ErrorIs(t, err, ErrWorkflowTargetMismatch)
-	var active int
-	require.NoError(t, db.QueryRowContext(ctx, `
-		SELECT COUNT(*) FROM workflows_instances
-		WHERE instance_id = $1 AND execution_id IN ($2, 'competing')
-		  AND state = 0 AND completed_at IS NULL`, start.InstanceID, first.ExecutionID).Scan(&active))
-	require.Equal(t, 2, active)
-
-	// Bypass the client's pre-check to exercise the new database constraint.
-	_, err = db.ExecContext(ctx, insert, "test.destroy.v1:new", "first")
-	require.NoError(t, err)
-	_, err = db.ExecContext(ctx, insert, "test.destroy.v1:new", "second")
-	var duplicate *pgconn.PgError
-	require.ErrorAs(t, err, &duplicate)
-	require.Equal(t, "23505", duplicate.Code)
-	require.Equal(t, "idx_workflows_one_active_instance", duplicate.ConstraintName)
 }
 
 // TestStartOrObserveRecovery exercises a lost response, retries before and

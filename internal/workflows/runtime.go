@@ -3,9 +3,8 @@ package workflows
 import (
 	"context"
 	"database/sql"
-	"embed"
-	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"time"
 
@@ -24,7 +23,6 @@ import (
 	migratepostgres "github.com/golang-migrate/migrate/v4/database/postgres"
 	migratesqlite "github.com/golang-migrate/migrate/v4/database/sqlite3"
 	"github.com/golang-migrate/migrate/v4/source/iofs"
-	"github.com/jackc/pgx/v5/pgconn"
 	_ "github.com/jackc/pgx/v5/stdlib"
 	_ "github.com/mattn/go-sqlite3"
 	"github.com/rmorlok/authproxy/internal/aptelemetry"
@@ -36,20 +34,16 @@ const (
 	DefaultQueue = wflib.QueueDefault
 
 	// Both backends share the application database. Keep their table names
-	// and the migration tracker in sync with the embedded SQL migrations.
+	// and migration tracker in sync with the backend's migration source.
 	workflowTablePrefix     = "workflows_"
 	workflowMigrationsTable = workflowTablePrefix + "schema_migrations"
 )
 
-//go:embed migrations/postgres/*.sql migrations/sqlite/*.sql
-var migrationsFS embed.FS
-
 // Runtime owns the go-workflows backend and client used by AuthProxy.
 type Runtime struct {
-	backend  wfbackend.Backend
-	client   *client.Client
-	db       *sql.DB
-	provider sconfig.DatabaseProvider
+	backend wfbackend.Backend
+	client  *client.Client
+	db      *sql.DB
 	// closeDB is true when db was opened by the runtime (SQLite) and must be
 	// closed with it. It is false when db is borrowed (PostgreSQL).
 	closeDB bool
@@ -205,11 +199,10 @@ func NewRuntime(
 	}
 
 	return &Runtime{
-		backend:  b,
-		client:   client.New(b),
-		db:       db,
-		provider: root.Database.GetProvider(),
-		closeDB:  closeDB,
+		backend: b,
+		client:  client.New(b),
+		db:      db,
+		closeDB: closeDB,
 	}, nil
 }
 
@@ -222,6 +215,20 @@ type migrateOptions struct {
 func WithPostgresMigrationDB(db *sql.DB) MigrateOption {
 	return func(o *migrateOptions) {
 		o.postgresDB = db
+	}
+}
+
+// migrationSource selects the same prefixed SQL for version inspection and
+// migration runs. The fork owns the schema, while AuthProxy coordinates when
+// to migrate and which database handle to use.
+func migrationSource(provider sconfig.DatabaseProvider) (fs.FS, error) {
+	switch provider {
+	case sconfig.DatabaseProviderSqlite:
+		return sqlite.MigrationSource(workflowTablePrefix)
+	case sconfig.DatabaseProviderPostgres:
+		return postgres.MigrationSource(workflowTablePrefix)
+	default:
+		return nil, fmt.Errorf("workflow database provider %q is not supported", provider)
 	}
 }
 
@@ -240,11 +247,11 @@ func MigrationStatus(
 	}
 
 	provider := root.Database.GetProvider()
-	latest, err := migration.LatestVersion(
-		migrationsFS,
-		fmt.Sprintf("migrations/%s", provider),
-	)
-
+	files, err := migrationSource(provider)
+	if err != nil {
+		return migration.UnavailableStatus(migration.TargetWorkflows, provider, 0, err)
+	}
+	latest, err := migration.LatestVersion(files, ".")
 	if err != nil {
 		return migration.UnavailableStatus(migration.TargetWorkflows, provider, 0, err)
 	}
@@ -284,7 +291,7 @@ func RunMigrations(
 			return err
 		}
 		defer db.Close()
-		return migrateDB(ctx, db, "sqlite", "migrations/sqlite", direction, version)
+		return migrateDB(ctx, db, sconfig.DatabaseProviderSqlite, direction, version)
 
 	case *sconfig.DatabasePostgres:
 		db := migrateOpts.postgresDB
@@ -297,52 +304,47 @@ func RunMigrations(
 			defer db.Close()
 		}
 
-		return migrateDB(ctx, db, "postgres", "migrations/postgres", direction, version)
+		return migrateDB(ctx, db, sconfig.DatabaseProviderPostgres, direction, version)
 
 	default:
 		return fmt.Errorf("workflow database provider %q is not supported", root.Database.GetProvider())
 	}
 }
 
+// migrateDB runs the selected backend's migrations under AuthProxy's dedicated
+// workflow migration tracker, leaving the application schema version alone.
 func migrateDB(
 	ctx context.Context,
 	db *sql.DB,
-	driverName string,
-	sourcePath string,
+	provider sconfig.DatabaseProvider,
 	direction migration.Direction,
 	version *uint,
 ) error {
-	var (
-		driver migratedatabase.Driver
-		err    error
-	)
+	files, err := migrationSource(provider)
+	if err != nil {
+		return err
+	}
+	source, err := iofs.New(files, ".")
+	if err != nil {
+		return fmt.Errorf("creating workflow migration source: %w", err)
+	}
 
-	switch driverName {
-
-	case "postgres":
+	var driver migratedatabase.Driver
+	switch provider {
+	case sconfig.DatabaseProviderPostgres:
 		driver, err = migratepostgres.WithInstance(db, &migratepostgres.Config{
 			MigrationsTable: workflowMigrationsTable,
 		})
-
-	case "sqlite":
+	case sconfig.DatabaseProviderSqlite:
 		driver, err = migratesqlite.WithInstance(db, &migratesqlite.Config{
 			MigrationsTable: workflowMigrationsTable,
 		})
-
-	default:
-		return fmt.Errorf("workflow migration driver %q is not supported", driverName)
-
 	}
 	if err != nil {
 		return fmt.Errorf("creating workflow migration instance: %w", err)
 	}
 
-	source, err := iofs.New(migrationsFS, sourcePath)
-	if err != nil {
-		return fmt.Errorf("creating workflow migration source: %w", err)
-	}
-
-	m, err := migrate.NewWithInstance("iofs", source, driverName, driver)
+	m, err := migrate.NewWithInstance("iofs", source, string(provider), driver)
 	if err != nil {
 		return fmt.Errorf("creating workflow migration: %w", err)
 	}
@@ -375,20 +377,15 @@ func (r *Runtime) Client() Client {
 	return r
 }
 
-// CreateWorkflowInstance preserves the backend's duplicate-start error when two
-// PostgreSQL transactions both pass its active-instance check before inserting.
+// CreateWorkflowInstance starts a workflow. The backend returns
+// ErrInstanceAlreadyExists when an active execution already owns this ID.
 func (r *Runtime) CreateWorkflowInstance(
 	ctx context.Context,
 	options client.WorkflowInstanceOptions,
 	workflow wflib.Workflow,
 	args ...any,
 ) (*wflib.Instance, error) {
-	instance, err := r.client.CreateWorkflowInstance(ctx, options, workflow, args...)
-	var pgErr *pgconn.PgError
-	if errors.As(err, &pgErr) && pgErr.Code == "23505" && pgErr.ConstraintName == "idx_workflows_one_active_instance" {
-		return nil, wfbackend.ErrInstanceAlreadyExists
-	}
-	return instance, err
+	return r.client.CreateWorkflowInstance(ctx, options, workflow, args...)
 }
 
 func (r *Runtime) GetWorkflowInstanceState(ctx context.Context, instance *wflib.Instance) (wfcore.WorkflowInstanceState, error) {

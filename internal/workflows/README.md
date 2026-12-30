@@ -4,11 +4,13 @@ This package adapts go-workflows runtime, client, worker, and diagnostic APIs
 for AuthProxy. The persisted workflow history and argument encoding are private
 go-workflows protocols, not AuthProxy API resources.
 
-AuthProxy runs the embedded migrations in this package against the main
-application database. Both SQLite and PostgreSQL use the `workflows_` prefix
-for workflow data and track migrations in `workflows_schema_migrations`.
-The root and integration test modules pin the same `rmorlok/go-workflows`
-commit for `WithTablePrefix`. Keep both replacements in sync when upgrading.
+The `rmorlok/go-workflows` fork owns the SQLite and PostgreSQL schemas.
+AuthProxy reads the backend's `MigrationSource` for both status and migration
+runs. The central migration runner uses the application database, the
+`workflows_` table prefix and the `workflows_schema_migrations` tracker.
+Backend auto-migration stays disabled so workers cannot race the runner.
+SQLite uses the same driver as the application for both migrations and runtime
+access. Pin the same fork revision in the root and integration test modules.
 
 The prefixed schema starts empty. The migrations leave any old unprefixed
 tables untouched and do not import their workflow executions.
@@ -22,12 +24,15 @@ this includes the path and creation time. A retry cannot extend the deadline.
 Set `ObserveOnly` if the resource state disallows starting another execution.
 Bind a new task token to the caller using the returned execution ID.
 
-Workflow migrations 2 (PostgreSQL) and 5 (SQLite) enforce one active
-execution per instance ID for new starts. PostgreSQL preserves any older
-concurrent executions. The backend checks those rows before inserting, and
-the runtime rejects ambiguous joins until only one active run remains.
-Keep the active state value and start-event lookup in sync with the pinned
-go-workflows backends when upgrading them.
+Apply PostgreSQL migration 2 or SQLite migration 5 before starting workers
+or API servers. The backend enforces one active execution per instance ID.
+If an older database contains duplicate active IDs, resolve them before
+upgrading. The migration fails if it cannot create the unique index.
+
+On a duplicate start, `GetActiveWorkflowInstance` returns the original
+inputs from the pending start or recorded history. AuthProxy checks the
+workflow name, queue and target before returning that execution. If it
+has already finished, the caller must repeat admission before starting again.
 
 Durable workflow registrations include a version suffix such as `.v1`, and
 their Go input types carry the same version. Current workflow inputs contain

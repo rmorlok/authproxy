@@ -1,1 +1,0 @@
-DROP INDEX idx_workflows_one_active_instance;

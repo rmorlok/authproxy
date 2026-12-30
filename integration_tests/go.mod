@@ -8,8 +8,8 @@ replace github.com/rmorlok/authproxy/terraform/provider => ../terraform/provider
 
 replace github.com/Masterminds/squirrel v1.5.4 => github.com/jack-t/squirrel v1.6.0
 
-// Keep the workflow backend's table prefix support in sync with the root module.
-replace github.com/cschleiden/go-workflows => github.com/rmorlok/go-workflows v0.0.0-20261229021342-8d9ef8aa87d5
+// Keep the workflow backend and its migrations in sync with the root module.
+replace github.com/cschleiden/go-workflows => github.com/rmorlok/go-workflows v0.0.0-20261230144707-d7f1d8f24a9a
 
 require (
 	cloud.google.com/go/secretmanager v1.16.0
