@@ -94,3 +94,57 @@ func TestLockRowContention(t *testing.T) {
 		})
 	}
 }
+
+// actorLockProbe checks for a competing writer while UpsertActor compares the
+// stored row with the authenticated caller, before it can issue a real update.
+type actorLockProbe struct {
+	IActorData
+	probe func()
+}
+
+// GetLabels runs the probe once, even if the update reads the labels again.
+func (p *actorLockProbe) GetLabels() map[string]string {
+	if p.probe != nil {
+		p.probe()
+		p.probe = nil
+	}
+	return p.IActorData.GetLabels()
+}
+
+// TestUpsertActorReservesSqliteWriter checks that a worker cannot take the
+// SQLite write lock between an authenticated request's actor read and update.
+func TestUpsertActorReservesSqliteWriter(t *testing.T) {
+	ctx := t.Context()
+	cfg, db, raw := MustApplyBlankTestDbConfigRaw(t, nil)
+	if cfg.GetRoot().Database.GetProvider() != config.DatabaseProviderSqlite {
+		t.Skip("PostgreSQL locks the actor row independently of other writers")
+	}
+
+	// Authenticate the caller once, then change a label on the next request.
+	data := &Actor{Namespace: "root", ExternalId: "poller"}
+	first, err := db.UpsertActor(ctx, data)
+	require.NoError(t, err)
+	data.Labels = Labels{"team": "blue"}
+
+	// Try an unrelated write from another connection without waiting. A plain
+	// SELECT would allow it and leave the actor update with a stale snapshot.
+	raw.SetMaxOpenConns(2)
+	other, err := raw.BeginTx(ctx, nil)
+	require.NoError(t, err)
+	defer other.Rollback()
+	_, err = other.ExecContext(ctx, "PRAGMA busy_timeout = 0")
+	require.NoError(t, err)
+	probe := &actorLockProbe{IActorData: data, probe: func() {
+		_, err := other.ExecContext(ctx, "UPDATE namespaces SET updated_at = updated_at WHERE path = 'root'")
+		var busy sqlite3.Error
+		require.ErrorAs(t, err, &busy)
+		require.Equal(t, sqlite3.ErrBusy, busy.Code)
+	}}
+
+	// The authenticated request can complete its update without a lock upgrade.
+	updated, err := db.UpsertActor(ctx, probe)
+	require.NoError(t, err)
+	require.Nil(t, probe.probe)
+	require.Equal(t, first.Id, updated.Id)
+	require.Equal(t, "blue", updated.Labels["team"])
+}
