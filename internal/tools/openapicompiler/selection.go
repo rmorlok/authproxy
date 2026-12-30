@@ -53,10 +53,15 @@ func SelectOperations(
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		target := operationTarget{operation.Method, operation.Path}
+
+		target := operationTarget{
+			method: operation.Method,
+			path:   operation.Path,
+		}
 		if _, exists := overrideKeys[target]; exists {
 			return nil, fmt.Errorf("OpenAPI operation %d duplicates a method and path", i+1)
 		}
+
 		overrideKeys[target] = ""
 		if operation.OperationID != "" {
 			if _, exists := ids[operation.OperationID]; exists {
@@ -69,11 +74,22 @@ func SelectOperations(
 	var include, exclude map[string]struct{}
 	if filter != nil {
 		var err error
-		include, err = operationFilterIDs(ctx, ids, filter.IncludeOperationIDs, "includeOperationIds")
+		include, err = operationFilterIDs(
+			ctx,
+			ids,
+			filter.IncludeOperationIDs,
+			"includeOperationIds", // field
+		)
 		if err != nil {
 			return nil, err
 		}
-		exclude, err = operationFilterIDs(ctx, ids, filter.ExcludeOperationIDs, "excludeOperationIds")
+
+		exclude, err = operationFilterIDs(
+			ctx,
+			ids,
+			filter.ExcludeOperationIDs,
+			"excludeOperationIds", // field
+		)
 		if err != nil {
 			return nil, err
 		}
@@ -83,10 +99,15 @@ func SelectOperations(
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
+
 		if err := override.Validate(nil); err != nil {
 			return nil, fmt.Errorf("invalid OpenAPI sourceKeyOverrides[%d]: %w", i, err)
 		}
-		target := operationTarget{override.Method, override.Path}
+
+		target := operationTarget{
+			method: override.Method,
+			path:   override.Path,
+		}
 		key, exists := overrideKeys[target]
 		if !exists {
 			return nil, fmt.Errorf("OpenAPI sourceKeyOverrides[%d] matches no operation", i)
@@ -94,6 +115,7 @@ func SelectOperations(
 		if key != "" {
 			return nil, fmt.Errorf("OpenAPI sourceKeyOverrides[%d] duplicates a method and path", i)
 		}
+
 		overrideKeys[target] = override.SourceKey
 	}
 
@@ -103,16 +125,26 @@ func SelectOperations(
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		key := overrideKeys[operationTarget{operation.Method, operation.Path}]
+
+		key := overrideKeys[operationTarget{
+			method: operation.Method,
+			path:   operation.Path,
+		}]
 		if key == "" {
 			key = operation.OperationID
 		}
 		if key == "" {
 			// A referenced Path Item can serve a long entry-document route.
 			// Count each copy of that route before allocating its fallback key.
-			if err := chargeCompilerBytes(&maxFallbackBytes, len(operation.Method), 1, len(operation.Path)); err != nil {
+			if err := chargeCompilerBytes(
+				&maxFallbackBytes,
+				len(operation.Method),
+				1,
+				len(operation.Path),
+			); err != nil {
 				return nil, fmt.Errorf("OpenAPI operation %d exceeds the fallback source key byte limit: %w", i+1, err)
 			}
+
 			key = operation.Method + " " + operation.Path
 		}
 
@@ -121,35 +153,51 @@ func SelectOperations(
 		if _, exists := keys[key]; exists {
 			return nil, fmt.Errorf("OpenAPI operation %d has a duplicate source key", i+1)
 		}
+
 		keys[key] = struct{}{}
 
 		_, included := include[operation.OperationID]
 		_, excluded := exclude[operation.OperationID]
 		if (include == nil || included) && !excluded {
-			selected = append(selected, SelectedOperation{Operation: operation, SourceKey: key})
+			selected = append(selected, SelectedOperation{
+				Operation: operation,
+				SourceKey: key,
+			})
 		}
 	}
+
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
+
 	return selected, nil
 }
 
 // operationFilterIDs checks that each authored selector names a discovered
 // operation and builds a lookup set. Nil preserves an omitted filter list.
-func operationFilterIDs(ctx context.Context, known map[string]struct{}, ids *[]string, field string) (map[string]struct{}, error) {
+func operationFilterIDs(
+	ctx context.Context,
+	known map[string]struct{},
+	ids *[]string,
+	field string,
+) (map[string]struct{}, error) {
 	if ids == nil {
 		return nil, nil
 	}
+
 	set := make(map[string]struct{}, len(*ids))
+
 	for i, id := range *ids {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
+
 		if _, exists := known[id]; !exists {
 			return nil, fmt.Errorf("OpenAPI %s[%d] matches no operationId", field, i)
 		}
+
 		set[id] = struct{}{}
 	}
+
 	return set, nil
 }
