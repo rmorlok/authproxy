@@ -22,11 +22,17 @@ func (s *service) startOrObserveWorkflowTask(
 	}
 
 	instance, err := s.wc.StartOrObserveWorkflowInstance(ctx, start)
-	if errors.Is(err, apworkflows.ErrWorkflowTargetMismatch) || errors.Is(err, backend.ErrInstanceNotFound) {
+	if errors.Is(err, apworkflows.ErrWorkflowTargetMismatch) ||
+		errors.Is(err, backend.ErrInstanceNotFound) {
 		return nil, httperr.Conflict("no matching active workflow for this resource", httperr.WithInternalErr(err))
 	}
 	if err != nil {
 		return nil, err
 	}
-	return tasks.FromWorkflowInstance(instance, start.Name, string(apworkflows.DefaultQueue)), nil
+
+	return tasks.FromWorkflowInstance(
+		instance,
+		start.Name,
+		string(apworkflows.DefaultQueue),
+	), nil
 }
