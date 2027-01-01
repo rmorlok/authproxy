@@ -6,20 +6,19 @@ import (
 	"errors"
 	"regexp"
 	"slices"
-	"strings"
 )
 
-// ErrUnindexedSchemaScope indicates that a selected schema is beneath an $id
-// without an indexed enclosing scope. Select the declaring resource as a root
-// so its identifier and descendants are indexed together.
-var ErrUnindexedSchemaScope = errors.New("select the enclosing OpenAPI schema resource that declares $id")
+// ErrUnindexedSchemaScope indicates that a selected schema is beneath a
+// declaration of $id or $schema. Select the enclosing schema so its base and
+// dialect are available when indexing its descendants.
+var ErrUnindexedSchemaScope = errors.New("select the enclosing OpenAPI schema that declares $id or $schema")
 
 // IndexSchemas walks only the 2020-12-compatible schemas identified by roots
 // and their schema-valued keywords. The caller selects Schema Object positions
-// and converts other dialects as needed. A declared OpenAPI default or explicit
-// $schema must be compatible. The index never follows references during this
-// walk, so recursive links require no extra work and examples remain opaque.
-// Include the containing schema root when selecting a descendant of an $id.
+// and includes the containing schema root when selecting a descendant of an
+// $id or $schema. Each schema retains its effective dialect. The index never
+// follows references during this walk, so recursive links require no extra
+// work and examples remain opaque.
 func (r *ReferenceResolver) IndexSchemas(
 	ctx context.Context,
 	roots []SchemaLocation,
@@ -96,32 +95,37 @@ func (b *schemaIndexer) addRoot(ctx context.Context, root SchemaLocation) error 
 		return ErrReferenceResolutionLimit
 	}
 
-	var hasEnclosingID bool
+	var hasEnclosingScope bool
 	value, err := walkReferencePointer(
 		ctx,
 		document.value,
 		root.JSONPointer,
 		func(ancestor any) {
 			object, _ := ancestor.(map[string]any)
-			// Property maps can also contain a key named $id. A schema-valued
-			// entry is not a resource identifier and cannot change the base.
-			if _, declared := object["$id"].(string); declared {
-				hasEnclosingID = true
-			}
+			// Property maps can also use these names. Schema-valued entries
+			// cannot declare a base or dialect for a sibling property.
+			_, hasID := object["$id"].(string)
+			_, hasDialect := object["$schema"].(string)
+			hasEnclosingScope = hasEnclosingScope || hasID || hasDialect
 		},
 	)
 	if err != nil {
 		return err
 	}
 
-	if hasEnclosingID {
-		// Without a recognized schema path from the declaring resource, the
-		// document's retrieval base could resolve links to the wrong target.
+	if hasEnclosingScope {
+		// Starting below a declaration could choose a different base or
+		// dialect. Visit the declaring schema before selecting descendants.
 		return ErrUnindexedSchemaScope
 	}
 
-	if err := checkOpenAPISchemaDefault(location, value); err != nil {
-		return err
+	var dialect string
+	object, _ := value.(map[string]any)
+	if _, explicit := object["$schema"]; !explicit {
+		dialect, err = schemaDialectDefault(location, b.resolver.documents.root)
+		if err != nil {
+			return err
+		}
 	}
 
 	scope := b.resolver.scopes[document]
@@ -137,7 +141,7 @@ func (b *schemaIndexer) addRoot(ctx context.Context, root SchemaLocation) error 
 		b.resolver.scopes[document] = scope
 	}
 
-	return b.visit(ctx, location, value, scope)
+	return b.visit(ctx, location, value, scope, dialect, true)
 }
 
 // visit admits a schema node, establishes its lexical scope, and visits only
@@ -147,6 +151,8 @@ func (b *schemaIndexer) visit(
 	location schemaLocation,
 	value any,
 	scope *schemaScope,
+	dialect string,
+	root bool,
 ) error {
 	if err := ctx.Err(); err != nil {
 		return err
@@ -161,15 +167,22 @@ func (b *schemaIndexer) visit(
 		if _, boolean := value.(bool); !boolean {
 			return ErrInvalidSchemaLocation
 		}
-		b.resolver.schemas[location] = indexedSchema{value, scope}
+		b.resolver.schemas[location] = indexedSchema{value: value, scope: scope, dialect: dialect}
 		return nil
 	}
-	if declaration, ok := object["$schema"]; ok &&
-		!supportedSchemaDialect(declaration) {
-		return ErrUnsupportedSchemaDialect
+	id, declaresID := object["$id"]
+	if declaration, explicit := object["$schema"]; explicit {
+		if !root && !declaresID {
+			return ErrInvalidSchemaDialectLocation
+		}
+		var err error
+		dialect, err = ParseSchemaDialect(declaration)
+		if err != nil {
+			return err
+		}
 	}
 
-	if id, ok := object["$id"]; ok {
+	if declaresID {
 		var err error
 		scope, err = b.addID(location, value, scope, id)
 		if err != nil {
@@ -186,11 +199,12 @@ func (b *schemaIndexer) visit(
 	}
 
 	b.resolver.schemas[location] = indexedSchema{
-		value: value,
-		scope: scope,
+		value:   value,
+		scope:   scope,
+		dialect: dialect,
 	}
 
-	return visitSchemaChildren(object, func(suffix string, child any) error {
+	return VisitSchemaChildren(object, func(suffix string, child any) error {
 		// Admit the new path before allocating a copy of the parent pointer.
 		if len(suffix) > b.remaining.MaxIndexBytes-len(location.pointer) {
 			return ErrReferenceResolutionLimit
@@ -204,6 +218,8 @@ func (b *schemaIndexer) visit(
 			},
 			child,
 			scope,
+			dialect,
+			false,
 		)
 	})
 }
@@ -309,50 +325,4 @@ func (b *schemaIndexer) chargeText(text string) bool {
 	}
 	b.remaining.MaxIndexBytes -= len(text)
 	return true
-}
-
-// checkOpenAPISchemaDefault applies the containing OpenAPI 3.1 or 3.2
-// document's declared dialect when an embedded schema has no $schema.
-func checkOpenAPISchemaDefault(location schemaLocation, value any) error {
-	if location.pointer == "" {
-		// A whole document selected as a schema can contain OpenAPI-looking
-		// annotations without declaring an OpenAPI default dialect.
-		return nil
-	}
-
-	object, _ := value.(map[string]any)
-
-	if _, explicit := object["$schema"]; explicit {
-		return nil
-	}
-
-	root, _ := location.document.value.(map[string]any)
-	version, _ := root["openapi"].(string)
-	dialect, present := root["jsonSchemaDialect"]
-
-	if present &&
-		(strings.HasPrefix(version, "3.1.") ||
-			strings.HasPrefix(version, "3.2.")) &&
-		!supportedSchemaDialect(dialect) {
-		return ErrUnsupportedSchemaDialect
-	}
-
-	return nil
-}
-
-// supportedSchemaDialect lists standard dialects with the 2020-12 subschema
-// positions used here. This check performs no metaschema loading.
-func supportedSchemaDialect(declaration any) bool {
-	dialect, _ := declaration.(string)
-	switch strings.TrimSuffix(dialect, "#") {
-	case "https://json-schema.org/draft/2020-12/schema",
-		"https://spec.openapis.org/oas/3.1/dialect/base",
-		"https://spec.openapis.org/oas/3.1/dialect/2024-10-25",
-		"https://spec.openapis.org/oas/3.1/dialect/2024-11-10",
-		"https://spec.openapis.org/oas/3.2/dialect/2025-09-17",
-		"https://spec.openapis.org/oas/3.2/dialect/2026-02-26":
-		return true
-	default:
-		return false
-	}
 }
