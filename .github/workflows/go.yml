@@ -248,6 +248,12 @@ jobs:
         POSTGRES_TEST_DATABASE: authproxy_integration
         POSTGRES_TEST_OPTIONS: sslmode=disable
         TF_ACC: "1"
+        # Pin the Terraform CLI used by the provider acceptance tests. Without
+        # a pin, the test harness asks checkpoint-api.hashicorp.com for the
+        # latest version, so an outage there fails this job and new Terraform
+        # releases change CI unannounced. A pinned version is downloaded
+        # directly from releases.hashicorp.com.
+        TF_ACC_TERRAFORM_VERSION: "1.17.3"
       # Auto-retry failing tests up to twice (3 attempts total). The
       # chromedp browser tests in integration_tests/oauth2 are known
       # transient-flakey (websocket attach timeouts under CI load);
