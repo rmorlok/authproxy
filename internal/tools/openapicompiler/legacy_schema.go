@@ -32,22 +32,28 @@ func NormalizeLegacySchema(
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
+
 	family, err := sourceDocumentVersion(version)
 	if err != nil || (family != swagger2 && family != openAPI30) {
 		return nil, fmt.Errorf("legacy conversion requires Swagger 2.0 or OpenAPI 3.0: %w", ErrUnsupportedLegacySchema)
 	}
+
 	value, err := common.DecodeBoundedJSON(ctx, raw, limits)
 	if err != nil {
 		switch {
-		case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded), errors.Is(err, common.ErrJSONDecodeLimit):
+		case errors.Is(err, context.Canceled),
+			errors.Is(err, context.DeadlineExceeded),
+			errors.Is(err, common.ErrJSONDecodeLimit):
 			return nil, err
 		default:
 			return nil, errors.New("invalid legacy OpenAPI schema JSON")
 		}
 	}
+
 	if err := convertLegacySchemaNode(ctx, value, family); err != nil {
 		return nil, err
 	}
+
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -70,14 +76,17 @@ func convertLegacySchemaNode(ctx context.Context, value any, family documentVers
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+
 	schema, ok := value.(map[string]any)
 	if !ok {
 		return errors.New("legacy OpenAPI schema must be an object")
 	}
+
 	if ref, present := schema["$ref"]; present {
 		if _, ok := ref.(string); !ok {
 			return errors.New("legacy OpenAPI schema $ref must be a string")
 		}
+
 		// Legacy Reference Objects ignore siblings. Keeping them could add
 		// assertions next to $ref under the 2020-12 evaluation rules.
 		clear(schema)
@@ -92,6 +101,7 @@ func convertLegacySchemaNode(ctx context.Context, value any, family documentVers
 			return err
 		}
 		value := schema[keyword]
+
 		switch keyword {
 		case "properties":
 			properties, ok := value.(map[string]any)
@@ -166,26 +176,38 @@ func convertLegacySchemaNode(ctx context.Context, value any, family documentVers
 
 // convertLegacySchemaList rewrites the children of a legacy composition or
 // Swagger tuple keyword, preserving their authored order.
-func convertLegacySchemaList(ctx context.Context, value any, family documentVersion, keyword string) error {
+func convertLegacySchemaList(
+	ctx context.Context,
+	value any,
+	family documentVersion,
+	keyword string,
+) error {
 	children, ok := value.([]any)
 	if !ok || len(children) == 0 {
 		return fmt.Errorf("legacy OpenAPI schema %s must be a nonempty array", keyword)
 	}
+
 	for _, child := range children {
 		if err := convertLegacySchemaNode(ctx, child, family); err != nil {
 			return err
 		}
 	}
+
 	return nil
 }
 
 // convertLegacyExclusiveBound replaces a boolean exclusive flag and its
 // bound with the equivalent 2020-12 numeric keyword without rounding it.
-func convertLegacyExclusiveBound(schema map[string]any, family documentVersion, inclusive, exclusive string) error {
+func convertLegacyExclusiveBound(
+	schema map[string]any,
+	family documentVersion,
+	inclusive, exclusive string,
+) error {
 	flag, ok := schema[exclusive].(bool)
 	if !ok {
 		return fmt.Errorf("legacy OpenAPI schema %s must be a boolean", exclusive)
 	}
+
 	value, present := schema[inclusive]
 	if !present && family == openAPI30 {
 		// Draft Wright-00 gives an exclusive flag meaning only as part of its
@@ -193,16 +215,19 @@ func convertLegacyExclusiveBound(schema map[string]any, family documentVersion, 
 		delete(schema, exclusive)
 		return nil
 	}
+
 	bound, ok := value.(json.Number)
 	if !ok {
 		return fmt.Errorf("legacy OpenAPI schema %s requires a numeric %s", exclusive, inclusive)
 	}
+
 	if flag {
 		schema[exclusive] = bound
 		delete(schema, inclusive)
 	} else {
 		delete(schema, exclusive)
 	}
+
 	return nil
 }
 
@@ -218,22 +243,29 @@ func convertOpenAPI30Type(schema map[string]any) error {
 		}
 		delete(schema, "nullable")
 	}
+
 	rawType, present := schema["type"]
 	if !present {
 		return nil
 	}
+
 	name, _ := rawType.(string)
 	switch name {
 	case "array":
 		if _, ok := schema["items"]; !ok {
 			return errors.New("OpenAPI 3.0 array schema requires items")
 		}
-	case "boolean", "integer", "number", "object", "string":
+	case "boolean",
+		"integer",
+		"number",
+		"object",
+		"string":
 	default:
 		return errors.New("OpenAPI 3.0 schema type must name one of the supported primitive types")
 	}
 	if nullable {
 		schema["type"] = []string{name, "null"}
 	}
+	
 	return nil
 }
