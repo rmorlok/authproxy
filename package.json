@@ -16,7 +16,12 @@
     "docs:preview": "yarn workspace @authproxy/docs preview"
   },
   "resolutions": {
-    "tinypool": "^2.1.2"
+    "css-select@npm:^6.0.0": "^7.0.0",
+    "css-what@npm:^7.0.0": "^8.1.0",
+    "glob@npm:^10.0.0": "^15.0.21",
+    "glob@npm:^11.0.3": "^15.0.21",
+    "minimatch@npm:^9.0.4": "^11.0.33",
+    "uuid@npm:^9.0.0": "^11.1.1"
   },
   "packageManager": "yarn@4.11.0",
   "volta": {
