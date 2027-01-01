@@ -1,4 +1,6 @@
-# OpenAPI operation discovery and selection
+# OpenAPI operation compiler
+
+## Operation discovery
 
 `DiscoverOperations` reads the `paths` object from a normalized capture. It
 returns the operations sorted by path and exact HTTP method. Each entry keeps
@@ -50,6 +52,9 @@ JSON also count toward the shared byte allowance. Error messages use fixed
 field names and path entry ordinals so raw paths, operation IDs, reference URIs,
 and document content stay private.
 
+[Swagger 2.0 Path Item](https://spec.openapis.org/oas/v2.0.html#path-item-object)
+· [OpenAPI 3.2.1 Path Item](https://spec.openapis.org/oas/v3.2.1.html#path-item-object)
+
 ## Operation selection and source keys
 
 `SelectOperations` reads the discovered inventory in order. The ToolSet's
@@ -81,5 +86,45 @@ Every override must match a discovered operation. Final source keys must be
 unique across the inventory, including operations excluded by the filter.
 The selected operations and their source keys feed typed request compilation.
 
-[Swagger 2.0 Path Item](https://spec.openapis.org/oas/v2.0.html#path-item-object)
-· [OpenAPI 3.2.1 Path Item](https://spec.openapis.org/oas/v3.2.1.html#path-item-object)
+## Swagger 2.0 and OpenAPI 3.0 schemas
+
+`NormalizeLegacySchema` translates a Schema Object to the keyword forms used
+by JSON Schema 2020-12. It takes the version of the document that contains
+the schema and preserves exact JSON numbers. For example, this OpenAPI 3.0
+schema accepts `null` or an integer greater than `0`.
+
+```yaml
+type: integer
+nullable: true
+minimum: 0
+exclusiveMinimum: true
+```
+
+The converted schema expresses the same rules.
+
+```yaml
+type: [integer, 'null']
+exclusiveMinimum: 0
+```
+
+`nullable` adds `null` only to a type declared in the same Schema Object.
+Other constraints still apply. For example, `enum: [1, 2]` would exclude
+`null` in either schema above. Swagger extension fields such as `x-nullable`
+remain metadata. Conversion recurses into schema positions such as `properties`
+and `items`, with values in `default`, `example`, and extensions kept as data.
+Swagger tuple schemas use an array of schemas under `items`. Conversion moves
+that array to `prefixItems`, preserving validation by position.
+Converted Swagger `integer` types follow the native 2020-12 definition, which
+accepts whole numbers such as `1.0` and `1e0`.
+
+Legacy `$ref` objects keep the original reference string and discard ignored
+sibling fields. Resolve references against the original capture before
+compiling a validator. For example, a pointer to a Swagger tuple position uses
+`items/0` in the capture. Format, discriminator, `readOnly`, and `writeOnly`
+annotations remain available for request and response compilation.
+Swagger file schemas need media type handling and return an unsupported-schema
+error from this conversion.
+
+[Swagger 2.0 Schema Object](https://spec.openapis.org/oas/v2.0.html#schema-object)
+· [OpenAPI 3.0 Schema Object](https://spec.openapis.org/oas/v3.0.4.html#schema-object)
+· [Draft 4 integer definition](https://json-schema.org/draft-04/draft-zyp-json-schema-04#rfc.section.3.5)

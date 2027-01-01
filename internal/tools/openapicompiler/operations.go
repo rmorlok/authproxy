@@ -30,11 +30,11 @@ type Operation struct {
 	PathItem openapisource.ReferenceTarget
 }
 
-// operationVersion determines which Path Item fields have operation semantics.
-type operationVersion int
+// documentVersion selects compiler rules that vary across source versions.
+type documentVersion int
 
 const (
-	swagger2 operationVersion = iota
+	swagger2 documentVersion = iota
 	openAPI30
 	openAPI31
 	openAPI32
@@ -42,7 +42,7 @@ const (
 
 // fixedMethods maps the exact wire method to the version that introduced it.
 // Its lowercase spelling is the fixed field name on a Path Item Object.
-var fixedMethods = map[string]operationVersion{
+var fixedMethods = map[string]documentVersion{
 	"DELETE":  swagger2,
 	"GET":     swagger2,
 	"HEAD":    swagger2,
@@ -73,7 +73,7 @@ func DiscoverOperations(
 		return nil, err
 	}
 
-	version, err := operationDocumentVersion(source.Version)
+	version, err := sourceDocumentVersion(source.Version)
 	if err != nil {
 		return nil, err
 	}
@@ -160,9 +160,9 @@ func chargeCompilerBytes(remaining *int, sizes ...int) error {
 	return nil
 }
 
-// operationDocumentVersion selects the operation semantics for a version
-// already checked by source normalization or snapshot decoding.
-func operationDocumentVersion(version string) (operationVersion, error) {
+// sourceDocumentVersion groups versions already checked by source
+// normalization or snapshot decoding into their compiler rule families.
+func sourceDocumentVersion(version string) (documentVersion, error) {
 	switch {
 	case version == "2.0":
 		return swagger2, nil
@@ -173,7 +173,7 @@ func operationDocumentVersion(version string) (operationVersion, error) {
 	case version == "3.2.0", version == "3.2.1":
 		return openAPI32, nil
 	default:
-		return 0, errors.New("unsupported OpenAPI operation discovery version")
+		return 0, errors.New("unsupported OpenAPI source version")
 	}
 }
 
@@ -192,7 +192,7 @@ func appendPathOperations(
 	path string,
 	pathItem openapisource.ReferenceTarget,
 	object map[string]any,
-	version operationVersion,
+	version documentVersion,
 	remainingBytes *int,
 ) ([]Operation, error) {
 	entries := make(map[string]pathOperation)
