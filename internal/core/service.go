@@ -30,7 +30,7 @@ type service struct {
 	r       apredis.Client
 	httpf   httpf.F
 	ac      apasynq.Client
-	wc      apworkflows.Starter
+	wc      apworkflows.Client
 	logger  *slog.Logger
 
 	// rlCache is the enforcer-shared rate-limit cache. Optional —
@@ -86,8 +86,8 @@ func WithTelemetry(
 	}
 }
 
-// WithWorkflowClient wires the workflow starter used for durable operations.
-func WithWorkflowClient(c apworkflows.Starter) Option {
+// WithWorkflowClient wires submission and execution tracking for durable operations.
+func WithWorkflowClient(c apworkflows.Client) Option {
 	return func(s *service) { s.wc = c }
 }
 

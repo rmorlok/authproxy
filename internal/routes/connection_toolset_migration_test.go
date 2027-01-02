@@ -26,11 +26,12 @@ import (
 
 // migrationRouteWorkflowClient records admission without starting worker runs.
 type migrationRouteWorkflowClient struct {
-	calls   int
-	options client.WorkflowInstanceOptions
-	name    workflow.Workflow
-	args    []any
-	err     error
+	apworkflows.Client // The route only submits work.
+	calls              int
+	options            client.WorkflowInstanceOptions
+	name               workflow.Workflow
+	args               []any
+	err                error
 }
 
 // StartOrObserveWorkflowInstance rejects attempts to join a migration, which

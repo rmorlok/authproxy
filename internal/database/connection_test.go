@@ -1,6 +1,7 @@
 package database
 
 import (
+	"context"
 	"fmt"
 	"testing"
 	"time"
@@ -274,6 +275,15 @@ func TestConnections(t *testing.T) {
 			})
 			assert.NoError(t, err)
 		}
+
+		t.Run("discovery respects cancellation", func(t *testing.T) {
+			// A cancelled scan cannot prove that all connections are gone.
+			cancelled, cancel := context.WithCancel(ctx)
+			cancel()
+			page := db.ListConnectionsBuilder().FetchPage(cancelled)
+			require.ErrorIs(t, page.Error, context.Canceled)
+			require.Empty(t, page.Results)
+		})
 
 		t.Run("all connections", func(t *testing.T) {
 			// The database's own id order, read in key order, is the expected default.

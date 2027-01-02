@@ -1,8 +1,10 @@
 package core
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"log/slog"
 	"testing"
 	"time"
 
@@ -198,7 +200,9 @@ func TestDisconnectConnectionWorkflowV1RetiresOAuth2Tokens(t *testing.T) {
 
 			// Execute the real activities so finalization reaches the
 			// shared database deletion path.
-			workflowTester := tester.NewWorkflowTester[any](disconnectConnectionWorkflowV1)
+			var logs bytes.Buffer
+			workflowLogger := slog.New(slog.NewTextHandler(&logs, nil))
+			workflowTester := tester.NewWorkflowTester[any](disconnectConnectionWorkflowV1, tester.WithLogger(workflowLogger))
 			revoke := func(ctx context.Context, id apid.ID) error {
 				clock := disconnectRetryClock{tclock.NewFakeClock(apctx.GetClock(ctx).Now())}
 				return svc.revokeDisconnectConnectionCredentialsV1(apctx.WithClock(ctx, clock), id)
@@ -218,6 +222,14 @@ func TestDisconnectConnectionWorkflowV1RetiresOAuth2Tokens(t *testing.T) {
 			require.ErrorIs(t, err, database.ErrNotFound)
 			_, err = db.GetOAuth2Token(ctx, conn.Id)
 			require.ErrorIs(t, err, database.ErrNotFound)
+
+			// Only an attempted, exhausted provider operation is a remote failure.
+			if tc.supportsRevoke {
+				require.Contains(t, logs.String(), "failed_remote_revocations=1")
+				require.Contains(t, logs.String(), "workflows.execution.id=")
+			} else {
+				require.NotContains(t, logs.String(), "failed_remote_revocations")
+			}
 		})
 	}
 }
