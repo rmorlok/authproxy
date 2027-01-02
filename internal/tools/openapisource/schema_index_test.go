@@ -78,6 +78,89 @@ func TestSchemaIndexOpenAPIDialectDefault(t *testing.T) {
 	require.NotNil(t, index)
 }
 
+// TestSchemaIndexIgnoresOpenAPIDocumentSchema checks that an editor's OpenAPI
+// document schema does not act as the dialect of embedded Schema Objects.
+func TestSchemaIndexIgnoresOpenAPIDocumentSchema(t *testing.T) {
+	for _, fixture := range []struct {
+		name            string
+		documentURI     string
+		documentDefault string
+		dialect         string
+	}{
+		{
+			name:    "built-in dialect",
+			dialect: "https://spec.openapis.org/oas/3.1/dialect/base",
+		},
+		{
+			name:            "declared dialect",
+			documentDefault: `"jsonSchemaDialect": "https://json-schema.org/draft/2020-12/schema",`,
+			dialect:         JSONSchema202012Dialect,
+		},
+		{
+			name:        "captured OpenAPI document",
+			documentURI: "https://example.test/captured.json",
+			dialect:     "https://spec.openapis.org/oas/3.1/dialect/base",
+		},
+	} {
+		t.Run(fixture.name, func(t *testing.T) {
+			// Use the same OpenAPI document as either the entry or a captured reference.
+			document := common.RawJSON(`{
+				"openapi": "3.1.0",
+				"$schema": "https://spec.openapis.org/oas/3.1/schema/2022-10-07",
+				` + fixture.documentDefault + `
+				"components": {"schemas": {"V": {"type": "string"}}}
+			}`)
+			source := &Normalized{Document: document}
+			if fixture.documentURI != "" {
+				source.Document = common.RawJSON(`{"openapi":"3.2.1"}`)
+				source.References = map[string]common.RawJSON{fixture.documentURI: document}
+			}
+			resolver, err := NewReferenceResolver(t.Context(), source, testReferenceLimits())
+			require.NoError(t, err)
+			location := SchemaLocation{DocumentURI: fixture.documentURI, JSONPointer: "/components/schemas/V"}
+
+			// Index V alone and use the containing document's dialect default.
+			index, err := resolver.IndexSchemas(t.Context(), []SchemaLocation{location}, SchemaReferenceLimits{MaxSchemas: 1, MaxIndexBytes: 128})
+			require.NoError(t, err)
+			target, err := index.Lookup(t.Context(), location)
+			require.NoError(t, err)
+			require.Equal(t, fixture.dialect, target.Dialect)
+		})
+	}
+}
+
+// TestSchemaIndexRequiresStandaloneDialectRoot checks that a genuine $schema
+// declaration at the root of a captured schema still applies to its children.
+func TestSchemaIndexRequiresStandaloneDialectRoot(t *testing.T) {
+	const documentURI = "https://example.test/model.json"
+	resolver, err := NewReferenceResolver(t.Context(), &Normalized{
+		Document: common.RawJSON(`{"openapi":"3.1.0"}`),
+		References: map[string]common.RawJSON{
+			documentURI: common.RawJSON(`{
+				"$schema": "https://json-schema.org/draft/2020-12/schema",
+				"openapi": "3.1.0",
+				"$defs": {"value": true}
+			}`),
+		},
+	}, testReferenceLimits())
+	require.NoError(t, err)
+	child := SchemaLocation{DocumentURI: documentURI, JSONPointer: "/$defs/value"}
+	limits := SchemaReferenceLimits{MaxSchemas: 2, MaxIndexBytes: 128}
+
+	// The OpenAPI-looking annotation does not hide the declaring resource.
+	index, err := resolver.IndexSchemas(t.Context(), []SchemaLocation{child}, limits)
+	require.ErrorIs(t, err, ErrUnindexedSchemaScope)
+	require.Nil(t, index)
+
+	// Selecting the standalone root gives its child the declared dialect.
+	root := SchemaLocation{DocumentURI: documentURI}
+	index, err = resolver.IndexSchemas(t.Context(), []SchemaLocation{root}, limits)
+	require.NoError(t, err)
+	target, err := index.Lookup(t.Context(), child)
+	require.NoError(t, err)
+	require.Equal(t, JSONSchema202012Dialect, target.Dialect)
+}
+
 // TestSchemaIndexBuiltInDialectByVersion pins the implicit dialect of each
 // supported modern OpenAPI version, including boolean Schema Objects.
 func TestSchemaIndexBuiltInDialectByVersion(t *testing.T) {

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"regexp"
 	"slices"
+	"strings"
 )
 
 // ErrUnindexedSchemaScope indicates that a selected schema is beneath a
@@ -95,6 +96,14 @@ func (b *schemaIndexer) addRoot(ctx context.Context, root SchemaLocation) error 
 		return ErrReferenceResolutionLimit
 	}
 
+	// The entry is an OpenAPI description. For captured documents, use the
+	// selected OpenAPI section as well as the version marker to distinguish
+	// descriptions from standalone schemas with an openapi annotation.
+	documentRoot, _ := document.value.(map[string]any)
+	section, _, _ := strings.Cut(strings.TrimPrefix(root.JSONPointer, "/"), "/")
+	skipRootSchemaDeclaration := builtInSchemaDialect(documentRoot) != "" &&
+		(document == b.resolver.documents.root || section == "components" || section == "paths" || section == "webhooks")
+
 	var hasEnclosingScope bool
 	value, err := walkReferencePointer(
 		ctx,
@@ -106,7 +115,10 @@ func (b *schemaIndexer) addRoot(ctx context.Context, root SchemaLocation) error 
 			// cannot declare a base or dialect for a sibling property.
 			_, hasID := object["$id"].(string)
 			_, hasDialect := object["$schema"].(string)
-			hasEnclosingScope = hasEnclosingScope || hasID || hasDialect
+			// An OpenAPI document's $schema can be an editor hint. Only
+			// skip it at the first ancestor, which is the document root.
+			hasEnclosingScope = hasEnclosingScope || hasID || (hasDialect && !skipRootSchemaDeclaration)
+			skipRootSchemaDeclaration = false
 		},
 	)
 	if err != nil {
