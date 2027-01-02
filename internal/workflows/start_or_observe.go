@@ -22,8 +22,11 @@ type WorkflowStart struct {
 	InstanceID string
 	Name       string
 	input      any
-	// ObserveOnly prevents a retry from starting fresh work when the resource
-	// is already being destroyed and no active execution can be recovered.
+
+	// ObserveOnly makes StartOrObserveWorkflowInstance skip creation and look
+	// up the active execution by InstanceID. It returns backend.ErrInstanceNotFound
+	// if none is active and ErrWorkflowTargetMismatch if the workflow name,
+	// queue or original target does not match.
 	ObserveOnly bool
 	matches     func(converter.Converter, payload.Payload) (bool, error)
 }

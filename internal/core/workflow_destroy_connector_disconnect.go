@@ -55,8 +55,9 @@ func (s *service) disconnectDestroyConnectorV1(
 		},
 	)
 	if errors.Is(err, backend.ErrInstanceAlreadyExists) {
-		// A concurrent request won admission. Recheck its workflow, queue and
-		// original target before accepting the execution as a match.
+		// The existing disconnect-all may finish before this lookup.
+		// ObserveOnly prevents starting a replacement in that race. Leave
+		// Owned false so destroy won't cancel a run it only observed.
 		start.ObserveOnly = true
 		instance, err = s.wc.StartOrObserveWorkflowInstance(ctx, start)
 		if err == nil {
@@ -96,6 +97,9 @@ func (s *service) hasActiveDisconnectV1(
 						return a.ConnectionID == b.ConnectionID
 					},
 				)
+				// A failed submission can leave a connection in disconnecting.
+				// Check for work to wait on without launching a new disconnect
+				// for a row that only needs local cleanup.
 				start.ObserveOnly = true
 
 				_, err := s.wc.StartOrObserveWorkflowInstance(ctx, start)

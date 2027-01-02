@@ -97,8 +97,9 @@ func (s *service) DestroyConnector(
 		database.ConnectorStateActive,
 		database.ConnectorStateArchived:
 	case database.ConnectorStateDestroying:
-		// A prepared connector alone cannot authorize a fresh deadline when
-		// the original workflow has failed or its execution is missing.
+		// A retry may recover the active destroy task with its original
+		// deadline. If that execution is gone, return a conflict without
+		// starting another destroy with a fresh deadline.
 		start.ObserveOnly = true
 	default:
 		return nil, httperr.Conflict("connector cannot be destroyed in its current state")
