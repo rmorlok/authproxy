@@ -306,6 +306,42 @@ func TestSchemaIndexCapturedDialectDefaults(t *testing.T) {
 	}
 }
 
+// TestSchemaIndexRejectsLegacyDescriptions checks that a captured legacy
+// document cannot silently inherit the entry document's modern dialect.
+func TestSchemaIndexRejectsLegacyDescriptions(t *testing.T) {
+	const swaggerURI = "https://example.test/swagger.json"
+	const openAPIURI = "https://example.test/openapi.json"
+	const standaloneURI = "https://example.test/schema.json"
+	resolver, err := NewReferenceResolver(t.Context(), &Normalized{
+		Document: common.RawJSON(`{"openapi":"3.2.1"}`),
+		References: map[string]common.RawJSON{
+			swaggerURI:    common.RawJSON(`{"swagger":"2.0","definitions":{"Value":{"type":"integer"}}}`),
+			openAPIURI:    common.RawJSON(`{"openapi":"3.0.4","components":{"schemas":{"Value":{"type":"integer","nullable":true}}}}`),
+			standaloneURI: common.RawJSON(`{"openapi":"3.0.4","$defs":{"value":{"type":"string"}}}`),
+		},
+	}, testReferenceLimits())
+	require.NoError(t, err)
+	limits := SchemaReferenceLimits{MaxSchemas: 4, MaxIndexBytes: 1024}
+
+	// Both legacy description types require the legacy schema compiler.
+	for _, location := range []SchemaLocation{
+		{DocumentURI: swaggerURI, JSONPointer: "/definitions/Value"},
+		{DocumentURI: openAPIURI, JSONPointer: "/components/schemas/Value"},
+	} {
+		index, err := resolver.IndexSchemas(t.Context(), []SchemaLocation{location}, limits)
+		require.ErrorIs(t, err, ErrUnsupportedSchemaDialect)
+		require.Nil(t, index)
+	}
+
+	// An openapi annotation in a standalone schema does not set its dialect.
+	location := SchemaLocation{DocumentURI: standaloneURI, JSONPointer: "/$defs/value"}
+	index, err := resolver.IndexSchemas(t.Context(), []SchemaLocation{location}, limits)
+	require.NoError(t, err)
+	target, err := index.Lookup(t.Context(), location)
+	require.NoError(t, err)
+	require.Equal(t, openAPI32Dialect, target.Dialect)
+}
+
 // TestSchemaIndexRejectsIdentityConflicts ensures an identifier or anchor
 // cannot redirect lookup to a different source location.
 func TestSchemaIndexRejectsIdentityConflicts(t *testing.T) {

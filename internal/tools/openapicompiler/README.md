@@ -190,5 +190,24 @@ The bundle is a standalone validator schema. The caller must rebase its
 local pointers if embedding it in a larger schema resource.
 
 Bundling limits reference edges, total materialized target data, and output
-bytes. It requires no network or file access. OpenAPI 3.1 and 3.2 bundling uses
-a separate path to preserve schema resource and dynamic reference scope.
+bytes. It requires no network or file access.
+
+## Bundle static OpenAPI 3.1 and 3.2 references
+
+`BundleModernSchema` takes one schema location and a source resolver with
+all referenced schema roots indexed. The same `$ref` can point to different
+targets in different `$id` resources. For example, `#value` inside `words.json`
+can resolve to a string schema, while `#value` inside `counts.json` resolves
+to an integer schema. Both lookups use the original resource scopes.
+
+The output is one standalone JSON Schema 2020-12 resource. The compiler
+rewrites static links to local JSON Pointers and removes resource IDs and
+anchors from the copied schemas. It reuses existing output locations, adds
+new targets under `$defs`, and preserves neighboring assertions on `$ref`
+objects. Recursive links stay as references. Example and default data remain
+opaque. Source identifiers and locations remain available in the capture.
+
+Schemas with `$dynamicRef` return an unsupported-schema error. Supporting
+dynamic references requires the validator to preserve anchor scope across
+embedded resource boundaries. Static references can still select a target
+that declares `$dynamicAnchor`.

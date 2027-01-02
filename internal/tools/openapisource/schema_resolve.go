@@ -78,14 +78,19 @@ type indexedSchema struct {
 
 // Lookup returns an indexed schema by its physical location and preserves
 // the dialect and reference base it inherited there.
-func (r *SchemaReferenceResolver) Lookup(ctx context.Context, location SchemaLocation) (*SchemaTarget, error) {
+func (r *SchemaReferenceResolver) Lookup(
+	ctx context.Context,
+	location SchemaLocation,
+) (*SchemaTarget, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
+
 	document, err := r.documents.documentByURI(location.DocumentURI)
 	if err != nil {
 		return nil, err
 	}
+
 	return r.lookup(ctx, schemaLocation{document, location.JSONPointer})
 }
 
@@ -99,48 +104,94 @@ func (r *SchemaReferenceResolver) Resolve(
 	from SchemaLocation,
 	reference string,
 ) (*SchemaTarget, error) {
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-
-	document, err := r.documents.documentByURI(from.DocumentURI)
-	if err != nil {
-		return nil, err
-	}
-
-	schema, ok := r.schemas[schemaLocation{document, from.JSONPointer}]
-	if !ok {
-		return nil, ErrReferenceTargetNotFound
-	}
-
-	ref, err := parseReferenceURI(reference)
-	if err != nil {
-		return nil, err
-	}
-
-	resolved, err := resolveDocumentURI(schema.scope.base, ref)
-	if err != nil {
-		return nil, err
-	}
-
-	scope := schema.scope
-	if resolved.IsAbs() {
-		scope, err = r.scopeByURI(resolved)
-		if err != nil {
-			return nil, err
-		}
-	}
-
-	target, err := scope.targetLocation(ctx, resolved.Fragment)
+	target, err := r.resolveLocation(ctx, from, reference)
 	if err != nil {
 		return nil, err
 	}
 	return r.lookup(ctx, target)
 }
 
+// ResolveLocation follows a static schema reference without serializing its
+// target. The returned physical location is suitable for Lookup and remains
+// the same when different reference spellings reach the same schema.
+func (r *SchemaReferenceResolver) ResolveLocation(
+	ctx context.Context,
+	from SchemaLocation,
+	reference string,
+) (SchemaLocation, error) {
+	target, err := r.resolveLocation(ctx, from, reference)
+	if err != nil {
+		return SchemaLocation{}, err
+	}
+
+	return SchemaLocation{
+		DocumentURI: target.document.uri,
+		JSONPointer: target.pointer,
+	}, nil
+}
+
+// resolveLocation selects an indexed target using the source schema's base
+// and the destination resource's pointer or anchor table.
+func (r *SchemaReferenceResolver) resolveLocation(
+	ctx context.Context,
+	from SchemaLocation,
+	reference string,
+) (schemaLocation, error) {
+	if err := ctx.Err(); err != nil {
+		return schemaLocation{}, err
+	}
+
+	document, err := r.documents.documentByURI(from.DocumentURI)
+	if err != nil {
+		return schemaLocation{}, err
+	}
+
+	schema, ok := r.schemas[schemaLocation{document, from.JSONPointer}]
+	if !ok {
+		return schemaLocation{}, ErrReferenceTargetNotFound
+	}
+
+	ref, err := parseReferenceURI(reference)
+	if err != nil {
+		return schemaLocation{}, err
+	}
+
+	scope := schema.scope
+	fragment := ref.Fragment
+
+	// Empty and fragment-only references already address the lexical scope.
+	// Avoid rebuilding its URI on every local link in a large resource.
+	if reference != "" && !strings.HasPrefix(reference, "#") {
+		resolved, err := resolveDocumentURI(scope.base, ref)
+		if err != nil {
+			return schemaLocation{}, err
+		}
+		if resolved.IsAbs() {
+			scope, err = r.scopeByURI(resolved)
+			if err != nil {
+				return schemaLocation{}, err
+			}
+		}
+		fragment = resolved.Fragment
+	}
+
+	target, err := scope.targetLocation(ctx, fragment)
+	if err != nil {
+		return schemaLocation{}, err
+	}
+	if _, ok := r.schemas[target]; !ok {
+		return schemaLocation{}, ErrReferenceTargetNotFound
+	}
+
+	return target, nil
+}
+
 // lookup serializes one schema from the immutable index. The resulting JSON
 // can be modified by the caller without changing captured source data.
-func (r *SchemaReferenceResolver) lookup(ctx context.Context, target schemaLocation) (*SchemaTarget, error) {
+func (r *SchemaReferenceResolver) lookup(
+	ctx context.Context,
+	target schemaLocation,
+) (*SchemaTarget, error) {
 	indexed, ok := r.schemas[target]
 	if !ok {
 		return nil, ErrReferenceTargetNotFound

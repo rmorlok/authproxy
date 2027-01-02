@@ -11,14 +11,6 @@ import (
 	"github.com/rmorlok/authproxy/internal/tools/openapisource"
 )
 
-// LegacySchemaBundleLimits bounds the work required to bundle one schema.
-// JSON limits depth and values per target. Its MaxBytes charges all resolved
-// target JSON and copied location text, and separately caps the final bundle.
-type LegacySchemaBundleLimits struct {
-	JSON          common.JSONDecodeLimits
-	MaxReferences int // Total schema reference edges, including repeated links.
-}
-
 // BundleLegacySchema converts a selected Swagger 2.0 or OpenAPI 3.0 schema
 // into a self-contained JSON Schema 2020-12 value. It resolves legacy refs
 // from their original documents in the capture and assigns generated local
@@ -29,7 +21,7 @@ func BundleLegacySchema(
 	ctx context.Context,
 	resolver *openapisource.ReferenceResolver,
 	root openapisource.SchemaLocation,
-	limits LegacySchemaBundleLimits,
+	limits SchemaBundleLimits,
 ) (common.RawJSON, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -39,8 +31,7 @@ func BundleLegacySchema(
 		return nil, errors.New("OpenAPI schema bundling requires a source resolver")
 	}
 
-	if limits.JSON.MaxBytes <= 0 || limits.JSON.MaxDepth <= 0 ||
-		limits.JSON.MaxValues <= 0 || limits.MaxReferences <= 0 {
+	if !limits.valid() {
 		return nil, errors.New("invalid OpenAPI schema bundling limits")
 	}
 
