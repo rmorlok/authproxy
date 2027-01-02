@@ -30,6 +30,13 @@
     "js-cookie": "^3.0.7",
     "dompurify": "^3.5.1",
     "papaparse": "^5.7.1",
-    "react-router": "^7.18.7"
+    "react-router": "^7.18.7",
+    "@opentelemetry/core": "^2.8.0",
+    "i18next": "^26.3.4",
+    "moment": "^2.31.0",
+    "protobufjs": "^7.6.6",
+    "semver": "^7.8.6",
+    "ua-parser-js": "^1.0.42",
+    "uuid": "^11.1.1"
   }
 }
