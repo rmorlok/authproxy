@@ -432,7 +432,7 @@ func (s *service) updateResourceNameAndSelfLabels(
 				if errors.Is(err, sql.ErrNoRows) {
 					return ErrNotFound
 				}
-				
+
 				return fmt.Errorf("failed to read %s before rename: %w", table, err)
 			}
 		}

@@ -5963,7 +5963,8 @@ paths:
     post:
       consumes:
       - application/json
-      description: Start a workflow that disconnects all connections for a connector
+      description: Start or join the active workflow that disconnects all connections
+        for a connector
       parameters:
       - description: Connector UUID
         in: path
@@ -5997,6 +5998,10 @@ paths:
             $ref: '#/definitions/routes.ErrorResponse'
         "404":
           description: Not Found
+          schema:
+            $ref: '#/definitions/routes.ErrorResponse'
+        "409":
+          description: Conflict
           schema:
             $ref: '#/definitions/routes.ErrorResponse'
         "500":

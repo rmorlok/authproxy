@@ -474,6 +474,8 @@ func (s *service) CreateActor(ctx context.Context, a *Actor) error {
 	})
 }
 
+// UpsertActor creates or updates an actor by ID or by namespace and external
+// ID. It records any resource changes in the same transaction.
 func (s *service) UpsertActor(ctx context.Context, d IActorData) (*Actor, error) {
 	if d == nil {
 		return nil, errors.New("actor is nil")
@@ -502,17 +504,12 @@ func (s *service) UpsertActor(ctx context.Context, d IActorData) (*Actor, error)
 	var result *Actor
 
 	err := s.transactionWithResourceChanges(ctx, func(tx *sql.Tx, changes *resourceChangeRecorder) error {
+		// Lock before comparing the authenticated caller with the stored actor.
+		// Otherwise a workflow worker can take SQLite's write lock after our
+		// read, and upgrading that snapshot to update the actor fails with BUSY.
+		// Both unique keys include tombstones, which still reserve the identity.
 		var existingActor Actor
-		err := s.sq.
-			Select(existingActor.cols()...).
-			From(ActorTable).
-			Where(lookupCond).
-			// Lock the row so a concurrent label or annotation write can't land
-			// between this read and the full-row rewrite below, which would
-			// overwrite it and compare against a stale snapshot.
-			Suffix(s.optionalRowLockClause(rowLockForNoKeyUpdate)).
-			RunWith(tx).
-			QueryRow().
+		err := s.lockRow(ctx, tx, ActorTable, lookupCond, rowLockForNoKeyUpdate, existingActor.cols()...).
 			Scan(existingActor.fields()...)
 		if err != nil {
 			if errors.Is(err, sql.ErrNoRows) {

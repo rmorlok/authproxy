@@ -3669,7 +3669,7 @@ const docTemplateadmin_api = `{
         },
         "/connectors/{id}/_disconnectAll": {
             "post": {
-                "description": "Start a workflow that disconnects all connections for a connector",
+                "description": "Start or join the active workflow that disconnects all connections for a connector",
                 "consumes": [
                     "application/json"
                 ],
@@ -3725,6 +3725,12 @@ const docTemplateadmin_api = `{
                     },
                     "404": {
                         "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/routes.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict",
                         "schema": {
                             "$ref": "#/definitions/routes.ErrorResponse"
                         }

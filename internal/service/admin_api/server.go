@@ -187,6 +187,15 @@ func GetGinServer(
 		authService,
 		dm.GetCoreService(),
 	)
+	// Action callers poll their actor-bound task even after the target is
+	// gone. Queue monitoring has separate administrative permissions.
+	routesTasks := common_routes.NewTaskRoutes(
+		dm.GetConfig(),
+		authService,
+		dm.GetEncryptService(),
+		dm.GetAsyncInspector(),
+		dm.GetWorkflowRuntime().Client(),
+	)
 	routesTaskMonitoring := common_routes.NewTaskMonitoringRoutes(
 		dm.GetConfig(),
 		authService,
@@ -225,6 +234,7 @@ func GetGinServer(
 	routesRequestEvents.Register(api)
 	routesResourceEvents.Register(api)
 	routesActors.Register(api)
+	routesTasks.Register(api)
 	routesTaskMonitoring.Register(api)
 	routesWorkflowMonitoring.Register(api)
 	routesNotifications.Register(api)

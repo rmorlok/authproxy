@@ -11,7 +11,6 @@ import (
 
 	"github.com/cschleiden/go-workflows/backend"
 	"github.com/cschleiden/go-workflows/backend/history"
-	"github.com/cschleiden/go-workflows/client"
 	wfcore "github.com/cschleiden/go-workflows/core"
 	wflib "github.com/cschleiden/go-workflows/workflow"
 	"github.com/rmorlok/authproxy/internal/apgin"
@@ -32,17 +31,15 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+// fakeTaskWorkflowClient records which execution a task token resolved to.
 type fakeTaskWorkflowClient struct {
-	state      wfcore.WorkflowInstanceState
-	history    []*history.Event
-	err        error
-	historyErr error
+	state              wfcore.WorkflowInstanceState
+	history            []*history.Event
+	err                error
+	historyErr         error
+	purgeOnHistoryRead bool
 
 	requestedInstance *wflib.Instance
-}
-
-func (f *fakeTaskWorkflowClient) CreateWorkflowInstance(ctx context.Context, options client.WorkflowInstanceOptions, workflow wflib.Workflow, args ...any) (*wflib.Instance, error) {
-	return nil, errors.New("not implemented")
 }
 
 func (f *fakeTaskWorkflowClient) GetWorkflowInstanceState(ctx context.Context, instance *wflib.Instance) (wfcore.WorkflowInstanceState, error) {
@@ -50,8 +47,14 @@ func (f *fakeTaskWorkflowClient) GetWorkflowInstanceState(ctx context.Context, i
 	return f.state, f.err
 }
 
+// GetWorkflowInstanceHistory can simulate retention removing the execution
+// between the status query and this history lookup.
 func (f *fakeTaskWorkflowClient) GetWorkflowInstanceHistory(ctx context.Context, instance *wflib.Instance, lastSequenceID *int64) ([]*history.Event, error) {
 	f.requestedInstance = instance
+	if f.purgeOnHistoryRead {
+		f.err = backend.ErrInstanceNotFound
+		return nil, nil
+	}
 	return f.history, f.historyErr
 }
 
@@ -440,6 +443,22 @@ func TestTasks(t *testing.T) {
 			req, err := tu.AuthUtil.NewSignedRequestForActorExternalId(http.MethodGet, "/tasks/"+encryptedTaskInfo, nil, "root", "some-actor", aschema.NoPermissions())
 			require.NoError(t, err)
 
+			tu.Gin.ServeHTTP(w, req)
+			require.Equal(t, http.StatusNotFound, w.Code)
+		})
+
+		t.Run("workflow purged between state and history reads", func(t *testing.T) {
+			// A failed workflow whose history has expired must not appear successful.
+			tu := setup(t, nil)
+			tu.WorkflowClient.state = wfcore.WorkflowInstanceStateFinished
+			tu.WorkflowClient.purgeOnHistoryRead = true
+			req, err := tu.AuthUtil.NewSignedRequestForActorExternalId(
+				http.MethodGet, "/tasks/"+workflowToken(t, tu, nil), nil, "root", "owner", aschema.NoPermissions(),
+			)
+			require.NoError(t, err)
+
+			// The same missing-task response applies as when the first lookup fails.
+			w := httptest.NewRecorder()
 			tu.Gin.ServeHTTP(w, req)
 			require.Equal(t, http.StatusNotFound, w.Code)
 		})

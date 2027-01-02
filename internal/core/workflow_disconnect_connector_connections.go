@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/cschleiden/go-workflows/client"
 	"github.com/cschleiden/go-workflows/registry"
 	wflib "github.com/cschleiden/go-workflows/workflow"
 	"github.com/rmorlok/authproxy/internal/apid"
@@ -30,29 +29,35 @@ type disconnectConnectorConnectionsWorkflowInputV1 struct {
 	Timeout     time.Duration `json:"timeout"`     // Maximum time before remaining child disconnects are forced terminal.
 }
 
-func (s *service) startDisconnectConnectorConnectionsWorkflow(
-	ctx context.Context,
+// disconnectConnectorConnectionsStart identifies a single connector across
+// retries. The first caller's timeout remains part of the persisted input.
+func disconnectConnectorConnectionsStart(
 	connectorID apid.ID,
 	opts iface.ConnectorLifecycleOptions,
-) (*wflib.Instance, error) {
-	return s.wc.CreateWorkflowInstance(ctx, client.WorkflowInstanceOptions{
-		InstanceID: disconnectConnectorConnectionsWorkflowInstanceID(connectorID),
-		Queue:      apworkflows.DefaultQueue,
-	}, WorkflowNameDisconnectConnectorConnectionsV1, disconnectConnectorConnectionsWorkflowInputV1{
-		ConnectorID: connectorID,
-		Timeout:     opts.Timeout,
-	})
+) apworkflows.WorkflowStart {
+	return apworkflows.NewWorkflowStart(
+		disconnectConnectorConnectionsWorkflowInstanceID(connectorID),
+		WorkflowNameDisconnectConnectorConnectionsV1,
+		disconnectConnectorConnectionsWorkflowInputV1{
+			ConnectorID: connectorID,
+			Timeout:     opts.Timeout,
+		},
+		func(original, requested disconnectConnectorConnectionsWorkflowInputV1) bool {
+			return original.ConnectorID == requested.ConnectorID
+		},
+	)
 }
 
-// disconnectConnectorConnectionsWorkflowInstanceID computes the id used for the disconnect connector
-// connections workflow. This is specific to the connector id, so multiple invocations will result in
-// same id. If the workflow is already running, this will return an error. If the workflow had finished
-// previously and is then re-run, that will be allowed and be a new execution id.
+// disconnectConnectorConnectionsWorkflowInstanceID is stable across requests
+// and child workflow starts. Each new run gets a distinct execution ID.
 func disconnectConnectorConnectionsWorkflowInstanceID(connectorID apid.ID) string {
 	return fmt.Sprintf("%s:%s", WorkflowNameDisconnectConnectorConnectionsV1, connectorID)
 }
 
-func disconnectConnectorConnectionsWorkflowV1(ctx wflib.Context, input disconnectConnectorConnectionsWorkflowInputV1) error {
+func disconnectConnectorConnectionsWorkflowV1(
+	ctx wflib.Context,
+	input disconnectConnectorConnectionsWorkflowInputV1,
+) error {
 	connectionIDs, err := wflib.ExecuteActivity[[]apid.ID](
 		ctx,
 		wflib.DefaultActivityOptions,
@@ -154,7 +159,10 @@ func disconnectConnectorConnectionChildTimeout(parentTimeout time.Duration) time
 
 // listDisconnectConnectorConnectionsV1 is the activity to list all connections that are relevant to
 // disconnecting a connector
-func (s *service) listDisconnectConnectorConnectionsV1(ctx context.Context, connectorID apid.ID) ([]apid.ID, error) {
+func (s *service) listDisconnectConnectorConnectionsV1(
+	ctx context.Context,
+	connectorID apid.ID,
+) ([]apid.ID, error) {
 	log := s.logger.With(
 		"workflow", WorkflowNameDisconnectConnectorConnectionsV1,
 		"activity", ActivityNameDisconnectConnectorConnectionsListConnectionsV1,
@@ -187,15 +195,20 @@ func (s *service) listDisconnectConnectorConnectionsV1(ctx context.Context, conn
 			}
 			return pagination.Continue, nil
 		})
+
 	if err != nil {
 		return nil, err
 	}
+
 	return connectionIDs, nil
 }
 
 // forceRemainingDisconnectConnectorConnectionsV1 is the activity to force connections to the disconnected state
 // if they failed to disconnect within the time allowed.
-func (s *service) forceRemainingDisconnectConnectorConnectionsV1(ctx context.Context, connectionIDs []apid.ID) error {
+func (s *service) forceRemainingDisconnectConnectorConnectionsV1(
+	ctx context.Context,
+	connectionIDs []apid.ID,
+) error {
 	log := s.logger.With(
 		"workflow", WorkflowNameDisconnectConnectorConnectionsV1,
 		"activity", ActivityNameDisconnectConnectorConnectionsForceRemainingV1,
@@ -213,11 +226,16 @@ func (s *service) forceRemainingDisconnectConnectorConnectionsV1(ctx context.Con
 			return err
 		}
 
-		if err := s.db.SetConnectionState(ctx, id, database.ConnectionStateDisconnected); err != nil && !errors.Is(err, database.ErrNotFound) {
+		if err := s.db.SetConnectionState(
+			ctx,
+			id,
+			database.ConnectionStateDisconnected,
+		); err != nil && !errors.Is(err, database.ErrNotFound) {
 			log.Error("failed to set connection state to disconnected", "connectionID", id, "error", err)
 			return err
 		}
-		if err := s.db.DeleteConnection(ctx, id); err != nil && !errors.Is(err, database.ErrNotFound) {
+		if err := s.db.DeleteConnection(ctx, id); err != nil &&
+			!errors.Is(err, database.ErrNotFound) {
 			log.Error("failed to delete connection", "connectionID", id, "error", err)
 			return err
 		}

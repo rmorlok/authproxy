@@ -33,6 +33,14 @@ type migrationRouteWorkflowClient struct {
 	err     error
 }
 
+// StartOrObserveWorkflowInstance rejects attempts to join a migration, which
+// must still return a conflict for a duplicate request.
+func (c *migrationRouteWorkflowClient) StartOrObserveWorkflowInstance(
+	context.Context, apworkflows.WorkflowStart,
+) (*workflow.Instance, error) {
+	panic("unexpected start-or-observe for ToolSet migration")
+}
+
 // CreateWorkflowInstance captures each enqueue and returns a trackable instance
 // or the configured backend error.
 func (c *migrationRouteWorkflowClient) CreateWorkflowInstance(

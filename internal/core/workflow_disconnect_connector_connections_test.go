@@ -3,6 +3,7 @@ package core
 import (
 	"context"
 	"errors"
+	"net/http"
 	"testing"
 	"time"
 
@@ -11,6 +12,7 @@ import (
 	wflib "github.com/cschleiden/go-workflows/workflow"
 	"github.com/rmorlok/authproxy/internal/apid"
 	"github.com/rmorlok/authproxy/internal/core/iface"
+	"github.com/rmorlok/authproxy/internal/httperr"
 	apworkflows "github.com/rmorlok/authproxy/internal/workflows"
 	testifymock "github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
@@ -221,6 +223,37 @@ func TestRegisterDisconnectConnectorConnectionsWorkflowV1DurableNames(t *testing
 	require.NoError(t, err)
 }
 
+// TestDisconnectConnectorConnectionsStartFailure checks that a missing client
+// or failed admission cannot produce a task token for an unconfirmed execution.
+func TestDisconnectConnectorConnectionsStartFailure(t *testing.T) {
+	ctx := t.Context()
+	id := apid.New(apid.PrefixConnector)
+	opts := iface.ConnectorLifecycleOptions{Timeout: time.Minute}
+
+	// An unavailable backend cannot issue a new task or authorize a join.
+	svc := &service{}
+	task, err := svc.DisconnectConnectorConnections(ctx, id, opts)
+	require.ErrorContains(t, err, "workflow client is not configured")
+	require.Nil(t, task)
+
+	unavailable := errors.New("unavailable")
+	starter := &fakeDisconnectWorkflowClient{err: unavailable}
+	svc.wc = starter
+	task, err = svc.DisconnectConnectorConnections(ctx, id, opts)
+	require.ErrorIs(t, err, unavailable)
+	require.Nil(t, task)
+
+	// A colliding ID must not expose a different target's execution.
+	starter.err = apworkflows.ErrWorkflowTargetMismatch
+	task, err = svc.DisconnectConnectorConnections(ctx, id, opts)
+	var conflict *httperr.Error
+	require.ErrorAs(t, err, &conflict)
+	require.Equal(t, http.StatusConflict, conflict.Status)
+	require.Nil(t, task)
+}
+
+// TestDisconnectConnectorConnectionsStartsWorkflow checks the stable ID
+// and the proposed input sent to the shared workflow starter.
 func TestDisconnectConnectorConnectionsStartsWorkflow(t *testing.T) {
 	ctx := context.Background()
 	connectorID := apid.New(apid.PrefixConnector)
