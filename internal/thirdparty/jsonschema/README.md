@@ -40,3 +40,12 @@ their context error. The engine charges its own work. Callers supply resource
 loading policy and manage time and I/O within any custom keyword, format, or
 loader callbacks they register. `Compile` and `Validate` use the original
 entry points for callers that choose their own policies.
+
+## Dynamic references
+
+In Draft 2020-12, each schema resource owns its dynamic anchors. Subschemas
+share their resource's anchor table, and an embedded `$id` starts a separate
+table. For a `$dynamicRef` that initially selects a dynamic anchor, evaluation
+checks the active validation path from outermost to innermost and uses the
+first resource with that anchor name. A `$dynamicRef` that selects a JSON
+Pointer uses the resolved target directly. [JSON Schema 2020-12 core](https://json-schema.org/draft/2020-12/json-schema-core#section-8.2.3.2)

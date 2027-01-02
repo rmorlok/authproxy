@@ -1,4 +1,5 @@
-// Modified by AuthProxy to meter resource discovery and reference resolution.
+// Modified by AuthProxy to meter resource discovery and reference resolution
+// and to identify the owner of dynamic anchor declarations.
 package jsonschema
 
 import (
@@ -19,6 +20,10 @@ type resource struct {
 	draft        *Draft
 	subresources map[string]*resource // key is floc. only applicable for root resource
 	schema       *Schema
+
+	// dynamicAnchors belongs to the document root or an embedded $id
+	// resource. Every compiled schema in that resource shares this table.
+	dynamicAnchors map[string]*Schema
 }
 
 func (r *resource) String() string {
@@ -190,13 +195,15 @@ func (r *resource) resolveFragment(c *Compiler, sr *resource, f string) (*resour
 	return res, nil
 }
 
-// baseURL finds the nearest resource ancestor with a canonical URL.
-func (r *resource) baseURL(work *workMeter, floc string) string {
+// resourceRoot finds the nearest schema resource, including the schema at
+// floc if it declares its own identifier. Pointers distinguish resources
+// independently of their physical nesting or retrieval aliases.
+func (r *resource) resourceRoot(work *workMeter, floc string) *resource {
 	for {
 		work.charge(len(floc))
 		if sr, ok := r.subresources[floc]; ok {
 			if sr.url != "" {
-				return sr.url
+				return sr
 			}
 		}
 		slash := strings.LastIndexByte(floc, '/')
@@ -205,7 +212,12 @@ func (r *resource) baseURL(work *workMeter, floc string) string {
 		}
 		floc = floc[:slash]
 	}
-	return r.url
+	return r
+}
+
+// baseURL returns the canonical URL of the nearest schema resource.
+func (r *resource) baseURL(work *workMeter, floc string) string {
+	return r.resourceRoot(work, floc).url
 }
 
 // url helpers ---
