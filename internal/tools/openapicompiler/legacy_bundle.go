@@ -34,26 +34,33 @@ func BundleLegacySchema(
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
+
 	if resolver == nil {
 		return nil, errors.New("OpenAPI schema bundling requires a source resolver")
 	}
+
 	if limits.JSON.MaxBytes <= 0 || limits.JSON.MaxDepth <= 0 ||
 		limits.JSON.MaxValues <= 0 || limits.MaxReferences <= 0 {
 		return nil, errors.New("invalid OpenAPI schema bundling limits")
 	}
-	if len(root.DocumentURI) > limits.JSON.MaxBytes || len(root.JSONPointer) > limits.JSON.MaxBytes {
+
+	if len(root.DocumentURI) > limits.JSON.MaxBytes ||
+		len(root.JSONPointer) > limits.JSON.MaxBytes {
 		return nil, openapisource.ErrReferenceResolutionLimit
 	}
+
 	version, err := resolver.OpenAPIVersion(root.DocumentURI)
 	if err != nil {
 		return nil, err
 	}
+
 	if version == "" && root.DocumentURI != "" {
 		version, err = resolver.OpenAPIVersion("")
 		if err != nil {
 			return nil, err
 		}
 	}
+
 	family, err := legacySchemaVersion(version)
 	if err != nil {
 		return nil, err
@@ -67,14 +74,25 @@ func BundleLegacySchema(
 		locations:           make(map[legacySchemaIdentity]string),
 		links:               make(map[legacySchemaLink]string),
 	}
+
 	// SchemaLocation contains a decoded JSON Pointer. Render it as a URI
 	// fragment so percent signs and other literal pointer characters survive.
-	fragment := url.URL{Fragment: root.JSONPointer}
-	target, identity, err := bundler.resolve(ctx, root.DocumentURI, fragment.String(), family)
+	fragment := url.URL{
+		Fragment: root.JSONPointer,
+	}
+
+	target, identity, err := bundler.resolve(
+		ctx,
+		root.DocumentURI,
+		fragment.String(),
+		family,
+	)
 	if err != nil {
 		return nil, err
 	}
+
 	bundler.locations[identity] = "#"
+
 	result, err := bundler.convert(ctx, target, identity.family)
 	if err != nil {
 		return nil, err
@@ -88,14 +106,21 @@ func BundleLegacySchema(
 			definition := bundler.pending[0]
 			bundler.pending[0] = legacySchemaDefinition{}
 			bundler.pending = bundler.pending[1:]
-			schema, err := bundler.convert(ctx, definition.target, definition.family)
+
+			schema, err := bundler.convert(
+				ctx,
+				definition.target,
+				definition.family,
+			)
 			if err != nil {
 				return nil, fmt.Errorf("bundle OpenAPI definition %s: %w", definition.name, err)
 			}
 			definitions[definition.name] = schema
 		}
+
 		result["$defs"] = definitions
 	}
+
 	return encodeSchemaJSON(ctx, result, limits.JSON.MaxBytes)
 }
 
@@ -145,6 +170,7 @@ func (b *legacySchemaBundler) resolve(
 	if err != nil {
 		return nil, legacySchemaIdentity{}, fmt.Errorf("resolve legacy OpenAPI schema: %w", err)
 	}
+
 	if err := chargeCompilerBytes(
 		&b.remainingBytes,
 		len(target.Value),
@@ -154,19 +180,25 @@ func (b *legacySchemaBundler) resolve(
 	); err != nil {
 		return nil, legacySchemaIdentity{}, err
 	}
+
 	version, err := b.resolver.OpenAPIVersion(target.DocumentURI)
 	if err != nil {
 		return nil, legacySchemaIdentity{}, err
 	}
+
 	if version != "" {
 		family, err = legacySchemaVersion(version)
 		if err != nil {
 			return nil, legacySchemaIdentity{}, err
 		}
 	}
+
 	return target, legacySchemaIdentity{
-		SchemaLocation: openapisource.SchemaLocation{DocumentURI: target.DocumentURI, JSONPointer: target.JSONPointer},
-		family:         family,
+		SchemaLocation: openapisource.SchemaLocation{
+			DocumentURI: target.DocumentURI,
+			JSONPointer: target.JSONPointer,
+		},
+		family: family,
 	}, nil
 }
 
@@ -181,36 +213,67 @@ func (b *legacySchemaBundler) convert(
 	if err != nil {
 		return nil, err
 	}
-	if err := convertLegacySchemaNode(ctx, value, family, func(reference string) (string, error) {
-		return b.rewrite(ctx, legacySchemaLink{documentURI: target.DocumentURI, reference: reference, family: family})
-	}); err != nil {
+
+	if err := convertLegacySchemaNode(
+		ctx,
+		value,
+		family,
+		func(reference string) (string, error) {
+			return b.rewrite(
+				ctx,
+				legacySchemaLink{
+					documentURI: target.DocumentURI,
+					reference:   reference,
+					family:      family,
+				},
+			)
+		},
+	); err != nil {
 		return nil, err
 	}
+
 	return value.(map[string]any), nil // Legacy conversion admits objects only.
 }
 
 // rewrite maps a schema link to a generated local reference. Assigning the
 // pointer before the target is converted breaks traversal cycles.
-func (b *legacySchemaBundler) rewrite(ctx context.Context, link legacySchemaLink) (string, error) {
+func (b *legacySchemaBundler) rewrite(
+	ctx context.Context,
+	link legacySchemaLink,
+) (string, error) {
 	if b.remainingReferences == 0 {
 		return "", openapisource.ErrReferenceResolutionLimit
 	}
+
 	b.remainingReferences--
+
 	if local, exists := b.links[link]; exists {
 		return local, nil
 	}
 
-	target, identity, err := b.resolve(ctx, link.documentURI, link.reference, link.family)
+	target, identity, err := b.resolve(
+		ctx,
+		link.documentURI,
+		link.reference,
+		link.family,
+	)
 	if err != nil {
 		return "", err
 	}
+
 	local, exists := b.locations[identity]
 	if !exists {
 		name := "schema" + strconv.Itoa(len(b.locations))
 		local = "#/$defs/" + name
 		b.locations[identity] = local
-		b.pending = append(b.pending, legacySchemaDefinition{target: target, family: identity.family, name: name})
+		b.pending = append(b.pending, legacySchemaDefinition{
+			target: target,
+			family: identity.family,
+			name:   name,
+		})
 	}
+
 	b.links[link] = local
+
 	return local, nil
 }
