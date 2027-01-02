@@ -32,7 +32,8 @@ func BundleModernSchema(
 	if !limits.valid() {
 		return nil, errors.New("invalid OpenAPI schema bundling limits")
 	}
-	if len(root.DocumentURI) > limits.JSON.MaxBytes || len(root.JSONPointer) > limits.JSON.MaxBytes {
+	if len(root.DocumentURI) > limits.JSON.MaxBytes ||
+		len(root.JSONPointer) > limits.JSON.MaxBytes {
 		return nil, openapisource.ErrReferenceResolutionLimit
 	}
 
@@ -92,31 +93,51 @@ type modernSchemaBundler struct {
 
 // load obtains a private schema tree and charges the target JSON and location
 // text before decoding. It returns the canonical physical source location.
-func (b *modernSchemaBundler) load(ctx context.Context, location openapisource.SchemaLocation) (any, openapisource.SchemaLocation, error) {
+func (b *modernSchemaBundler) load(
+	ctx context.Context,
+	location openapisource.SchemaLocation,
+) (any, openapisource.SchemaLocation, error) {
+
 	target, err := b.resolver.Lookup(ctx, location)
 	if err != nil {
 		return nil, openapisource.SchemaLocation{}, fmt.Errorf("read modern OpenAPI schema: %w", err)
 	}
+
 	if err := chargeCompilerBytes(
 		&b.remainingBytes,
-		len(target.Value), len(target.DocumentURI), len(target.BaseURI), len(target.JSONPointer),
+		len(target.Value),
+		len(target.DocumentURI),
+		len(target.BaseURI),
+		len(target.JSONPointer),
 	); err != nil {
 		return nil, openapisource.SchemaLocation{}, err
 	}
+
 	value, err := decodeSchemaJSON(ctx, target.Value, b.decodeLimits)
-	return value, openapisource.SchemaLocation{DocumentURI: target.DocumentURI, JSONPointer: target.JSONPointer}, err
+	return value, openapisource.SchemaLocation{
+		DocumentURI: target.DocumentURI,
+		JSONPointer: target.JSONPointer,
+	}, err
 }
 
 // prepare records source positions and normalizes a copied subtree. Resource
 // IDs and anchors belong to the source index. The output is a single schema
 // resource, so only its root can retain a native dialect declaration.
-func (b *modernSchemaBundler) prepare(ctx context.Context, value any, source openapisource.SchemaLocation, pointer string, root bool) error {
+func (b *modernSchemaBundler) prepare(
+	ctx context.Context,
+	value any,
+	source openapisource.SchemaLocation,
+	pointer string,
+	root bool,
+) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+
 	if _, exists := b.locations[source]; !exists {
 		b.locations[source] = pointer
 	}
+
 	schema, ok := value.(map[string]any)
 	if !ok {
 		if _, boolean := value.(bool); boolean {
@@ -124,35 +145,57 @@ func (b *modernSchemaBundler) prepare(ctx context.Context, value any, source ope
 		}
 		return openapisource.ErrInvalidSchemaLocation
 	}
+
 	if err := normalizeModernSchemaObject(schema, root); err != nil {
 		return err
 	}
+
 	if _, dynamic := schema["$dynamicRef"]; dynamic {
 		return fmt.Errorf("$dynamicRef: %w", ErrUnsupportedModernSchema)
 	}
+
 	delete(schema, "$id")
 	delete(schema, "$anchor")
 	delete(schema, "$dynamicAnchor")
+
 	if pointer != "" {
 		delete(schema, "$schema")
 	}
+
 	if raw, present := schema["$ref"]; present {
 		reference, ok := raw.(string)
 		if !ok {
 			return errors.New("modern OpenAPI schema $ref must be a string")
 		}
+
 		if b.remainingReferences == 0 {
 			return openapisource.ErrReferenceResolutionLimit
 		}
+
 		b.remainingReferences--
-		b.pending = append(b.pending, modernSchemaLink{source: source, reference: reference, schema: schema})
+		b.pending = append(b.pending, modernSchemaLink{
+			source:    source,
+			reference: reference,
+			schema:    schema,
+		})
 	}
+
 	return openapisource.VisitSchemaChildren(schema, func(suffix string, child any) error {
 		// Charge each copy before building a full pointer for a descendant.
-		if err := chargeCompilerBytes(&b.remainingBytes, len(source.JSONPointer), len(pointer), len(suffix), len(suffix)); err != nil {
+		if err := chargeCompilerBytes(
+			&b.remainingBytes,
+			len(source.JSONPointer),
+			len(pointer),
+			len(suffix),
+			len(suffix),
+		); err != nil {
 			return err
 		}
-		location := openapisource.SchemaLocation{DocumentURI: source.DocumentURI, JSONPointer: source.JSONPointer + suffix}
+
+		location := openapisource.SchemaLocation{
+			DocumentURI: source.DocumentURI,
+			JSONPointer: source.JSONPointer + suffix,
+		}
 		return b.prepare(ctx, child, location, pointer+suffix, false)
 	})
 }
@@ -164,6 +207,7 @@ func (b *modernSchemaBundler) rewrite(ctx context.Context, link modernSchemaLink
 	if err != nil {
 		return fmt.Errorf("resolve modern OpenAPI schema: %w", err)
 	}
+
 	pointer, exists := b.locations[target]
 	if !exists {
 		pointer, err = b.addDefinition(ctx, target)
@@ -174,22 +218,30 @@ func (b *modernSchemaBundler) rewrite(ctx context.Context, link modernSchemaLink
 
 	// The output pointer uses decoded RFC 6901 syntax. Escape it as a URI
 	// fragment to preserve names that contain percent signs or spaces.
-	fragment := url.URL{Fragment: pointer}
+	fragment := url.URL{
+		Fragment: pointer,
+	}
 	reference := "#" + fragment.EscapedFragment()
 	if err := chargeCompilerBytes(&b.remainingBytes, len(reference)); err != nil {
 		return err
 	}
+
 	link.schema["$ref"] = reference
+
 	return nil
 }
 
 // addDefinition copies a newly reached subtree into root $defs, skipping
 // any generated name already occupied by an authored definition.
-func (b *modernSchemaBundler) addDefinition(ctx context.Context, target openapisource.SchemaLocation) (string, error) {
+func (b *modernSchemaBundler) addDefinition(
+	ctx context.Context,
+	target openapisource.SchemaLocation,
+) (string, error) {
 	value, source, err := b.load(ctx, target)
 	if err != nil {
 		return "", err
 	}
+
 	var name string
 	for {
 		b.nextDefinition++
@@ -198,16 +250,22 @@ func (b *modernSchemaBundler) addDefinition(ctx context.Context, target openapis
 			break
 		}
 	}
+
 	pointer := "/$defs/" + name
+
 	if err := chargeCompilerBytes(&b.remainingBytes, len(pointer)); err != nil {
 		return "", err
 	}
+
 	if err := b.prepare(ctx, value, source, pointer, true); err != nil {
 		return "", err
 	}
+
 	if b.definitions == nil {
 		b.definitions = make(map[string]any)
 	}
+
 	b.definitions[name] = value
+
 	return pointer, nil
 }
