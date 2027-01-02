@@ -25,7 +25,10 @@ func (s *service) DisconnectConnectorConnections(
 	if id == apid.Nil {
 		return nil, httperr.BadRequest("connector id is required")
 	}
-	return s.startOrObserveWorkflowTask(ctx, disconnectConnectorConnectionsStart(id, opts))
+	return s.startOrObserveWorkflowTask(
+		ctx,
+		disconnectConnectorConnectionsStart(id, opts),
+	)
 }
 
 // ArchiveConnector archives a connector. First it disconnects all connections for the
@@ -47,7 +50,11 @@ func (s *service) ArchiveConnector(
 		return nil, err
 	}
 
-	return tasks.FromWorkflowInstance(instance, WorkflowNameArchiveConnectorV1, string(apworkflows.DefaultQueue)), nil
+	return tasks.FromWorkflowInstance(
+		instance,
+		WorkflowNameArchiveConnectorV1,
+		string(apworkflows.DefaultQueue),
+	), nil
 }
 
 // DestroyConnector submits an authorized request without changing the
@@ -81,9 +88,14 @@ func (s *service) DestroyConnector(
 		return nil, err
 	}
 
-	start := destroyConnectorStart(id, apctx.GetClock(ctx).Now().Add(opts.Timeout))
+	start := destroyConnectorStart(
+		id,
+		apctx.GetClock(ctx).Now().Add(opts.Timeout),
+	)
 	switch connector.State {
-	case database.ConnectorStateDraft, database.ConnectorStateActive, database.ConnectorStateArchived:
+	case database.ConnectorStateDraft,
+		database.ConnectorStateActive,
+		database.ConnectorStateArchived:
 	case database.ConnectorStateDestroying:
 		// A prepared connector alone cannot authorize a fresh deadline when
 		// the original workflow has failed or its execution is missing.
@@ -91,6 +103,7 @@ func (s *service) DestroyConnector(
 	default:
 		return nil, httperr.Conflict("connector cannot be destroyed in its current state")
 	}
+
 	return s.startOrObserveWorkflowTask(ctx, start)
 }
 
@@ -100,7 +113,10 @@ func destroyConnectorStart(id apid.ID, deadline time.Time) apworkflows.WorkflowS
 	return apworkflows.NewWorkflowStart(
 		destroyConnectorWorkflowInstanceID(id),
 		WorkflowNameDestroyConnectorV1,
-		destroyConnectorWorkflowInputV1{ConnectorID: id, Deadline: deadline},
+		destroyConnectorWorkflowInputV1{
+			ConnectorID: id,
+			Deadline:    deadline,
+		},
 		func(original, requested destroyConnectorWorkflowInputV1) bool {
 			return original.ConnectorID == requested.ConnectorID
 		},
