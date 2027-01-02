@@ -101,8 +101,17 @@ func (b *schemaIndexer) addRoot(ctx context.Context, root SchemaLocation) error 
 	// descriptions from standalone schemas with an openapi annotation.
 	documentRoot, _ := document.value.(map[string]any)
 	section, _, _ := strings.Cut(strings.TrimPrefix(root.JSONPointer, "/"), "/")
-	skipRootSchemaDeclaration := builtInSchemaDialect(documentRoot) != "" &&
-		(document == b.resolver.documents.root || section == "components" || section == "paths" || section == "webhooks")
+	isOpenAPISection := document == b.resolver.documents.root || section == "components" || section == "paths" || section == "webhooks"
+	skipRootSchemaDeclaration := isOpenAPISection && builtInSchemaDialect(documentRoot) != ""
+	if root.JSONPointer != "" {
+		version, _ := documentVersion(documentRoot)
+		isSwaggerSection := isOpenAPISection || section == "definitions" || section == "parameters" || section == "responses"
+		// References into known legacy descriptions require legacy conversion.
+		// A standalone schema can still use OpenAPI header names as data.
+		if (version == "2.0" && isSwaggerSection) || (strings.HasPrefix(version, "3.0.") && isOpenAPISection) {
+			return ErrUnsupportedSchemaDialect
+		}
+	}
 
 	var hasEnclosingScope bool
 	value, err := walkReferencePointer(

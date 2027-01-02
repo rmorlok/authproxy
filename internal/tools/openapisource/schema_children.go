@@ -1,9 +1,13 @@
 package openapisource
 
-import "strconv"
+import (
+	"maps"
+	"slices"
+	"strconv"
+)
 
 // VisitSchemaChildren visits the immediate child positions defined by the
-// JSON Schema 2020-12 vocabularies, in unspecified order. Each suffix is a
+// JSON Schema 2020-12 vocabularies, in stable order. Each suffix is a
 // JSON Pointer relative to schema. Keyword containers and child values must
 // have the expected shape. Examples, defaults, and extension values are opaque.
 func VisitSchemaChildren(
@@ -35,8 +39,8 @@ func VisitSchemaChildren(
 		if !ok {
 			return ErrInvalidSchemaLocation
 		}
-		for name, child := range children {
-			if err := visitChild("/"+keyword+"/"+EscapeReferencePointerToken(name), child); err != nil {
+		for _, name := range slices.Sorted(maps.Keys(children)) {
+			if err := visitChild("/"+keyword+"/"+EscapeReferencePointerToken(name), children[name]); err != nil {
 				return err
 			}
 		}

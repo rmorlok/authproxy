@@ -24,8 +24,8 @@ func legacyBundleResolver(t *testing.T, acquired openapisource.Acquired) *openap
 
 // legacyBundleLimitsForTest leaves room to materialize the fixture schemas
 // and serialize their rewritten definitions.
-func legacyBundleLimitsForTest() LegacySchemaBundleLimits {
-	return LegacySchemaBundleLimits{JSON: legacySchemaLimitsForTest(), MaxReferences: 16}
+func legacyBundleLimitsForTest() SchemaBundleLimits {
+	return SchemaBundleLimits{JSON: legacySchemaLimitsForTest(), MaxReferences: 16}
 }
 
 // TestBundleLegacySchemaRecursiveAliases verifies that shared and mutually
