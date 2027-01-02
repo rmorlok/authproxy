@@ -32,18 +32,28 @@ func (s *service) disconnectDestroyConnectorV1(
 	remaining := input.Deadline.Sub(apctx.GetClock(ctx).Now())
 	ctx, cancel := context.WithTimeout(ctx, remaining)
 	defer cancel()
+
 	if err := ctx.Err(); err != nil {
 		return destroyDisconnectV1{}, err
 	}
 
-	start := disconnectConnectorConnectionsStart(input.ConnectorID, iface.ConnectorLifecycleOptions{})
-	instance, err := s.wc.CreateWorkflowInstance(ctx, client.WorkflowInstanceOptions{
-		InstanceID: start.InstanceID, Queue: apworkflows.DefaultQueue,
-	}, start.Name, disconnectConnectorConnectionsWorkflowInputV1{
-		ConnectorID:         input.ConnectorID,
-		Timeout:             disconnectConnectorConnectionChildTimeout(remaining),
-		DeferForceToDestroy: true,
-	})
+	start := disconnectConnectorConnectionsStart(
+		input.ConnectorID,
+		iface.ConnectorLifecycleOptions{},
+	)
+	instance, err := s.wc.CreateWorkflowInstance(
+		ctx,
+		client.WorkflowInstanceOptions{
+			InstanceID: start.InstanceID,
+			Queue:      apworkflows.DefaultQueue,
+		},
+		start.Name,
+		disconnectConnectorConnectionsWorkflowInputV1{
+			ConnectorID:         input.ConnectorID,
+			Timeout:             disconnectConnectorConnectionChildTimeout(remaining),
+			DeferForceToDestroy: true,
+		},
+	)
 	if errors.Is(err, backend.ErrInstanceAlreadyExists) {
 		// A concurrent request won admission. Recheck its workflow, queue and
 		// original target before accepting the execution as a match.
@@ -56,32 +66,51 @@ func (s *service) disconnectDestroyConnectorV1(
 	if err != nil {
 		return destroyDisconnectV1{}, err
 	}
-	return destroyDisconnectV1{ExecutionID: instance.ExecutionID, Owned: true}, nil
+
+	return destroyDisconnectV1{
+		ExecutionID: instance.ExecutionID,
+		Owned:       true,
+	}, nil
 }
 
 // hasActiveDisconnectV1 distinguishes a running disconnect from a connection
 // left in disconnecting by a failed submission. Only the former needs a wait.
-func (s *service) hasActiveDisconnectV1(ctx context.Context, connectorID apid.ID) (bool, error) {
+func (s *service) hasActiveDisconnectV1(
+	ctx context.Context,
+	connectorID apid.ID,
+) (bool, error) {
 	active := false
-	err := s.db.ListConnectionsBuilder().ForConnectorId(connectorID).
+	err := s.db.
+		ListConnectionsBuilder().
+		ForConnectorId(connectorID).
 		ForState(database.ConnectionStateDisconnecting).
 		Enumerate(ctx, func(page pagination.PageResult[database.Connection]) (pagination.KeepGoing, error) {
 			for _, c := range page.Results {
 				start := apworkflows.NewWorkflowStart(
-					disconnectConnectionWorkflowInstanceID(c.Id), WorkflowNameDisconnectConnectionV1,
-					disconnectConnectionWorkflowInputV1{ConnectionID: c.Id},
-					func(a, b disconnectConnectionWorkflowInputV1) bool { return a.ConnectionID == b.ConnectionID },
+					disconnectConnectionWorkflowInstanceID(c.Id),
+					WorkflowNameDisconnectConnectionV1,
+					disconnectConnectionWorkflowInputV1{
+						ConnectionID: c.Id,
+					},
+					func(a, b disconnectConnectionWorkflowInputV1) bool {
+						return a.ConnectionID == b.ConnectionID
+					},
 				)
 				start.ObserveOnly = true
+
 				_, err := s.wc.StartOrObserveWorkflowInstance(ctx, start)
 				if errors.Is(err, backend.ErrInstanceNotFound) {
 					continue
 				}
+
 				active = err == nil
+
 				return pagination.Stop, err
 			}
+
 			return pagination.Continue, nil
 		})
+
 	return active, err
 }
 
