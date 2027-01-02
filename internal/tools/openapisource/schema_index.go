@@ -100,15 +100,27 @@ func (b *schemaIndexer) addRoot(ctx context.Context, root SchemaLocation) error 
 	// selected OpenAPI section as well as the version marker to distinguish
 	// descriptions from standalone schemas with an openapi annotation.
 	documentRoot, _ := document.value.(map[string]any)
+
 	section, _, _ := strings.Cut(strings.TrimPrefix(root.JSONPointer, "/"), "/")
-	isOpenAPISection := document == b.resolver.documents.root || section == "components" || section == "paths" || section == "webhooks"
-	skipRootSchemaDeclaration := isOpenAPISection && builtInSchemaDialect(documentRoot) != ""
+
+	isOpenAPISection := document == b.resolver.documents.root ||
+		section == "components" ||
+		section == "paths" ||
+		section == "webhooks"
+	skipRootSchemaDeclaration := isOpenAPISection &&
+		builtInSchemaDialect(documentRoot) != ""
+
 	if root.JSONPointer != "" {
 		version, _ := documentVersion(documentRoot)
-		isSwaggerSection := isOpenAPISection || section == "definitions" || section == "parameters" || section == "responses"
+		isSwaggerSection := isOpenAPISection ||
+			section == "definitions" ||
+			section == "parameters" ||
+			section == "responses"
+
 		// References into known legacy descriptions require legacy conversion.
 		// A standalone schema can still use OpenAPI header names as data.
-		if (version == "2.0" && isSwaggerSection) || (strings.HasPrefix(version, "3.0.") && isOpenAPISection) {
+		if (version == "2.0" && isSwaggerSection) ||
+			(strings.HasPrefix(version, "3.0.") && isOpenAPISection) {
 			return ErrUnsupportedSchemaDialect
 		}
 	}
@@ -120,10 +132,12 @@ func (b *schemaIndexer) addRoot(ctx context.Context, root SchemaLocation) error 
 		root.JSONPointer,
 		func(ancestor any) {
 			object, _ := ancestor.(map[string]any)
+
 			// Property maps can also use these names. Schema-valued entries
 			// cannot declare a base or dialect for a sibling property.
 			_, hasID := object["$id"].(string)
 			_, hasDialect := object["$schema"].(string)
+
 			// An OpenAPI document's $schema can be an editor hint. Only
 			// skip it at the first ancestor, which is the document root.
 			hasEnclosingScope = hasEnclosingScope || hasID || (hasDialect && !skipRootSchemaDeclaration)
@@ -188,14 +202,20 @@ func (b *schemaIndexer) visit(
 		if _, boolean := value.(bool); !boolean {
 			return ErrInvalidSchemaLocation
 		}
-		b.resolver.schemas[location] = indexedSchema{value: value, scope: scope, dialect: dialect}
+		b.resolver.schemas[location] = indexedSchema{
+			value:   value,
+			scope:   scope,
+			dialect: dialect,
+		}
 		return nil
 	}
+
 	id, declaresID := object["$id"]
 	if declaration, explicit := object["$schema"]; explicit {
 		if !root && !declaresID {
 			return ErrInvalidSchemaDialectLocation
 		}
+
 		var err error
 		dialect, err = ParseSchemaDialect(declaration)
 		if err != nil {

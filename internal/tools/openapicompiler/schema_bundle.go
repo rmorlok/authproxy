@@ -12,5 +12,8 @@ type SchemaBundleLimits struct {
 
 // valid reports whether all required bundling limits have a positive bound.
 func (l SchemaBundleLimits) valid() bool {
-	return l.JSON.MaxBytes > 0 && l.JSON.MaxDepth > 0 && l.JSON.MaxValues > 0 && l.MaxReferences > 0
+	return l.JSON.MaxBytes > 0 &&
+		l.JSON.MaxDepth > 0 &&
+		l.JSON.MaxValues > 0 &&
+		l.MaxReferences > 0
 }
