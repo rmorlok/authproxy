@@ -1,5 +1,5 @@
 // AuthProxy modified this file from jsonschema v5.3.1 to add opt-in evaluation
-// work and recursion limits, and to render enum diagnostic text literally.
+// limits, render enum diagnostics literally, and resolve dynamic scope.
 package jsonschema
 
 import (
@@ -24,7 +24,7 @@ type Schema struct {
 	Draft          *Draft // draft used by schema.
 	meta           *Schema
 	vocab          []string
-	dynamicAnchors []*Schema
+	dynamicAnchors map[string]*Schema // Shared by schemas in the same lexical resource.
 
 	// type agnostic validations
 	Format           string
@@ -241,7 +241,7 @@ func (s *Schema) validate(scope []schemaRef, vscope int, spath string, v interfa
 		}
 	}
 
-	sref := schemaRef{spath, s, false}
+	sref := schemaRef{spath, s}
 	if err := checkLoop(scope[len(scope)-vscope:], sref); err != nil {
 		panic(err)
 	}
@@ -733,19 +733,14 @@ func (s *Schema) validate(scope []schemaRef, vscope int, spath string, v interfa
 	if s.DynamicRef != nil {
 		sch := s.DynamicRef
 		if s.dynamicRefAnchor != "" && sch.DynamicAnchor == s.dynamicRefAnchor {
-			// dynamicRef based on scope
-			for i := len(scope) - 1; i >= 0; i-- {
+			// The outermost resource on the active validation path with
+			// this anchor takes precedence, even if it owns the initial target.
+			for _, frame := range scope {
 				work.charge(1)
-				sr := scope[i]
-				if sr.discard {
+				work.charge(validationTextSteps(len(s.dynamicRefAnchor)))
+				if anchor := frame.schema.dynamicAnchors[s.dynamicRefAnchor]; anchor != nil {
+					sch = anchor
 					break
-				}
-				for _, da := range sr.schema.dynamicAnchors {
-					work.charge(validationTextSteps(len(da.DynamicAnchor)))
-					if da.DynamicAnchor == s.DynamicRef.DynamicAnchor && da != s.DynamicRef {
-						sch = da
-						break
-					}
 				}
 			}
 		}
@@ -805,8 +800,8 @@ func (s *Schema) validate(scope []schemaRef, vscope int, spath string, v interfa
 	// if + then + else
 	if s.If != nil {
 		err := validateInplace(s.If, "if")
-		// "if" leaves dynamic scope
-		scope[len(scope)-1].discard = true
+		// The completed if evaluation has returned, leaving the containing
+		// resource active for the selected branch.
 		if err == nil {
 			if s.Then != nil {
 				if err := validateInplace(s.Then, "then"); err != nil {
@@ -820,8 +815,6 @@ func (s *Schema) validate(scope []schemaRef, vscope int, spath string, v interfa
 				}
 			}
 		}
-		// restore dynamic scope
-		scope[len(scope)-1].discard = false
 	}
 
 	for _, ext := range s.Extensions {

@@ -1,4 +1,5 @@
-// Modified by AuthProxy to support opt-in compilation limits.
+// Modified by AuthProxy to support opt-in compilation limits and compile
+// dynamic anchors within their schema resources.
 package jsonschema
 
 import (
@@ -303,7 +304,7 @@ func (c *Compiler) compileRef(r *resource, stack []schemaRef, refPtr string, res
 	if r.schema == nil {
 		c.work.charge(len(r.url))
 		r.schema = newSchema(r.url, r.floc, r.draft, r.doc)
-		if _, err := c.compile(r, nil, schemaRef{"#", r.schema, false}, r); err != nil {
+		if _, err := c.compile(r, nil, schemaRef{"#", r.schema}, r); err != nil {
 			return nil, err
 		}
 	}
@@ -318,7 +319,7 @@ func (c *Compiler) compileRef(r *resource, stack []schemaRef, refPtr string, res
 
 	if sr.schema != nil {
 		c.work.charge(len(stack))
-		if err := checkLoop(stack, schemaRef{refPtr, sr.schema, false}); err != nil {
+		if err := checkLoop(stack, schemaRef{refPtr, sr.schema}); err != nil {
 			return nil, err
 		}
 		return sr.schema, nil
@@ -327,28 +328,45 @@ func (c *Compiler) compileRef(r *resource, stack []schemaRef, refPtr string, res
 	c.work.charge(len(r.url))
 	c.work.charge(len(sr.floc))
 	sr.schema = newSchema(r.url, sr.floc, r.draft, sr.doc)
-	return c.compile(r, stack, schemaRef{refPtr, sr.schema, false}, sr)
+	return c.compile(r, stack, schemaRef{refPtr, sr.schema}, sr)
 }
 
+// compileDynamicAnchors shares the lexical resource's anchor table even when
+// validation starts at a subschema. Embedded resources own their own tables.
 func (c *Compiler) compileDynamicAnchors(r *resource, res *resource) error {
 	if r.draft.version < 2020 {
 		return nil
 	}
 
-	rr := r.listResources(c.work, res)
-	rr = append(rr, res)
-	c.work.charge(len(rr))
-	for _, sr := range rr {
+	owner := r.resourceRoot(c.work, res.floc)
+	if owner.dynamicAnchors != nil {
+		res.schema.dynamicAnchors = owner.dynamicAnchors
+		return nil
+	}
+
+	// Publish the shared table before compiling anchors so recursive
+	// compilation can reuse it. Validation only sees completed tables.
+	anchors := make(map[string]*Schema)
+	owner.dynamicAnchors = anchors
+	res.schema.dynamicAnchors = anchors
+	resourceSchemas := append(r.listResources(c.work, owner), owner)
+	c.work.charge(len(resourceSchemas))
+	for _, sr := range resourceSchemas {
 		c.work.charge(0)
-		if m, ok := sr.doc.(map[string]interface{}); ok {
-			if _, ok := m["$dynamicAnchor"]; ok {
-				sch, err := c.compileRef(r, nil, "IGNORED", r, sr.floc)
-				if err != nil {
-					return err
-				}
-				res.schema.dynamicAnchors = append(res.schema.dynamicAnchors, sch)
-			}
+		object, _ := sr.doc.(map[string]interface{})
+		name, ok := object["$dynamicAnchor"].(string)
+		if !ok || r.resourceRoot(c.work, sr.floc) != owner {
+			continue
 		}
+		c.work.charge(len(name))
+		if _, exists := anchors[name]; exists {
+			return fmt.Errorf("jsonschema: duplicate dynamic anchor %q in %s", name, owner)
+		}
+		sch, err := c.compileRef(r, nil, "IGNORED", r, sr.floc)
+		if err != nil {
+			return err
+		}
+		anchors[name] = sch
 	}
 	return nil
 }
@@ -902,11 +920,10 @@ func toStrings(work *workMeter, arr []interface{}) []string {
 	return s
 }
 
-// SchemaRef captures schema and the path referring to it.
+// schemaRef captures a schema and the path referring to it.
 type schemaRef struct {
-	path    string  // relative-json-pointer to schema
-	schema  *Schema // target schema
-	discard bool    // true when scope left
+	path   string  // relative-json-pointer to schema
+	schema *Schema // target schema
 }
 
 func (sr schemaRef) String() string {
