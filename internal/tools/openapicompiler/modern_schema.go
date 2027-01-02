@@ -27,19 +27,24 @@ func NormalizeModernSchema(
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
+
 	if source == nil {
 		return nil, openapisource.ErrInvalidSchemaLocation
 	}
+
 	if _, err := openapisource.ParseSchemaDialect(source.Dialect); err != nil {
 		return nil, err
 	}
+
 	value, err := decodeSchemaJSON(ctx, source.Value, limits)
 	if err != nil {
 		return nil, err
 	}
+
 	if err := convertModernSchemaNode(ctx, value, true); err != nil {
 		return nil, err
 	}
+
 	return encodeSchemaJSON(ctx, value, limits.MaxBytes)
 }
 
@@ -58,11 +63,14 @@ func convertModernSchemaNode(ctx context.Context, value any, root bool) error {
 			if _, resource := schema["$id"].(string); !root && !resource {
 				return openapisource.ErrInvalidSchemaDialectLocation
 			}
+
 			if _, err := openapisource.ParseSchemaDialect(declaration); err != nil {
 				return err
 			}
+
 			schema["$schema"] = openapisource.JSONSchema202012Dialect
 		}
+
 		// $vocabulary only declares requirements for metaschemas. These
 		// copies validate instances, so keep the fixed dialect's vocabularies.
 		delete(schema, "$vocabulary")
@@ -70,11 +78,18 @@ func convertModernSchemaNode(ctx context.Context, value any, root bool) error {
 		// The native validator recognizes extensions and keywords from older
 		// drafts. Doing so could add assertions or schema locations absent
 		// from the source dialect, so require their modern equivalents.
-		for _, keyword := range [...]string{"dependencies", "additionalItems", "$recursiveRef", "$recursiveAnchor", "regexProperties"} {
+		for _, keyword := range [...]string{
+			"dependencies",
+			"additionalItems",
+			"$recursiveRef",
+			"$recursiveAnchor",
+			"regexProperties",
+		} {
 			if _, present := schema[keyword]; present {
 				return fmt.Errorf("%s: %w", keyword, ErrUnsupportedModernSchema)
 			}
 		}
+
 		return openapisource.VisitSchemaChildren(schema, func(_ string, child any) error {
 			return convertModernSchemaNode(ctx, child, false)
 		})
