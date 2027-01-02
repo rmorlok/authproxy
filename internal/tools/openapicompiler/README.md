@@ -166,3 +166,29 @@ schema error.
 
 [OpenAPI 3.1 dialect selection](https://spec.openapis.org/oas/v3.1.2.html#specifying-schema-dialects)
 · [OpenAPI 3.2 dialect selection](https://spec.openapis.org/oas/v3.2.1.html#specifying-schema-dialects)
+
+## Bundle Swagger 2.0 and OpenAPI 3.0 schema references
+
+`BundleLegacySchema` takes one schema location and the captured document
+resolver. Every `$ref` in a schema position resolves against its original
+document. For example, if `/components/schemas/Order` uses
+`models.json#/LineItem`, the resolver looks up the captured `models.json`.
+If `LineItem` in turn references `common.json#/Money`, that path is relative
+to `models.json`. Both targets must be in the capture.
+
+The bundle stores referenced schemas in `$defs` and rewrites their links to
+local pointers such as `#/$defs/schema1`. Links back to the selected root use
+`#`. Aliases that reach the same target under the same dialect share one
+definition, and recursive references stay as links. Schema locations stay
+relative to the original document during lookup, including Swagger tuple
+pointers such as `items/0`.
+
+A captured OpenAPI document uses its declared legacy version. A standalone
+schema without a document header inherits the dialect of the referring
+schema. References in example, default, and extension data stay intact.
+The bundle is a standalone validator schema. The caller must rebase its
+local pointers if embedding it in a larger schema resource.
+
+Bundling limits reference edges, total materialized target data, and output
+bytes. It requires no network or file access. OpenAPI 3.1 and 3.2 bundling uses
+a separate path to preserve schema resource and dynamic reference scope.

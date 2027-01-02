@@ -156,6 +156,27 @@ func (r *ReferenceResolver) Resolve(
 	return newReferenceTarget(ctx, document, document.base, resolved.Fragment, value)
 }
 
+// OpenAPIVersion returns the version declared by a captured document. A
+// standalone schema or fragment without a document header returns an empty
+// version so callers can apply the context in which it was referenced. A
+// standalone legacy Reference Object's siblings cannot declare a version.
+func (r *ReferenceResolver) OpenAPIVersion(documentURI string) (string, error) {
+	document, err := r.documentByURI(documentURI)
+	if err != nil {
+		return "", err
+	}
+	object, _ := document.value.(map[string]any)
+	if _, reference := object["$ref"]; reference && document != r.root {
+		return "", nil
+	}
+	_, swagger := object["swagger"]
+	_, openapi := object["openapi"]
+	if !swagger && !openapi {
+		return "", nil
+	}
+	return documentVersion(object)
+}
+
 // documentByURI finds a captured document by any of its URI aliases. The
 // empty URI selects the entry document, including when it was fetched.
 func (r *ReferenceResolver) documentByURI(raw string) (*referenceDocument, error) {

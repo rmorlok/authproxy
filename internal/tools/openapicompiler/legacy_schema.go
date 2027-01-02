@@ -33,9 +33,9 @@ func NormalizeLegacySchema(
 		return nil, err
 	}
 
-	family, err := sourceDocumentVersion(version)
-	if err != nil || (family != swagger2 && family != openAPI30) {
-		return nil, fmt.Errorf("legacy conversion requires Swagger 2.0 or OpenAPI 3.0: %w", ErrUnsupportedLegacySchema)
+	family, err := legacySchemaVersion(version)
+	if err != nil {
+		return nil, err
 	}
 
 	value, err := decodeSchemaJSON(ctx, raw, limits)
@@ -43,16 +43,32 @@ func NormalizeLegacySchema(
 		return nil, err
 	}
 
-	if err := convertLegacySchemaNode(ctx, value, family); err != nil {
+	if err := convertLegacySchemaNode(ctx, value, family, nil); err != nil {
 		return nil, err
 	}
 
 	return encodeSchemaJSON(ctx, value, limits.MaxBytes)
 }
 
+// legacySchemaVersion groups source versions with the same legacy dialect
+// rules. Modern versions use a separate converter and reference resolver.
+func legacySchemaVersion(version string) (documentVersion, error) {
+	family, err := sourceDocumentVersion(version)
+	if err != nil || (family != swagger2 && family != openAPI30) {
+		return 0, fmt.Errorf("legacy conversion requires Swagger 2.0 or OpenAPI 3.0: %w", ErrUnsupportedLegacySchema)
+	}
+	return family, nil
+}
+
 // convertLegacySchemaNode rewrites one privately decoded Schema Object and
-// its subschemas. Keyword names in errors are drawn from fixed field names.
-func convertLegacySchemaNode(ctx context.Context, value any, family documentVersion) error {
+// its subschemas. A supplied rewriteRef receives only validated reference
+// strings at actual schema positions. Errors omit authored field names.
+func convertLegacySchemaNode(
+	ctx context.Context,
+	value any,
+	family documentVersion,
+	rewriteRef func(string) (string, error),
+) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -62,9 +78,17 @@ func convertLegacySchemaNode(ctx context.Context, value any, family documentVers
 		return errors.New("legacy OpenAPI schema must be an object")
 	}
 
-	if ref, present := schema["$ref"]; present {
-		if _, ok := ref.(string); !ok {
+	if rawRef, present := schema["$ref"]; present {
+		ref, ok := rawRef.(string)
+		if !ok {
 			return errors.New("legacy OpenAPI schema $ref must be a string")
+		}
+		if rewriteRef != nil {
+			var err error
+			ref, err = rewriteRef(ref)
+			if err != nil {
+				return err
+			}
 		}
 
 		// Legacy Reference Objects ignore siblings. Keeping them could add
@@ -89,7 +113,7 @@ func convertLegacySchemaNode(ctx context.Context, value any, family documentVers
 				return errors.New("legacy OpenAPI schema properties must be an object")
 			}
 			for _, name := range slices.Sorted(maps.Keys(properties)) {
-				if err := convertLegacySchemaNode(ctx, properties[name], family); err != nil {
+				if err := convertLegacySchemaNode(ctx, properties[name], family, rewriteRef); err != nil {
 					return err
 				}
 			}
@@ -97,7 +121,7 @@ func convertLegacySchemaNode(ctx context.Context, value any, family documentVers
 			if family == swagger2 && keyword != "allOf" {
 				return fmt.Errorf("%s requires an OpenAPI 3.0 Schema Object: %w", keyword, ErrUnsupportedLegacySchema)
 			}
-			if err := convertLegacySchemaList(ctx, value, family, keyword); err != nil {
+			if err := convertLegacySchemaList(ctx, value, family, keyword, rewriteRef); err != nil {
 				return err
 			}
 		case "items", "additionalProperties", "not":
@@ -105,7 +129,7 @@ func convertLegacySchemaNode(ctx context.Context, value any, family documentVers
 				continue
 			}
 			if _, tuple := value.([]any); keyword == "items" && family == swagger2 && tuple {
-				if err := convertLegacySchemaList(ctx, value, family, keyword); err != nil {
+				if err := convertLegacySchemaList(ctx, value, family, keyword, rewriteRef); err != nil {
 					return err
 				}
 				// Swagger uses array-valued items for the tuple prefix. Both
@@ -117,7 +141,7 @@ func convertLegacySchemaNode(ctx context.Context, value any, family documentVers
 			if keyword == "not" && family == swagger2 {
 				return fmt.Errorf("not requires an OpenAPI 3.0 Schema Object: %w", ErrUnsupportedLegacySchema)
 			}
-			if err := convertLegacySchemaNode(ctx, value, family); err != nil {
+			if err := convertLegacySchemaNode(ctx, value, family, rewriteRef); err != nil {
 				return err
 			}
 		case "exclusiveMinimum":
@@ -161,6 +185,7 @@ func convertLegacySchemaList(
 	value any,
 	family documentVersion,
 	keyword string,
+	rewriteRef func(string) (string, error),
 ) error {
 	children, ok := value.([]any)
 	if !ok || len(children) == 0 {
@@ -168,7 +193,7 @@ func convertLegacySchemaList(
 	}
 
 	for _, child := range children {
-		if err := convertLegacySchemaNode(ctx, child, family); err != nil {
+		if err := convertLegacySchemaNode(ctx, child, family, rewriteRef); err != nil {
 			return err
 		}
 	}
