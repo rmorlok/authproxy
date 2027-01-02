@@ -41,3 +41,28 @@ object. The task/queue/workflow API migration therefore leaves persisted
 arguments, retry behavior, resume behavior, and idempotent instance IDs intact.
 Any future workflow input that embeds a resource must use a new registration
 name and input type rather than changing a persisted definition in place.
+
+## Connector retirement
+
+`core.connector.destroy.v1` records the absolute deadline at submission. Its
+first activity closes admission. It starts or joins `core.connector.disconnect_all.v1`,
+which owns the individual disconnect subworkflows. Destroy records the exact
+disconnect-all execution and checks it with durable timers. A native subworkflow
+would require the parent to await cancellation acknowledgement, so a blocked
+provider could hold up local cleanup past the deadline.
+
+Destroy starts disconnect-all with `deferForceToDestroy` set. If a child
+fails to start because an independent disconnect is already active, the
+other children can still run. Disconnect-all reports an incomplete batch
+and destroy waits for running disconnects before retiring survivors. Older
+histories omit this field and keep their original force-remaining step.
+
+Only a confirmed start allows destroy to request cancellation. On timeout or
+completion the same finalizer drains surviving connections, archives generations
+and verifies the transactional soft delete. Local writes keep retrying after
+the remote deadline. A namespace timeout can reuse the finalizer activity for
+a prepared connector.
+
+Keep `core.connector.archive.v1` and its activities registered while archive
+histories can replay. An archive ends with readable archived generations.
+Never redirect an archive request or replay to destroy.

@@ -24,8 +24,9 @@ import (
 )
 
 type fakeDisconnectWorkflowClient struct {
-	instance *wflib.Instance
-	err      error
+	apworkflows.Client // Starter tests never poll or cancel an execution.
+	instance           *wflib.Instance
+	err                error
 
 	options  client.WorkflowInstanceOptions
 	workflow wflib.Workflow

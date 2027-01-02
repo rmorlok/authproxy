@@ -73,10 +73,12 @@ type TaskReader interface {
 	) ([]*history.Event, error)
 }
 
-// Client combines workflow submission and execution-specific polling.
+// Client combines submission with execution-specific polling and cancellation.
+// Cancellation is a request, and does not wait for a worker to acknowledge it.
 type Client interface {
 	Starter
 	TaskReader
+	CancelWorkflowInstance(ctx context.Context, instance *wflib.Instance) error
 }
 
 type RuntimeOption func(*runtimeOptions)
@@ -390,6 +392,12 @@ func (r *Runtime) CreateWorkflowInstance(
 
 func (r *Runtime) GetWorkflowInstanceState(ctx context.Context, instance *wflib.Instance) (wfcore.WorkflowInstanceState, error) {
 	return r.client.GetWorkflowInstanceState(ctx, instance)
+}
+
+// CancelWorkflowInstance requests cancellation of one execution. A later run
+// with the same stable instance ID is unaffected.
+func (r *Runtime) CancelWorkflowInstance(ctx context.Context, instance *wflib.Instance) error {
+	return r.client.CancelWorkflowInstance(ctx, instance)
 }
 
 func (r *Runtime) GetWorkflowInstanceHistory(ctx context.Context, instance *wflib.Instance, lastSequenceID *int64) ([]*history.Event, error) {

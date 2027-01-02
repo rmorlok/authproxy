@@ -224,6 +224,15 @@ type C interface {
 		opts ConnectorLifecycleOptions,
 	) (taskInfo *tasks.TaskInfo, err error)
 
+	// DestroyConnector starts or joins the workflow that disconnects all
+	// connections, archives generations and soft-deletes the connector.
+	// Authorize every request, including retries of an active destruction.
+	DestroyConnector(
+		ctx context.Context,
+		id apid.ID,
+		opts ConnectorLifecycleOptions,
+	) (taskInfo *tasks.TaskInfo, err error)
+
 	/*
 	 *
 	 * Connections

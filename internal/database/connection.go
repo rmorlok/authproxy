@@ -1072,7 +1072,7 @@ func (l *listConnectionsFilters) fetchPage(ctx context.Context) pagination.PageR
 
 	rows, err := l.applyRestrictions(ctx).
 		RunWith(l.s.db).
-		Query()
+		QueryContext(ctx)
 	if err != nil {
 		return pagination.PageResult[Connection]{Error: err}
 	}
@@ -1086,6 +1086,11 @@ func (l *listConnectionsFilters) fetchPage(ctx context.Context) pagination.PageR
 			return pagination.PageResult[Connection]{Error: err}
 		}
 		results = append(results, r)
+	}
+	// A deadline or driver error during discovery must not look like an
+	// empty page or a complete list of surviving connections.
+	if err := rows.Err(); err != nil {
+		return pagination.PageResult[Connection]{Error: err}
 	}
 
 	page, hasMore, position := nextPage(&l.listPaging, results, func(c Connection) string { return string(c.Id) })

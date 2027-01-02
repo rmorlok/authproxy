@@ -24,9 +24,14 @@ const (
 	disconnectConnectorConnectionsParentReserve = 5 * time.Second
 )
 
+// disconnectConnectorConnectionsWorkflowInputV1 records the target and the
+// allocation of responsibility for failed child workflows at submission.
 type disconnectConnectorConnectionsWorkflowInputV1 struct {
 	ConnectorID apid.ID       `json:"connectorId"` // The connector id for which all connections will be disconnected
 	Timeout     time.Duration `json:"timeout"`     // Maximum time before remaining child disconnects are forced terminal.
+	// Only destroy sets this. Existing histories and standalone requests
+	// keep the original force-remaining command on child failure.
+	DeferForceToDestroy bool `json:"deferForceToDestroy,omitempty"`
 }
 
 // disconnectConnectorConnectionsStart identifies a single connector across
@@ -139,6 +144,13 @@ func disconnectConnectorConnectionsWorkflowV1(
 
 	if len(connectionsToForce) == 0 {
 		return nil
+	}
+
+	// A duplicate child start can mean an independent disconnect is still
+	// revoking credentials. Report the incomplete batch to destroy, which
+	// waits for those executions before forcing any survivors locally.
+	if input.DeferForceToDestroy {
+		return fmt.Errorf("%d connection disconnects need verification by connector destroy", len(connectionsToForce))
 	}
 
 	_, err = wflib.ExecuteActivity[any](

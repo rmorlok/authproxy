@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/cschleiden/go-workflows/activity"
 	"github.com/cschleiden/go-workflows/client"
 	"github.com/cschleiden/go-workflows/registry"
 	wflib "github.com/cschleiden/go-workflows/workflow"
@@ -211,16 +212,16 @@ func (s *service) revokeDisconnectConnectionCredentialsV1(ctx context.Context, i
 				return struct{}{}, err
 			})
 			if err != nil {
-				// ctx errors are terminal — surface them so the task can be
-				// retried by asynq rather than swallowed under a "proceeding
-				// with disconnect" log line that doesn't apply.
+				// Cancellation belongs to the workflow's timeout handling.
 				if ctx.Err() != nil {
 					return ctx.Err()
 				}
-				// Otherwise: proceed with the rest of the disconnect so the
-				// connection does not stay stuck in `disconnecting` forever.
-				logger.Error(
-					"revocation failed after max attempts; proceeding with disconnect",
+				// Count each exhausted operation once, with its execution ID.
+				// A successful local delete cannot confirm remote revocation.
+				activity.Logger(ctx).ErrorContext(ctx,
+					"remote revocation failed after max attempts",
+					"connection_id", id,
+					"failed_remote_revocations", 1,
 					"error", err,
 					"attempts", res.Attempts,
 				)
