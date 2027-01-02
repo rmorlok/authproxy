@@ -38,36 +38,16 @@ func NormalizeLegacySchema(
 		return nil, fmt.Errorf("legacy conversion requires Swagger 2.0 or OpenAPI 3.0: %w", ErrUnsupportedLegacySchema)
 	}
 
-	value, err := common.DecodeBoundedJSON(ctx, raw, limits)
+	value, err := decodeSchemaJSON(ctx, raw, limits)
 	if err != nil {
-		switch {
-		case errors.Is(err, context.Canceled),
-			errors.Is(err, context.DeadlineExceeded),
-			errors.Is(err, common.ErrJSONDecodeLimit):
-			return nil, err
-		default:
-			return nil, errors.New("invalid legacy OpenAPI schema JSON")
-		}
+		return nil, err
 	}
 
 	if err := convertLegacySchemaNode(ctx, value, family); err != nil {
 		return nil, err
 	}
 
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	encoded, err := json.Marshal(value)
-	if err != nil {
-		return nil, errors.New("legacy OpenAPI schema could not be encoded as JSON")
-	}
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	if len(encoded) > limits.MaxBytes {
-		return nil, common.ErrJSONDecodeLimit
-	}
-	return common.RawJSON(encoded), nil
+	return encodeSchemaJSON(ctx, value, limits.MaxBytes)
 }
 
 // convertLegacySchemaNode rewrites one privately decoded Schema Object and
@@ -266,6 +246,6 @@ func convertOpenAPI30Type(schema map[string]any) error {
 	if nullable {
 		schema["type"] = []string{name, "null"}
 	}
-	
+
 	return nil
 }

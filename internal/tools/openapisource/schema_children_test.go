@@ -26,7 +26,7 @@ func TestVisitSchemaChildren(t *testing.T) {
 
 	// Collect immediate schema positions. Booleans are schemas, including false.
 	children := make(map[string]any)
-	err := visitSchemaChildren(schema, func(path string, value any) error {
+	err := VisitSchemaChildren(schema, func(path string, value any) error {
 		children[path] = value
 		return nil
 	})
@@ -58,7 +58,7 @@ func TestVisitSchemaChildrenRejectsMalformedPositions(t *testing.T) {
 	} {
 		t.Run(fixture.keyword, func(t *testing.T) {
 			// None of these values may reach the schema callback.
-			err := visitSchemaChildren(map[string]any{fixture.keyword: fixture.value}, func(string, any) error {
+			err := VisitSchemaChildren(map[string]any{fixture.keyword: fixture.value}, func(string, any) error {
 				t.Fatal("unexpected schema child")
 				return nil
 			})
@@ -73,7 +73,7 @@ func TestVisitSchemaChildrenStopsOnCallbackError(t *testing.T) {
 	stop := errors.New("stop traversal")
 	var visited []string
 	// Return a caller error on the first child of a two-element array.
-	err := visitSchemaChildren(map[string]any{"anyOf": []any{true, false}}, func(path string, _ any) error {
+	err := VisitSchemaChildren(map[string]any{"anyOf": []any{true, false}}, func(path string, _ any) error {
 		visited = append(visited, path)
 		return stop
 	})

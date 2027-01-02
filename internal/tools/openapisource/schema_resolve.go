@@ -17,16 +17,20 @@ var ErrInvalidSchemaIdentifier = errors.New("invalid OpenAPI schema identifier")
 // ErrInvalidSchemaAnchor indicates an invalid $anchor or $dynamicAnchor name.
 var ErrInvalidSchemaAnchor = errors.New("invalid OpenAPI schema anchor")
 
-// ErrUnsupportedSchemaDialect indicates an explicit declaration outside the
-// supported 2020-12 dialects used by this index.
-var ErrUnsupportedSchemaDialect = errors.New("unsupported OpenAPI schema dialect")
-
 // SchemaLocation identifies a schema by its physical location in the capture.
 // An empty document URI selects the entry document. The pointer uses decoded
 // RFC 6901 syntax, with an empty pointer identifying a whole schema document.
 type SchemaLocation struct {
 	DocumentURI string
 	JSONPointer string
+}
+
+// SchemaTarget is an indexed Schema Object or boolean schema with its
+// effective source dialect. The embedded target retains the private original
+// JSON and location for resolving any further references in the capture.
+type SchemaTarget struct {
+	ReferenceTarget
+	Dialect string // Authored identifier when declared, otherwise the inherited or built-in default.
 }
 
 // SchemaReferenceLimits bounds the work and retained text of indexing. Root
@@ -63,22 +67,38 @@ type schemaScope struct {
 	anchors map[string]string // Decoded anchor name to physical schema pointer.
 }
 
-// indexedSchema associates a recognized schema value with its lexical scope.
+// indexedSchema associates a recognized schema value with its lexical scope
+// and dialect. Roots can share a document reference scope and use different
+// dialects without declaring $id.
 type indexedSchema struct {
-	value any
-	scope *schemaScope
+	value   any
+	scope   *schemaScope
+	dialect string
+}
+
+// Lookup returns an indexed schema by its physical location and preserves
+// the dialect and reference base it inherited there.
+func (r *SchemaReferenceResolver) Lookup(ctx context.Context, location SchemaLocation) (*SchemaTarget, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	document, err := r.documents.documentByURI(location.DocumentURI)
+	if err != nil {
+		return nil, err
+	}
+	return r.lookup(ctx, schemaLocation{document, location.JSONPointer})
 }
 
 // Resolve follows one schema URI reference from an indexed physical location.
 // Pointers and anchor names are interpreted within the selected resource.
-// The result retains its physical location and the target's own lexical base.
+// The result retains its physical location, source dialect, and lexical base.
 // This is static lookup, including the static target of a dynamic anchor.
 // It preserves any links inside the target for the compiler to handle.
 func (r *SchemaReferenceResolver) Resolve(
 	ctx context.Context,
 	from SchemaLocation,
 	reference string,
-) (*ReferenceTarget, error) {
+) (*SchemaTarget, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -115,19 +135,28 @@ func (r *SchemaReferenceResolver) Resolve(
 	if err != nil {
 		return nil, err
 	}
+	return r.lookup(ctx, target)
+}
 
+// lookup serializes one schema from the immutable index. The resulting JSON
+// can be modified by the caller without changing captured source data.
+func (r *SchemaReferenceResolver) lookup(ctx context.Context, target schemaLocation) (*SchemaTarget, error) {
 	indexed, ok := r.schemas[target]
 	if !ok {
 		return nil, ErrReferenceTargetNotFound
 	}
 
-	return newReferenceTarget(
+	value, err := newReferenceTarget(
 		ctx,
 		target.document,
 		indexed.scope.base,
 		target.pointer,
 		indexed.value,
 	)
+	if err != nil {
+		return nil, err
+	}
+	return &SchemaTarget{ReferenceTarget: *value, Dialect: indexed.dialect}, nil
 }
 
 // scopeByURI accepts either a schema resource ID or a captured document alias.

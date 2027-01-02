@@ -2,11 +2,11 @@ package openapisource
 
 import "strconv"
 
-// visitSchemaChildren visits the immediate child positions defined by the
+// VisitSchemaChildren visits the immediate child positions defined by the
 // JSON Schema 2020-12 vocabularies, in unspecified order. Each suffix is a
 // JSON Pointer relative to schema. Keyword containers and child values must
 // have the expected shape. Examples, defaults, and extension values are opaque.
-func visitSchemaChildren(
+func VisitSchemaChildren(
 	schema map[string]any,
 	visit func(pointerSuffix string, value any) error,
 ) error {

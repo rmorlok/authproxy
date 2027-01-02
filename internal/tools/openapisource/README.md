@@ -106,10 +106,17 @@ such as `properties`, `items`, and `$defs`. Examples, defaults, and extensions
 remain data. Supply a limit on the number of schema locations and the bytes
 of pointer, identifier, and anchor text used to index them.
 
-When selecting a schema below a resource that declares `$id`, include the
-declaring schema as a root. For a standalone bundled schema, use the document
-URI with an empty pointer. A nested selection with an unindexed enclosing
-`$id` fails with `ErrUnindexedSchemaScope`.
+When selecting a schema below a root that declares `$id` or `$schema`, include
+the declaring schema as a root. The index then records the correct reference
+base and inherited dialect. A selection below an unindexed declaration fails
+with `ErrUnindexedSchemaScope`. For a standalone bundled schema, use the
+document URI with an empty pointer.
+
+`Lookup` and `Resolve` both return the effective source dialect. A standalone
+schema or fragment without a dialect uses the entry OpenAPI version's built-in
+default. OpenAPI 3.1 and 3.2.0 default to the 3.1 `dialect/base` URI. OpenAPI
+3.2.1 defaults to the 3.2 `dialect/2026-02-26` URI. Unsupported declarations
+return an error without loading a metaschema.
 
 For example, an entry document retrieved from
 `https://api.example.com/spec/api.yaml` has this component.

@@ -63,7 +63,8 @@ func TestSchemaReferenceResolverCanonicalBasesAndAnchors(t *testing.T) {
 				BaseURI:     fixture.base,
 				JSONPointer: fixture.pointer,
 				Value:       common.RawJSON(fixture.value),
-			}, target)
+			}, &target.ReferenceTarget)
+			require.Equal(t, openAPI32Dialect, target.Dialect)
 
 			// Previous results can be modified without changing subsequent lookups.
 			clear(target.Value)
@@ -125,7 +126,8 @@ func TestSchemaReferenceResolverCapturedSchemaRoots(t *testing.T) {
 				BaseURI:     fixture.base,
 				JSONPointer: fixture.pointer,
 				Value:       common.RawJSON(fixture.value),
-			}, target)
+			}, &target.ReferenceTarget)
+			require.Equal(t, openAPI31Dialect, target.Dialect)
 		})
 	}
 }
@@ -173,7 +175,7 @@ func TestSchemaReferenceResolverRequiresEnclosingScope(t *testing.T) {
 			BaseURI:     canonicalURI,
 			JSONPointer: nestedPointer,
 			Value:       common.RawJSON(`{"$ref":"other.json"}`),
-		}, target)
+		}, &target.ReferenceTarget)
 	}
 
 	// The canonical base selects the schema beside the declaring resource's $id.

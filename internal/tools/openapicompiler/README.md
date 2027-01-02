@@ -128,3 +128,41 @@ error from this conversion.
 [Swagger 2.0 Schema Object](https://spec.openapis.org/oas/v2.0.html#schema-object)
 · [OpenAPI 3.0 Schema Object](https://spec.openapis.org/oas/v3.0.4.html#schema-object)
 · [Draft 4 integer definition](https://json-schema.org/draft-04/draft-zyp-json-schema-04#rfc.section.3.5)
+
+## OpenAPI 3.1 and 3.2 schemas
+
+`NormalizeModernSchema` takes a schema returned by the offline schema index.
+The index records the effective dialect at its source location. A resource's
+`$schema` overrides the inherited dialect. With no declaration, an OpenAPI
+schema uses its document's `jsonSchemaDialect` or its version's default.
+
+For example, in this OpenAPI 3.2.1 document the `Label` schema uses the
+document's OpenAPI dialect. `Count` explicitly uses the native dialect.
+
+```yaml
+openapi: 3.2.1
+info:
+  title: Labels API
+  version: '1'
+components:
+  schemas:
+    Label:
+      type: [string, 'null']
+      minLength: 3
+    Count:
+      $schema: https://json-schema.org/draft/2020-12/schema
+      type: integer
+      exclusiveMinimum: 0
+```
+
+The compiler rewrites supported `$schema` declarations to the native
+2020-12 URI in its copy. It keeps type unions, boolean schemas, reference
+keywords and their sibling constraints, and OpenAPI annotations. The
+original schema and its dialect stay available through the index. References
+need offline bundling before Tool validation. Instance validation ignores
+`$vocabulary`, which declares requirements for metaschemas. Keywords such as `dependencies`
+that would activate older rules in the Tool validator return an unsupported
+schema error.
+
+[OpenAPI 3.1 dialect selection](https://spec.openapis.org/oas/v3.1.2.html#specifying-schema-dialects)
+· [OpenAPI 3.2 dialect selection](https://spec.openapis.org/oas/v3.2.1.html#specifying-schema-dialects)
